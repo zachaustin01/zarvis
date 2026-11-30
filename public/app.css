@@ -498,6 +498,16 @@ body.tab-hidden .ov.pal,body.tab-hidden .pal-box{transition:none}
 .lk b{font-weight:400;flex:none}
 .lk:hover,.lkm:hover{background:#0b1a28}
 .lkm{cursor:pointer;color:var(--t2)}
+.lk-wrap{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-width:0}
+.pr-st{font-size:10px;letter-spacing:.06em;text-transform:uppercase;font-family:ui-monospace,Menlo,Consolas,monospace;padding:1px 5px;border:1px solid currentColor;white-space:nowrap;flex:none}
+.pr-st.pr-fail{color:#ff6b7a}
+.pr-st.pr-warn{color:var(--am)}
+.pr-st.pr-ok{color:var(--gr)}
+.pr-st.pr-done{color:var(--cy)}
+.pr-st.pr-info{color:var(--t2)}
+.pr-st.pr-muted{color:var(--t2);opacity:.85}
+.fl-chk{display:flex;align-items:center;gap:8px;flex-direction:row;cursor:pointer}
+.fl-chk input{width:auto;margin:0}
 @media (max-width:480px){.lk span{max-width:200px}}
 button.lk{background:none;font-family:ui-monospace,Menlo,Consolas,monospace;cursor:pointer}
 

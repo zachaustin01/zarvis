@@ -9,6 +9,7 @@ import { readMarkers, hookStatus, WORKING_DIR, ZARVIS_HOME } from './lib/markers
 import { classify, childrenOf, roleMarker, rolePrompt, isNewSessionRole, NO_ROLE } from './lib/roles.mjs'
 import { readAllTasks } from './lib/tasks.mjs'
 import { readAllLinks, readLinks, openPlan, modeFor } from './lib/links.mjs'
+import { createScmObserver, prSummariesForLinks } from './lib/scm.mjs'
 import { readJobs } from './lib/schedule.mjs'
 import { scheduleView } from './lib/schedule-view.mjs'
 import { renderRoster, visibleInterfaces } from './lib/roster.mjs'
@@ -21,8 +22,8 @@ import { appVersion } from './lib/version.mjs'
 import { roleRegistry } from './lib/registry.mjs'
 import { readState, setOverlay, setRole, parkSession, unparkSession, setDone } from './lib/state.mjs'
 import { readClaims, claimView, realDeps, psLstart } from './lib/claims.mjs'
-import { readEvents, appendEvent, buildEvent } from './lib/events.mjs'
-import { visibleRows, lifecycleOf, hideDone, archivedParked, resumedParks } from './lib/lifecycle.mjs'
+import { readEvents, appendEvent, buildEvent, scmTransitionEvent } from './lib/events.mjs'
+import { visibleRows, lifecycleOf, hideDone, archivedParked, resumedParks, isWakeReady } from './lib/lifecycle.mjs'
 import { readTags, resolveProject } from './lib/project-tags.mjs'
 import { createUsageScanner } from './lib/usage.mjs'
 import { costsReport } from './lib/costs-cli.mjs'
@@ -91,13 +92,17 @@ async function allRows(snapshot) {
   const win = contextWindow()
   const workerWarn = workerWarnTokens(ZARVIS_HOME)
   const links = await readAllLinks(ZARVIS_HOME) // posted with `npm run link`; re-validated on read
+  const scmCache = scmObserver.getCache()
+  const now = Date.now()
   return Promise.all(
     rows.map(async ({ transcript, ...r }) => {
       const file = transcript || (await transcriptFor(r.sessionId))
       const rawCtx = await contextOf(file, win)
       const ctx = r.role === 'worker' ? applyWorkerWarn(rawCtx, workerWarn) : rawCtx
       const git = r.role !== 'manager' ? gitFor(r.cwd, state) : null
-      return { ...r, ...(ctx ? { ctx } : {}), links: links[r.sessionId] || [], ...(git ? { git } : {}) }
+      const pr = prSummariesForLinks(links[r.sessionId] || [], scmCache)
+      const wakeReady = r.wakeReady || isWakeReady(r.parked, now, pr)
+      return { ...r, ...(ctx ? { ctx } : {}), links: links[r.sessionId] || [], pr, wakeReady, ...(git ? { git } : {}) }
     }),
   )
 }
@@ -147,12 +152,14 @@ async function currentTree(snapshot) {
   const branchOf = new Map(
     await Promise.all([...nodes.values()].map(async (n) => [n.sessionId, recOf.get(n.sessionId)?.branch || (n.cwd ? await gitBranchOf(n.cwd) : '')])),
   )
+  const scmCache = scmObserver.getCache()
   const view = (n) => {
     const row = rowOf.get(n.sessionId)
     const overlay = state.overlays[n.sessionId]?.name || ''
     const branch = row?.branch || branchOf.get(n.sessionId) || ''
     const worktree = row?.worktree || recOf.get(n.sessionId)?.worktreeName || splitWorktree(n.cwd).worktree
     const git = n.role !== 'manager' ? (row?.git ?? gitFor(n.cwd, state)) : null
+    const pr = prSummariesForLinks(links[n.sessionId] || [], scmCache)
     return {
       sessionId: n.sessionId,
       desktopSessionId: n.desktopSessionId,
@@ -172,11 +179,12 @@ async function currentTree(snapshot) {
       kind: row?.kind ?? '',
       ctx: row?.ctx ?? null,
       links: links[n.sessionId] || [],
+      pr,
       tasks: row?.tasks ?? { count: 0, items: [] },
       blockedChildren: row?.blockedChildren ?? [],
       ...(git ? { git } : {}),
       ...projectOf(n, row?.folderProject || agyParentProject({ sessionId: n.sessionId, cwd: n.cwd }, nodes, rowOf) || projectNameOf(n.cwd, recOf.get(n.sessionId)?.originCwd)),
-      ...lifecycleOf(state, n.sessionId, now, nameFn(nodes, state)),
+      ...lifecycleOf(state, n.sessionId, now, nameFn(nodes, state), pr),
     }
   }
   const byState = (a, b) => (STATE_RANK[a.state] ?? 9) - (STATE_RANK[b.state] ?? 9) || (b.lastActivityAt || 0) - (a.lastActivityAt || 0) || a.name.localeCompare(b.name)
@@ -194,6 +202,7 @@ async function currentTree(snapshot) {
   // Parked sessions whose app record is archived: shown only in the Parked view (and the roster), never in the tree or queue.
   const archived = archivedParked(records, state, roles).map((n) => {
     const worktree = splitWorktree(n.cwd).worktree
+    const pr = prSummariesForLinks(links[n.sessionId] || [], scmCache)
     return {
       ...n,
       worktree,
@@ -207,9 +216,10 @@ async function currentTree(snapshot) {
       state: 'unknown',
       kind: '',
       links: links[n.sessionId] || [],
+      pr,
       blockedChildren: [],
       ...projectOf(n, projectNameOf(n.cwd, n.originCwd)),
-      ...lifecycleOf(state, n.sessionId, now, nameFn(nodes, state)),
+      ...lifecycleOf(state, n.sessionId, now, nameFn(nodes, state), pr),
     }
   })
   const interfaces = visibleInterfaces(all.filter((n) => n.role === 'interface').map(view))
@@ -483,6 +493,16 @@ const send = (res, code, body, type = 'application/json') => {
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body))
 }
 
+const scmObserver = createScmObserver({
+  home: ZARVIS_HOME,
+  readLinksFn: readAllLinks,
+  readStateFn: () => readState(),
+  onTransition: async (t) => {
+    const ev = scmTransitionEvent(t)
+    if (ev) await appendEvent(ZARVIS_HOME, ev)
+  },
+})
+
 // --- live updates: poll the marker dir once a second, push only on change ---
 const clients = new Set()
 let lastSig = ''
@@ -665,10 +685,12 @@ const server = http.createServer(async (req, res) => {
   }
 })
 
+await scmObserver.init().catch(() => {})
 await tick()
 refreshGitTelemetry().catch(() => {})
 setInterval(tick, 1000).unref?.()
 setInterval(() => refreshGitTelemetry().catch((e) => console.error('git telemetry failed:', e.message)), 20_000).unref?.()
+scmObserver.start()
 writeRoster().catch(() => {})
 if (process.env.ZARVIS_COSTS_WARM !== '0') usageScanner.refresh().catch(() => {}) // warm the cache so the first Costs view is quick
 setInterval(() => writeRoster().catch((e) => console.error('roster failed:', e.message)), 5000).unref?.()

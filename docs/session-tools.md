@@ -30,6 +30,8 @@ an asset upload), PRs or MRs opened via `Bash` / `run_command` (`gh pr create`, 
 (`ArtifactMetadata.UserFacing: true`) are pinned to its card automatically by the hook on `PostToolUse`, with no
 `npm run link` call. They count toward the 8-link limit like any other link. An `Artifact` chip is labelled with the page's `<title>` (HTML) or first `# heading` (Markdown), else `Artifact<n>.<type>`; standalone `.html` reports and user-facing Antigravity artifacts use `<title>` / first `# heading`, falling back to the file name. Off with `ZARVIS_AUTO_LINKS=0` or `"autoLinks": false` in `~/.zarvis/state.json`.
 
+**Read-only PR/MR & CI observer.** Pinned `PR #<n>` (GitHub) and `MR !<n>` (GitLab) links on non-done sessions are polled asynchronously via read-only `gh api` / `glab api` GET endpoints every `ZARVIS_SCM_POLL_SEC` seconds (default `60`; disable with `ZARVIS_SCM_POLL=0` or `"scmPoll": false` in `~/.zarvis/state.json`), writing a minimal-facts snapshot to `~/.zarvis/scm-cache.json` and rendering compact status pills beside link chips (`CI fail`, `conflict`, `changes`, `N threads`, `draft`, `CI pending`, `ready`, `merged`, `closed`). Only `github.com` and `gitlab.com` are queried by default; self-managed hosts require explicit opt-in via `ZARVIS_SCM_HOSTS` (comma-separated) or `scmAllowedHosts` in `~/.zarvis/state.json`. Transitions to `ci_failed`, `conflicts`, `changes_requested`, `ready_to_merge`, `merged`, or `closed` emit deduplicated ticker events.
+
 ## Schedule
 
 The Schedule view (`s`, or Tab) is a timeline of the upcoming runs of your scheduled jobs: one lane per job, a fixed

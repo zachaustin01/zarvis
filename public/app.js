@@ -191,7 +191,7 @@ function warn(r) {
 /** Hollow dot, reason and wake marker for a parked session; empty for any other. */
 function lifeTag(r) {
   if (!r.parked) return ''
-  const wake = r.wakeReady ? '<span class="wr">wake ready</span>' : r.parked.wake?.type === 'date' ? `<span class="ap">wakes ${esc(r.parked.wake.value)}</span>` : ''
+  const wake = r.wakeReady ? '<span class="wr">wake ready</span>' : r.parked.wake?.type === 'pr' ? '<span class="ap">wakes on PR/MR</span>' : r.parked.wake?.type === 'date' ? `<span class="ap">wakes ${esc(r.parked.wake.value)}</span>` : ''
   const by = r.parked.parkedByName ? `<span class="ap">by ${esc(r.parked.parkedByName)}</span>` : ''
   return `<span class="pd" title="parked">○</span><span class="ap">${esc(r.parked.reason)}</span>${by}${wake}`
 }
@@ -225,12 +225,46 @@ const LINKS_SHOWN = 3
  * Links the session posted (`npm run link`): HUD chips, three then +N. The URL is re-checked here (safeUrl) and only ever
  * reaches an escaped href; clicks on a chip are ignored by the row's own handler, so they never select or open the session.
  */
+const PR_BADGE = {
+  merged: { cls: 'pr-done', text: () => 'merged', tip: () => 'Merged' },
+  closed: { cls: 'pr-muted', text: () => 'closed', tip: () => 'Closed' },
+  ci_failed: {
+    cls: 'pr-fail',
+    text: (p) => (p.failingChecks?.length ? `CI fail (${p.failingChecks.length})` : 'CI fail'),
+    tip: (p) => (p.failingChecks?.length ? `Failing checks: ${p.failingChecks.join(', ')}` : 'CI failed'),
+  },
+  conflicts: { cls: 'pr-warn', text: () => 'conflict', tip: () => 'Merge conflicts' },
+  changes_requested: { cls: 'pr-warn', text: () => 'changes', tip: () => 'Changes requested' },
+  unresolved: {
+    cls: 'pr-warn',
+    text: (p) => `${p.unresolvedThreads} thread${p.unresolvedThreads > 1 ? 's' : ''}`,
+    tip: (p) => `${p.unresolvedThreads} unresolved discussion thread${p.unresolvedThreads > 1 ? 's' : ''}`,
+  },
+  draft: { cls: 'pr-muted', text: () => 'draft', tip: () => 'Draft' },
+  ci_pending: { cls: 'pr-info', text: () => 'CI pending', tip: () => 'CI checks running' },
+  ready_to_merge: { cls: 'pr-ok', text: () => 'ready', tip: () => 'Ready to merge' },
+  open: { cls: 'pr-info', text: () => 'open', tip: () => 'Open' },
+}
+
+function prPillHtml(p) {
+  if (!p) return ''
+  const b = PR_BADGE[p.status] || PR_BADGE.open
+  return `<span class="pr-st ${b.cls}" title="${esc(b.tip(p))}">${esc(b.text(p))}</span>`
+}
+
 function linksHtml(r) {
   const ls = (Array.isArray(r.links) ? r.links : []).map((l) => ({ url: safeUrl(l?.url) || safeFile(l?.url), label: String(l?.label ?? '').slice(0, 60) })).filter((l) => l.url)
+  const prByUrl = new Map((Array.isArray(r.pr) ? r.pr : []).map((p) => [p.url, p]))
   const clock = clockChip(r.sessionId) + costChip(r)
   if (!ls.length) return clock ? `<div class="lks">${clock}</div>` : ''
   const all = openLk.has(r.sessionId)
-  const chips = (all ? ls : ls.slice(0, LINKS_SHOWN)).map((l) => l.url.startsWith('file:') ? `<button type="button" class="lk lkf" data-u="${esc(l.url)}" title="Open ${esc(decodeURI(l.url.slice(7)))} (Shift-click: show in Finder)"><span>${esc(l.label || l.url)}</span><b aria-hidden="true">▤</b></button>` : `<a class="lk" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" title="${esc(l.url)}"><span>${esc(l.label || l.url)}</span><b aria-hidden="true">↗</b></a>`)
+  const chips = (all ? ls : ls.slice(0, LINKS_SHOWN)).map((l) => {
+    if (l.url.startsWith('file:')) {
+      return `<button type="button" class="lk lkf" data-u="${esc(l.url)}" title="Open ${esc(decodeURI(l.url.slice(7)))} (Shift-click: show in Finder)"><span>${esc(l.label || l.url)}</span><b aria-hidden="true">▤</b></button>`
+    }
+    const pr = prByUrl.get(l.url.replace(/\/(?:files|commits|checks|diffs)(?:\/.*)?$/, '')) || prByUrl.get(l.url)
+    return `<span class="lk-wrap"><a class="lk" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" title="${esc(l.url)}"><span>${esc(l.label || l.url)}</span><b aria-hidden="true">↗</b></a>${prPillHtml(pr)}</span>`
+  })
   const more = ls.length > LINKS_SHOWN ? `<span class="lkm" role="button" title="${all ? 'Show fewer links' : 'Show all links'}">${all ? '−' : `+${ls.length - LINKS_SHOWN}`}</span>` : ''
   return `<div class="lks">${chips.join('')}${more}${clock}</div>`
 }
@@ -324,7 +358,7 @@ function renderParkedInner() {
     parkedList
       .map((r) => {
         const p = r.parked
-        const wake = r.wakeReady ? ' · <span class="wr">wake ready</span>' : p.wake ? ` · wakes ${esc(p.wake.value)}` : ''
+        const wake = r.wakeReady ? ' · <span class="wr">wake ready</span>' : p.wake ? (p.wake.type === 'pr' ? ' · wakes on PR/MR' : ` · wakes ${esc(p.wake.value)}`) : ''
         const by = p.parkedBy ? `by ${esc(p.parkedByName || p.parkedBy)}` : 'by hand'
         return (
           `<div class="q tr pkv${r.archived ? ' arch' : ''}${r.sessionId === sel ? ' sel' : ''}" data-id="${esc(r.sessionId)}">` +
@@ -1091,6 +1125,8 @@ function parkSel() {
   parking = { sessionId: r.sessionId, name: r.name }
   $('#parkHd').textContent = `Park “${r.name}”`
   for (const id of ['#parkReason', '#parkDate', '#parkNote']) $(id).value = ''
+  $('#parkPr').checked = false
+  $('#parkDate').disabled = false
   $('#ovPark').classList.add('on')
   $('#parkReason').focus()
 }
@@ -1105,9 +1141,11 @@ async function commitPark() {
   const reason = $('#parkReason').value.trim()
   if (!reason) return toast('A park needs a one-line reason')
   const { sessionId, name } = parking
+  const wakePr = $('#parkPr').checked
   const date = $('#parkDate').value.trim()
-  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return toast('Wake date must be YYYY-MM-DD, or blank')
-  const body = { sessionId, reason, wake: date ? { type: 'date', value: date } : null, handoffNote: $('#parkNote').value }
+  if (!wakePr && date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return toast('Wake date must be YYYY-MM-DD, or blank')
+  const wake = wakePr ? { type: 'pr' } : date ? { type: 'date', value: date } : null
+  const body = { sessionId, reason, wake, handoffNote: $('#parkNote').value }
   closePark()
   await lifecycle('/api/park', body, `Parked “${name}”`, () => post('/api/unpark', { sessionId }))
 }
@@ -1135,6 +1173,10 @@ for (const id of ['#parkReason', '#parkDate', '#parkNote']) {
     else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || id !== '#parkNote')) { e.preventDefault(); commitPark() }
   })
 }
+$('#parkPr').addEventListener('change', (e) => {
+  $('#parkDate').disabled = e.target.checked
+  if (e.target.checked) $('#parkDate').value = ''
+})
 $('#parkGo').addEventListener('click', () => parking && commitPark())
 
 $('#flt').addEventListener('input', (e) => { filter = e.target.value; if (rawTree) applyTree() })
