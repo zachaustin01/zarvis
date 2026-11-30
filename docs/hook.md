@@ -15,6 +15,8 @@ it the queue is always empty. `npm run setup` adds it to `~/.claude/settings.jso
 - Sessions already open need a restart to pick it up. After updating Zarvis, re-run `npm run setup` to
   install new hook events (`PermissionRequest`, `SubagentStop` were added for subagent prompts).
 
+- After updating Zarvis or moving the clone, run `npm run doctor` (add `--json` for machine output, or `--fix` / `--fix --dry-run` to safely clean stale `~/.zarvis/` locks, dead-PID claims, and ghost interface role tags without touching `~/.claude` or `~/.gemini`).
+
 `npm run uninstall-hook` takes the entries out again. Setup is the one time Zarvis writes to
 Claude files (the settings and the skills below), and only when you run it. Doing it by hand
 instead, the entries are:

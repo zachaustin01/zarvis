@@ -50,6 +50,7 @@ Do this once at the start, and again when the user asks. Do not re-read it every
   (`clear`, `list`). Dollars are an API-equivalent estimate at published list prices, not a bill: say so when you
   quote them, and report any "unpriced" tokens the output flags rather than guessing a price.
 - Jobs that run on a schedule are registered with `npm run schedule` (or `node "{{ZARVIS_DIR}}/scripts/schedule.mjs" list`); the Schedule view (`s`) shows their upcoming runs. Pass `--by <your own session id>` when you register one so it shows which session it belongs to (`set <name> --by <id>` ties an existing one).
+- To diagnose Zarvis setup, hook/skill drift, or `~/.zarvis/` state hygiene without reading raw state files, run `npm run doctor -- --json` (or `node "{{ZARVIS_DIR}}/scripts/doctor.mjs" --json`) from the Zarvis clone.
 - Find your own entry under "Interface" in the roster.
 - Parked workers are listed under "Parked" beneath each manager (state `parked`, the reason, the
   date, the session id and the first line of the handoff note). Look there before assuming a

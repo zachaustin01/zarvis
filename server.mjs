@@ -9,25 +9,40 @@ import { readMarkers, hookStatus, WORKING_DIR, ZARVIS_HOME } from './lib/markers
 import { classify, childrenOf, roleMarker, rolePrompt, isNewSessionRole, NO_ROLE } from './lib/roles.mjs'
 import { readAllTasks } from './lib/tasks.mjs'
 import { readAllLinks, readLinks, openPlan, modeFor } from './lib/links.mjs'
+import { createScmObserver, prSummariesForLinks } from './lib/scm.mjs'
+import { readAllReports } from './lib/reports.mjs'
 import { readJobs } from './lib/schedule.mjs'
 import { scheduleView } from './lib/schedule-view.mjs'
 import { renderRoster, visibleInterfaces } from './lib/roster.mjs'
 import { promptsOf } from './lib/prompts.mjs'
-import { scanDesktopRecords, gitBranchOf, findTranscript } from './lib/sessions.mjs'
-import { newSessionLink, deepLinkFor, splitWorktree, projectNameOf, initiativeOf, DEFAULT_MAX_AGE_MS, DEFAULT_WORKING_MAX_AGE_MS } from './lib/queue.mjs'
+import { scanDesktopRecords, scanAntigravitySessions, gitBranchOf, findTranscript } from './lib/sessions.mjs'
+import { newSessionLink, deepLinkFor, splitWorktree, projectPathOf, projectNameOf, initiativeOf, pickRecord, DEFAULT_MAX_AGE_MS, DEFAULT_WORKING_MAX_AGE_MS } from './lib/queue.mjs'
+import { readCues, findCue } from './lib/cues.mjs'
+import { buildHandoffPrompt, buildReviewPrompt, buildCuePrompt, resolveHandoffFolder, resolveReviewFolder, resolveCueFolder, prInfoOf } from './lib/handoff.mjs'
 import { collectRows, cwdsOf, enrichAgyMeta, nameFn, withHolderLinks, agyParentProject } from './lib/lookup.mjs'
 import { contextOf, contextWindow, workerWarnTokens, applyWorkerWarn } from './lib/context.mjs'
 import { appVersion } from './lib/version.mjs'
 import { roleRegistry } from './lib/registry.mjs'
 import { readState, setOverlay, setRole, parkSession, unparkSession, setDone } from './lib/state.mjs'
 import { readClaims, claimView, realDeps, psLstart } from './lib/claims.mjs'
-import { readEvents, appendEvent, buildEvent } from './lib/events.mjs'
-import { visibleRows, lifecycleOf, hideDone, archivedParked, resumedParks } from './lib/lifecycle.mjs'
+import { readEvents, appendEvent, buildEvent, scmTransitionEvent } from './lib/events.mjs'
+import { visibleRows, lifecycleOf, hideDone, archivedParked, resumedParks, isWakeReady } from './lib/lifecycle.mjs'
 import { readTags, resolveProject } from './lib/project-tags.mjs'
 import { createUsageScanner } from './lib/usage.mjs'
 import { costsReport } from './lib/costs-cli.mjs'
 import { liveDeps } from './lib/roster-cli.mjs'
 import { normalizeRange, normalizeProvider } from './lib/costs.mjs'
+import { inspectWorkspace, cachedWorkspace, invalidateWorkspace, gitSummary, isGitStatusEnabled } from './lib/git-status.mjs'
+import {
+  readNotifications,
+  appendNotifications,
+  markNotificationsRead,
+  clearNotifications,
+  unreadCount,
+  notifyBlockedAfterSec,
+  diffActionableNotifications,
+  sendOsNotification,
+} from './lib/notifications.mjs'
 
 const PORT = Number(process.env.ZARVIS_PORT) || 5274
 const HOST = '127.0.0.1' // loopback only, by design
@@ -35,6 +50,7 @@ const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public')
 const MAX_AGE_MS = (Number(process.env.ZARVIS_MAX_AGE_HOURS) || DEFAULT_MAX_AGE_MS / 3600000) * 3600000
 const WORKING_MAX_AGE_MS = (Number(process.env.ZARVIS_WORKING_MAX_AGE_MIN) || DEFAULT_WORKING_MAX_AGE_MS / 60000) * 60000
 const DRY_OPEN = process.env.ZARVIS_DRY_OPEN === '1' // report the URL instead of opening it
+const OS_NOTIFICATIONS = process.env.ZARVIS_OS_NOTIFICATIONS === '1'
 const KEYSTROKES_ALLOWED = process.env.ZARVIS_KEYSTROKES === '1' || process.env.ZARVIS_MAC_AUTOMATION === '1' || process.argv.includes('--keystrokes')
 const KEYSTROKES_FORBIDDEN = process.env.ZARVIS_KEYSTROKES === '0' || process.env.ZARVIS_MAC_AUTOMATION === '0'
 
@@ -89,13 +105,18 @@ async function allRows(snapshot) {
   // the file path never reaches the browser, and a session with no usage yet gets no `ctx` at all.
   const win = contextWindow()
   const workerWarn = workerWarnTokens(ZARVIS_HOME)
-  const links = await readAllLinks(ZARVIS_HOME) // posted with `npm run link`; re-validated on read
+  const [links, reports] = await Promise.all([readAllLinks(ZARVIS_HOME), readAllReports(ZARVIS_HOME)]) // posted with `npm run link` / `npm run report`; re-validated on read
+  const scmCache = scmObserver.getCache()
+  const now = Date.now()
   return Promise.all(
     rows.map(async ({ transcript, ...r }) => {
       const file = transcript || (await transcriptFor(r.sessionId))
       const rawCtx = await contextOf(file, win)
       const ctx = r.role === 'worker' ? applyWorkerWarn(rawCtx, workerWarn) : rawCtx
-      return ctx ? { ...r, ctx, links: links[r.sessionId] || [] } : { ...r, links: links[r.sessionId] || [] }
+      const git = r.role !== 'manager' ? gitFor(r.cwd, state) : null
+      const pr = prSummariesForLinks(links[r.sessionId] || [], scmCache)
+      const wakeReady = r.wakeReady || isWakeReady(r.parked, now, pr)
+      return { ...r, ...(ctx ? { ctx } : {}), links: links[r.sessionId] || [], pr, wakeReady, report: reports[r.sessionId] || null, ...(git ? { git } : {}) }
     }),
   )
 }
@@ -123,10 +144,11 @@ const STATE_RANK = { blocked: 0, waiting_on_child: 1, working: 2, idle: 3 }
 async function currentTree(snapshot) {
   const snap = snapshot ?? (await readWorldSnapshot())
   const { records, state, markers, working } = snap
-  const [queue, roles, links, projectTags] = await Promise.all([
+  const [queue, roles, links, reports, projectTags] = await Promise.all([
     allRows(snap),
     roleRegistry(state),
     readAllLinks(ZARVIS_HOME),
+    readAllReports(ZARVIS_HOME),
     readTags(ZARVIS_HOME),
   ])
   const allCwds = { ...cwdsOf(markers), ...cwdsOf(working), ...cwdsOf(queue) }
@@ -145,11 +167,14 @@ async function currentTree(snapshot) {
   const branchOf = new Map(
     await Promise.all([...nodes.values()].map(async (n) => [n.sessionId, recOf.get(n.sessionId)?.branch || (n.cwd ? await gitBranchOf(n.cwd) : '')])),
   )
+  const scmCache = scmObserver.getCache()
   const view = (n) => {
     const row = rowOf.get(n.sessionId)
     const overlay = state.overlays[n.sessionId]?.name || ''
     const branch = row?.branch || branchOf.get(n.sessionId) || ''
     const worktree = row?.worktree || recOf.get(n.sessionId)?.worktreeName || splitWorktree(n.cwd).worktree
+    const git = n.role !== 'manager' ? (row?.git ?? gitFor(n.cwd, state)) : null
+    const pr = prSummariesForLinks(links[n.sessionId] || [], scmCache)
     return {
       sessionId: n.sessionId,
       desktopSessionId: n.desktopSessionId,
@@ -169,10 +194,13 @@ async function currentTree(snapshot) {
       kind: row?.kind ?? '',
       ctx: row?.ctx ?? null,
       links: links[n.sessionId] || [],
+      pr,
+      report: reports[n.sessionId] || null,
       tasks: row?.tasks ?? { count: 0, items: [] },
       blockedChildren: row?.blockedChildren ?? [],
+      ...(git ? { git } : {}),
       ...projectOf(n, row?.folderProject || agyParentProject({ sessionId: n.sessionId, cwd: n.cwd }, nodes, rowOf) || projectNameOf(n.cwd, recOf.get(n.sessionId)?.originCwd)),
-      ...lifecycleOf(state, n.sessionId, now, nameFn(nodes, state)),
+      ...lifecycleOf(state, n.sessionId, now, nameFn(nodes, state), pr),
     }
   }
   const byState = (a, b) => (STATE_RANK[a.state] ?? 9) - (STATE_RANK[b.state] ?? 9) || (b.lastActivityAt || 0) - (a.lastActivityAt || 0) || a.name.localeCompare(b.name)
@@ -190,6 +218,7 @@ async function currentTree(snapshot) {
   // Parked sessions whose app record is archived: shown only in the Parked view (and the roster), never in the tree or queue.
   const archived = archivedParked(records, state, roles).map((n) => {
     const worktree = splitWorktree(n.cwd).worktree
+    const pr = prSummariesForLinks(links[n.sessionId] || [], scmCache)
     return {
       ...n,
       worktree,
@@ -203,9 +232,11 @@ async function currentTree(snapshot) {
       state: 'unknown',
       kind: '',
       links: links[n.sessionId] || [],
+      pr,
+      report: reports[n.sessionId] || null,
       blockedChildren: [],
       ...projectOf(n, projectNameOf(n.cwd, n.originCwd)),
-      ...lifecycleOf(state, n.sessionId, now, nameFn(nodes, state)),
+      ...lifecycleOf(state, n.sessionId, now, nameFn(nodes, state), pr),
     }
   })
   const interfaces = visibleInterfaces(all.filter((n) => n.role === 'interface').map(view))
@@ -213,6 +244,23 @@ async function currentTree(snapshot) {
     for (const i of interfaces) i.warnings = i.warnings.filter((w) => w !== 'more than one interface session')
   }
   return { interface: interfaces, managers, orphans, unclassified, archived }
+}
+
+// --- git workspace telemetry: cached read-only probes refreshed asynchronously off the 1s tick() loop ---
+const gitFor = (cwd, state) => (cwd && isGitStatusEnabled(state) ? gitSummary(cachedWorkspace(cwd)) : null)
+const claimLastWrite = new Map() // root -> lastWrite seen, to invalidate cached git status when a claim advances
+
+async function refreshGitTelemetry() {
+  const state = await readState()
+  if (!isGitStatusEnabled(state)) return
+  const roots = new Set()
+  for (const { claim } of readClaims()) {
+    if (claim?.root) roots.add(claim.root)
+  }
+  for (const r of lastQueue) {
+    if (r.role !== 'manager' && r.cwd) roots.add(r.cwd)
+  }
+  await Promise.all([...roots].map((root) => inspectWorkspace(root, { state }).catch(() => null)))
 }
 
 // --- checkout claims: read-only; the hook and the claims CLI write them ---
@@ -237,7 +285,21 @@ async function currentClaims(snapshot) {
   for (const r of records) if (r.cliSessionId && r.title) names[r.cliSessionId] = r.title
   for (const [id, o] of Object.entries(state.overlays)) if (o?.name) names[id] = o.name
   const now = Date.now()
-  const views = entries.map((e) => claimView(e, now, claimProbes, names)).sort((a, b) => b.holder.lastWrite - a.holder.lastWrite)
+  for (const e of entries) {
+    const prev = claimLastWrite.get(e.claim.root)
+    if (prev !== undefined && e.claim.holder.lastWrite > prev) {
+      invalidateWorkspace(e.claim.root)
+      inspectWorkspace(e.claim.root, { state }).catch(() => {})
+    }
+    claimLastWrite.set(e.claim.root, e.claim.holder.lastWrite)
+  }
+  const views = entries
+    .map((e) => {
+      const v = claimView(e, now, claimProbes, names)
+      const git = gitFor(v.root, state)
+      return git ? { ...v, git } : v
+    })
+    .sort((a, b) => b.holder.lastWrite - a.holder.lastWrite)
   return withHolderLinks(views, records, deleted)
 }
 
@@ -432,6 +494,49 @@ async function findInTree(sessionId) {
   return flat.find((n) => n.sessionId === sessionId)
 }
 
+/** Resolve full server-side metadata for a session id (for handoff, review, or cue launch). */
+async function resolveHandoffTarget(sessionId) {
+  if (!sessionId || typeof sessionId !== 'string') return null
+  const snap = await readWorldSnapshot()
+  const [rows, roles, links, projectTags] = await Promise.all([
+    allRows(snap),
+    roleRegistry(snap.state),
+    readAllLinks(ZARVIS_HOME),
+    readTags(ZARVIS_HOME),
+  ])
+  const allCwds = { ...cwdsOf(snap.markers), ...cwdsOf(snap.working), ...cwdsOf(rows) }
+  const agyMeta = enrichAgyMeta({ records: snap.records, roles, sessions: rows, cwds: allCwds })
+  const nodes = classify({ records: snap.records, roles, cwds: allCwds, sessions: rows, agyMeta })
+  const row = rows.find((r) => r.sessionId === sessionId)
+  const node = nodes.get(sessionId)
+  const archived = archivedParked(snap.records, snap.state, roles).find((n) => n.sessionId === sessionId)
+  if (!row && !node && !archived) return null
+
+  const rec = pickRecord(snap.records, sessionId)
+  const cwd = row?.cwd || node?.cwd || archived?.cwd || ''
+  const originCwd = rec?.originCwd || archived?.originCwd || ''
+  const folder = row?.folder || projectPathOf(cwd, originCwd)
+  const branch = row?.branch || rec?.branch || archived?.branch || (cwd ? await gitBranchOf(cwd) : '')
+  const worktree = row?.worktree || rec?.worktreeName || splitWorktree(cwd).worktree
+  const role = row?.role || node?.role || archived?.role || ''
+  const managerId = node?.managerId || ''
+  const derivedProject = row?.folderProject || projectNameOf(cwd, originCwd)
+  const { project } = resolveProject(sessionId, { managerId, derived: derivedProject, tags: projectTags })
+  return {
+    sessionId,
+    role,
+    managerId,
+    cwd,
+    folder,
+    branch,
+    worktree,
+    project: row?.project || project || derivedProject || 'unknown',
+    initiative: row?.initiative ?? initiativeOf(branch, worktree),
+    links: row?.links || links[sessionId] || [],
+    parked: row?.parked || snap.state.parked[sessionId] || null,
+  }
+}
+
 // --- costs: computed on demand from the transcripts, never in the 1s push loop. One scanner keeps a per-file cache
 // (path + mtime + size, read incrementally), so only the first pass over a big history is slow; the server starts it in
 // the background at boot and a request that arrives mid-scan gets the partial numbers (`scanning`) after a short wait.
@@ -448,15 +553,48 @@ const send = (res, code, body, type = 'application/json') => {
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body))
 }
 
+const scmObserver = createScmObserver({
+  home: ZARVIS_HOME,
+  readLinksFn: readAllLinks,
+  readStateFn: () => readState(),
+  onTransition: async (t) => {
+    const ev = scmTransitionEvent(t)
+    if (ev) await appendEvent(ZARVIS_HOME, ev)
+  },
+})
+
 // --- live updates: poll the marker dir once a second, push only on change ---
 const clients = new Set()
 let lastSig = ''
 let lastQueue = []
+let lastAllRows = null
 let lastHook = { status: 'absent', lastAt: 0 }
 let lastClaims = []
 let lastEvents = []
 let lastVersion = ''
-const payload = () => ({ now: Date.now(), queue: lastQueue, hook: lastHook, claims: lastClaims, events: lastEvents, version: lastVersion })
+let lastUnreadNotifications = 0
+let lastNewestNotificationId = ''
+const payload = () => ({
+  now: Date.now(),
+  queue: lastQueue,
+  hook: lastHook,
+  claims: lastClaims,
+  events: lastEvents,
+  version: lastVersion,
+  unreadNotifications: lastUnreadNotifications,
+  newestNotificationId: lastNewestNotificationId,
+})
+const currentSig = () => JSON.stringify([lastQueue.map(({ waitMs, ...r }) => r), lastHook, lastClaims, lastEvents, lastVersion, lastUnreadNotifications, lastNewestNotificationId])
+function syncNotificationMeta(list) {
+  lastUnreadNotifications = unreadCount(list)
+  lastNewestNotificationId = list[0]?.id || ''
+}
+function pushIfChanged() {
+  const sig = currentSig()
+  if (sig === lastSig) return
+  lastSig = sig
+  for (const c of clients) c.write(`data: ${JSON.stringify(payload())}\n\n`)
+}
 /** A parked session that got a new prompt is working again: unpark it, with a ticker line saying why. */
 async function unparkResumed(snap) {
   const { state, working } = snap
@@ -472,22 +610,38 @@ async function tick() {
   try {
     const snap = await readWorldSnapshot()
     await unparkResumed(snap).catch((e) => console.error('auto-unpark failed:', e.message))
-    const [queue, version, claims, events] = await Promise.all([
-      currentQueue(snap),
+    const [rows, version, claims, events, currentNotifs] = await Promise.all([
+      allRows(snap),
       appVersion(PUBLIC),
       currentClaims(snap),
       currentEvents(snap),
+      readNotifications(ZARVIS_HOME),
     ])
-    lastQueue = queue
+    const now = Date.now()
+    const candidates = diffActionableNotifications({
+      prevRows: lastAllRows,
+      nextRows: rows,
+      now,
+      blockedAfterSec: notifyBlockedAfterSec(snap.state),
+    })
+    let notifs = currentNotifs
+    if (candidates.length) {
+      const res = await appendNotifications(ZARVIS_HOME, candidates, { now }).catch(() => null)
+      if (res) {
+        notifs = res.notifications
+        if (res.added.length && OS_NOTIFICATIONS && clients.size === 0) {
+          for (const item of res.added.slice(0, 3)) sendOsNotification(item).catch(() => {})
+        }
+      }
+    }
+    lastAllRows = rows
+    lastQueue = visibleRows(rows)
     lastVersion = version
     lastHook = hookStatus([...snap.markers, ...snap.working])
     lastClaims = claims
     lastEvents = events
-    const sig = JSON.stringify([lastQueue.map(({ waitMs, ...r }) => r), lastHook, lastClaims, lastEvents, lastVersion])
-    if (sig !== lastSig) {
-      lastSig = sig
-      for (const c of clients) c.write(`data: ${JSON.stringify(payload())}\n\n`)
-    }
+    syncNotificationMeta(notifs)
+    pushIfChanged()
   } catch (e) {
     console.error('scan failed:', e.message)
   }
@@ -538,8 +692,8 @@ const server = http.createServer(async (req, res) => {
       })
     }
     if (req.method === 'GET' && url.pathname === '/api/schedule') {
-      const [{ records, deleted }, state] = await Promise.all([scanDesktopRecords(), readState()])
-      const ctx = { records, deleted, state, roles: await roleRegistry(state) }
+      const [{ records, deleted }, antigravity, state] = await Promise.all([scanDesktopRecords(), scanAntigravitySessions(), readState()])
+      const ctx = { records, deleted, antigravity, state, roles: await roleRegistry(state) }
       return send(res, 200, await scheduleView(ZARVIS_HOME, { span: Number(url.searchParams.get('span')), light: url.searchParams.get('light') === '1', ctx }))
     }
     if (req.method === 'POST' && url.pathname === '/api/open-link') {
@@ -582,9 +736,76 @@ const server = http.createServer(async (req, res) => {
         dryRun: DRY_OPEN,
       })
     }
+    if (req.method === 'GET' && url.pathname === '/api/cues') {
+      const project = url.searchParams.get('project') || ''
+      return send(res, 200, { cues: await readCues(ZARVIS_HOME, project ? { project } : undefined) })
+    }
+    if (req.method === 'POST' && url.pathname === '/api/handoff') {
+      const { mode, sessionId, runtime = 'claude', cueName, keystrokes: clientKeystrokes } = await readJson(req)
+      if (!['handoff', 'review', 'cue'].includes(mode)) return send(res, 400, { error: 'unknown handoff mode' })
+      if (runtime !== 'claude' && runtime !== 'antigravity') return send(res, 400, { error: 'unknown runtime' })
+      if ((mode === 'handoff' || mode === 'review') && (!sessionId || typeof sessionId !== 'string')) {
+        return send(res, 400, { error: 'sessionId is required' })
+      }
+      const target = sessionId ? await resolveHandoffTarget(sessionId) : null
+      if (sessionId && !target) return send(res, 404, { error: 'session not found' })
+
+      let folder = ''
+      let prompt = ''
+      if (mode === 'handoff') {
+        folder = await resolveHandoffFolder(target, usableFolder)
+        prompt = buildHandoffPrompt(target, { rosterFile: ROSTER_FILE })
+      } else if (mode === 'review') {
+        const { primaryPr } = prInfoOf(target)
+        if (!target.branch && !primaryPr) return send(res, 400, { error: 'session has no branch or linked PR/MR to review' })
+        folder = await resolveReviewFolder(target, usableFolder)
+        prompt = buildReviewPrompt(target)
+      } else {
+        if (!cueName || typeof cueName !== 'string') return send(res, 400, { error: 'cueName is required' })
+        const cues = await readCues(ZARVIS_HOME)
+        const cue = findCue(cues, cueName, target?.project || '')
+        if (!cue) return send(res, 404, { error: `cue not found: ${cueName}` })
+        folder = target ? await resolveCueFolder(target, cue, usableFolder) : ''
+        prompt = buildCuePrompt(cue, target || {})
+      }
+
+      const link = newSessionLink(folder, prompt, runtime)
+      const allowKeystrokes = !KEYSTROKES_FORBIDDEN && (KEYSTROKES_ALLOWED || Boolean(clientKeystrokes))
+      const openResult = await openNewSession(link, runtime, folder, prompt, allowKeystrokes)
+      return send(res, 200, {
+        ok: true,
+        mode,
+        url: link,
+        folder,
+        prompt,
+        runtime,
+        keystrokesUsed: openResult?.keystrokesUsed || false,
+        keystrokeFailed: openResult?.keystrokeFailed || false,
+        dryRun: DRY_OPEN,
+      })
+    }
     if (req.method === 'GET' && url.pathname === '/api/costs') return send(res, 200, await costs(normalizeRange(url.searchParams.get('range')), url.searchParams.get('project') || '', normalizeProvider(url.searchParams.get('provider'))))
     if (req.method === 'GET' && url.pathname === '/api/version') return send(res, 200, { version: await appVersion(PUBLIC) })
     if (req.method === 'GET' && url.pathname === '/api/claims') return send(res, 200, { now: Date.now(), claims: await currentClaims() })
+    if (req.method === 'GET' && url.pathname === '/api/notifications') {
+      const notifications = await readNotifications(ZARVIS_HOME)
+      syncNotificationMeta(notifications)
+      return send(res, 200, { now: Date.now(), notifications, unreadCount: unreadCount(notifications) })
+    }
+    if (req.method === 'POST' && url.pathname === '/api/notifications/read') {
+      const body = await readJson(req)
+      const result = await markNotificationsRead(ZARVIS_HOME, { ids: body?.ids, all: Boolean(body?.all) })
+      syncNotificationMeta(result.notifications)
+      pushIfChanged()
+      return send(res, 200, { ok: true, notifications: result.notifications, unreadCount: result.unreadCount })
+    }
+    if (req.method === 'POST' && url.pathname === '/api/notifications/clear') {
+      const body = await readJson(req)
+      const result = await clearNotifications(ZARVIS_HOME, { id: body?.id, all: Boolean(body?.all) })
+      syncNotificationMeta(result.notifications)
+      pushIfChanged()
+      return send(res, 200, { ok: true, notifications: result.notifications, unreadCount: result.unreadCount })
+    }
     // What each listed session was asked and last said, for the palette's content search. Fetched when the palette opens, not pushed live.
     if (req.method === 'GET' && url.pathname === '/api/prompts') {
       const out = {}
@@ -630,8 +851,12 @@ const server = http.createServer(async (req, res) => {
   }
 })
 
+await scmObserver.init().catch(() => {})
 await tick()
+refreshGitTelemetry().catch(() => {})
 setInterval(tick, 1000).unref?.()
+setInterval(() => refreshGitTelemetry().catch((e) => console.error('git telemetry failed:', e.message)), 20_000).unref?.()
+scmObserver.start()
 writeRoster().catch(() => {})
 if (process.env.ZARVIS_COSTS_WARM !== '0') usageScanner.refresh().catch(() => {}) // warm the cache so the first Costs view is quick
 setInterval(() => writeRoster().catch((e) => console.error('roster failed:', e.message)), 5000).unref?.()

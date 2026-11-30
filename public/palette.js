@@ -183,6 +183,10 @@ export const COMMANDS = [
   { id: 'done', group: 'Session', label: 'Mark selected done (or bring it back)', key: 'd' },
   { id: 'undo', group: 'Session', label: 'Undo last park, unpark or done', key: 'z' },
   { id: 'attach', group: 'Session', label: 'Attach workers to manager / assign selected worker to a manager', key: 'a' },
+  { id: 'handoff-claude', group: 'Session', label: 'Hand off selected to fresh session (Claude)', key: 'H c', words: 'handoff rotate fresh context claude' },
+  { id: 'handoff-agy', group: 'Session', label: 'Hand off selected to fresh session (Antigravity)', key: 'H a', words: 'handoff rotate fresh context antigravity' },
+  { id: 'review-claude', group: 'Session', label: 'Review worker branch in fresh session (Claude)', key: 'R c', words: 'review cross-harness branch pr claude' },
+  { id: 'review-agy', group: 'Session', label: 'Review worker branch in fresh session (Antigravity)', key: 'R a', words: 'review cross-harness branch pr antigravity' },
   { id: 'new-interface', group: 'New', label: 'New session: interface (Claude)', key: 'n i c', words: 'interface claude' },
   { id: 'new-interface-agy', group: 'New', label: 'New session: interface (Antigravity)', key: 'n i a', words: 'interface antigravity' },
   { id: 'new-manager', group: 'New', label: 'New session: manager (Claude)', key: 'n m c', words: 'manager claude' },
@@ -199,15 +203,24 @@ export const COMMANDS = [
   { id: 'rail', group: 'Screen', label: 'Toggle project rail', key: 'b' },
   { id: 'ticker', group: 'Screen', label: 'Toggle event ticker', key: 'e' },
   { id: 'events', group: 'Screen', label: 'Open event list', key: 'E', words: 'events recent history' },
+  { id: 'notifications', group: 'Screen', label: 'Toggle notification center', key: 'N', words: 'notifications alerts bell desktop' },
   { id: 'toggle-keystrokes', group: 'Screen', label: 'Antigravity: toggle auto-open keystrokes (macOS)', key: '', words: 'antigravity keystrokes automation mac applescript opt-in' },
   { id: 'help', group: 'Screen', label: 'Key sheet', key: '?', words: 'help keys' },
   { id: 'update', group: 'Screen', label: 'Update app: check for a new version, hard refresh', key: '', words: 'update refresh reload version upgrade' },
 ]
 
-/** The registry plus one "Project: X" command per project chip. */
-export function buildCommands(projects = []) {
+/** The registry plus one "Project: X" command per project chip, and any Project Cues. */
+export function buildCommands(projects = [], cues = []) {
   const hasAll = (c) => c.id !== 'project-all' || projects.length > 0
-  return [...COMMANDS.filter(hasAll), ...projects.map((p) => ({ id: `project:${p}`, group: 'Filter', label: `Project: ${p}`, key: '', words: 'filter' }))]
+  const cueCmds = (Array.isArray(cues) ? cues : []).map((c) => ({
+    id: `cue:${c.name}`,
+    group: 'Cue',
+    label: `Cue: ${c.name}${c.project ? ` (${c.project})` : ''}`,
+    key: '',
+    words: `cue template ${c.project || ''} ${c.role || ''}`.trim(),
+    cue: c,
+  }))
+  return [...COMMANDS.filter(hasAll), ...projects.map((p) => ({ id: `project:${p}`, group: 'Filter', label: `Project: ${p}`, key: '', words: 'filter' })), ...cueCmds]
 }
 
 /**

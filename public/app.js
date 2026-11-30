@@ -18,6 +18,7 @@ let pick = null // the attach picker: { mgr, rows, checked, idx } for a manager,
 let awaitingNew = false // after `n`: the next key picks the new session's role
 let awaitingNewRuntime = false // after `n` + role: the next key picks the runtime (a antigravity · c/space claude)
 let pendingNewRole = ''
+let awaitingHandoff = null // after `H` / `R` / Cue: { mode, sessionId, name, cueName } awaiting runtime (a / c)
 let awaitingRole = false // after `c`: the next key picks the role
 let awaitingFilter = false // after `f`: the next key picks a queue filter (c claude · a antigravity · m/w role · s sub-agents · x clear)
 let sel = null // sessionId of the selected row
@@ -108,13 +109,41 @@ function claimTag(r) {
     .join('')
 }
 
+/** Compact git workspace status chips (conflict/rebasing, N dirty, ↑N / no upstream, clean). */
+function gitChips(g, { showClean = false } = {}) {
+  if (!g) return ''
+  const chips = []
+  if (g.op === 'rebase') chips.push('<span class="gs gs-op" title="Rebase in progress">rebasing</span>')
+  else if (g.op === 'merge') chips.push('<span class="gs gs-op" title="Merge in progress">merging</span>')
+  else if (g.op === 'cherry-pick') chips.push('<span class="gs gs-op" title="Cherry-pick in progress">cherry-picking</span>')
+  if (g.conflicted > 0) {
+    chips.push(`<span class="gs gs-cf" title="${esc(`${g.conflicted} conflicted file${g.conflicted === 1 ? '' : 's'}`)}">${g.conflicted > 1 ? `${g.conflicted} ` : ''}conflict</span>`)
+  }
+  const dirtyCount = (g.staged || 0) + (g.unstaged || 0) + (g.untracked || 0)
+  if (dirtyCount > 0) {
+    const parts = [
+      g.staged ? `${g.staged} staged` : '',
+      g.unstaged ? `${g.unstaged} unstaged` : '',
+      g.untracked ? `${g.untracked} untracked` : '',
+    ].filter(Boolean)
+    chips.push(`<span class="gs gs-dt" title="${esc(parts.join(', '))}">${dirtyCount} dirty</span>`)
+  }
+  if (g.ahead > 0) {
+    chips.push(`<span class="gs gs-up" title="${esc(`${g.ahead} commit${g.ahead === 1 ? '' : 's'} ahead of ${g.upstream || 'upstream'}${g.behind ? `, ${g.behind} behind` : ''}`)}">↑${g.ahead}</span>`)
+  } else if (!g.upstream && g.branch && !g.branch.startsWith('detached@')) {
+    chips.push('<span class="gs gs-nu" title="No upstream tracking branch configured">no upstream</span>')
+  }
+  if (!chips.length && showClean) chips.push('<span class="gs gs-cl" title="Working tree clean">clean</span>')
+  return chips.join('')
+}
+
 /** The Roles view's Checkouts section: every claimed checkout, who holds it, who shares it, windowed around selection. */
 function claimsSection() {
   const list = visibleClaims()
   if (!list.length) return ''
   const home = (p) => p.replace(/^\/(Users|home)\/[^/]+/, '~')
   const selIdx = Math.max(0, list.findIndex((c) => `ck:${c.id}` === sel))
-  const cap = fitCount(Math.max(160, innerHeight - 210), 42)
+  const cap = fitCount(Math.max(160, innerHeight - 210), 58)
   const [c0, c1] = windowAround(selIdx, list.length, cap)
   const slice = list.slice(c0, c1)
   const title = list.length > slice.length ? `Checkouts · ${c0 + 1}–${c1}/${list.length}` : 'Checkouts'
@@ -125,9 +154,12 @@ function claimsSection() {
         const isSel = `ck:${c.id}` === sel
         const pathInfo = `${home(c.root)}${c.branch && c.branch !== c.label ? ` · ${c.branch}` : ''}`
         return (
-          `<div class="q tr ck${c.live ? '' : ' off'}${c.holder.link ? '' : ' nolink'}${isSel ? ' sel' : ''}" data-id="ck:${esc(c.id)}" title="${esc(pathInfo)}"><div class="r1"><span class="clm${c.live ? '' : ' off'}">⛓ ${esc(c.label)}</span><span class="nm">${esc(c.holder.name)}</span>` +
+          `<div class="q tr ck${c.live ? '' : ' off'}${c.holder.link ? '' : ' nolink'}${isSel ? ' sel' : ''}" data-id="ck:${esc(c.id)}" title="${esc(pathInfo)}">` +
+          `<div class="r1"><span class="clm${c.live ? '' : ' off'}" title="${esc(c.label)}">⛓ ${esc(c.label)}</span>` +
           `${c.shared.length ? `<span class="ap">+${c.shared.length}</span>` : ''}` +
+          `${gitChips(c.git, { showClean: true })}` +
           `<span class="wt">${c.live ? 'live' : c.stale ? 'stale' : 'dead'} · ${esc(ago(c.holder.lastWrite))}</span></div>` +
+          `<div class="ck-nm nm" title="${esc(c.holder.name)}">${esc(c.holder.name)}</div>` +
           (isSel ? `<div class="prompt mono">${esc(pathInfo)}</div><span class="go">ENTER ↵ SESSION</span>` : '') +
           `</div>`
         )
@@ -150,10 +182,12 @@ function crumbBase(r) {
 }
 
 const heading = (text) => `<div class="hd sec">${text}</div>`
-const SECTION = { working: 'Working', idle: 'Idle', blocked: 'Needs you', parked_blocked: 'Blocked, parked', waiting_on_child: 'Waiting on a worker', unknown: 'No signal' }
+const SECTION = { working: 'Working', idle: 'Idle', ready_for_review: 'Ready for review', blocked: 'Needs you', parked_blocked: 'Blocked, parked', waiting_on_child: 'Waiting on a worker', unknown: 'No signal' }
+const hasReport = (r) => r.state === 'idle' && !r.parked && Boolean(r.report?.done)
 // Parked-but-blocked sessions are still shown, but apart from "Needs you" so that section and the badge agree.
-const sectionOf = (r) => (r.state === 'blocked' && r.parked ? 'parked_blocked' : r.state)
-const SECTION_RANK = { blocked: 0, parked_blocked: 1, waiting_on_child: 2, working: 3, idle: 4, unknown: 5 }
+// Idle sessions carrying a structured report surface in "Ready for review" without an overdue fuse.
+const sectionOf = (r) => (r.state === 'blocked' && r.parked ? 'parked_blocked' : hasReport(r) ? 'ready_for_review' : r.state)
+const SECTION_RANK = { blocked: 0, parked_blocked: 1, waiting_on_child: 2, ready_for_review: 3, working: 4, idle: 5, unknown: 6 }
 
 function warn(r) {
   return r.warnings?.length ? ` <span class="warn" title="${esc(r.warnings.join('; '))}">▲</span>` : ''
@@ -162,7 +196,7 @@ function warn(r) {
 /** Hollow dot, reason and wake marker for a parked session; empty for any other. */
 function lifeTag(r) {
   if (!r.parked) return ''
-  const wake = r.wakeReady ? '<span class="wr">wake ready</span>' : r.parked.wake?.type === 'date' ? `<span class="ap">wakes ${esc(r.parked.wake.value)}</span>` : ''
+  const wake = r.wakeReady ? '<span class="wr">wake ready</span>' : r.parked.wake?.type === 'pr' ? '<span class="ap">wakes on PR/MR</span>' : r.parked.wake?.type === 'date' ? `<span class="ap">wakes ${esc(r.parked.wake.value)}</span>` : ''
   const by = r.parked.parkedByName ? `<span class="ap">by ${esc(r.parked.parkedByName)}</span>` : ''
   return `<span class="pd" title="parked">○</span><span class="ap">${esc(r.parked.reason)}</span>${by}${wake}`
 }
@@ -179,6 +213,38 @@ function runtimeTag(r) {
 const bgName = (t) => ((t?.label || t?.kind || 'task').length > 28 ? `${(t.label || t.kind).slice(0, 27)}…` : t?.label || t?.kind || 'task')
 
 const openBg = new Set() // sessions whose background-task list is expanded (click the chip)
+const openRep = new Set() // sessions whose report details are expanded (click the chip)
+
+const REPORT_LABEL = { ready_for_review: 'ready for review', checkpoint: 'checkpoint', stuck: 'stuck' }
+
+function reportFields(rep) {
+  if (!rep) return []
+  const out = []
+  if (rep.verified) out.push(['Verified', rep.verified])
+  if (rep.unverified) out.push(['Only checked in code', rep.unverified])
+  if (Array.isArray(rep.commits) && rep.commits.length) out.push(['Commits', rep.commits.join(' · ')])
+  if (rep.openItems) out.push(['Open items', rep.openItems])
+  return out
+}
+
+/** Structured report status chip; click expands Verified / Only checked in code / Commits / Open items. */
+function repTag(r) {
+  const rep = r.report
+  if (!rep?.done) return ''
+  const fields = reportFields(rep)
+  const open = openRep.has(r.sessionId)
+  const label = REPORT_LABEL[rep.status] || 'ready for review'
+  const arrow = fields.length ? `<b>${open ? '▾' : '▸'}</b>` : ''
+  return `<span class="rp rp-${esc(rep.status)}${fields.length ? ' has-det' : ''}${open ? ' open' : ''}" title="${fields.length ? (open ? 'Hide report details' : 'Show report details') : esc(label)}">${esc(label)}${arrow}</span>`
+}
+
+/** Expanded structured report details under a card (matching bgList). */
+function repList(r) {
+  if (!r.report?.done || !openRep.has(r.sessionId)) return ''
+  const fields = reportFields(r.report)
+  if (!fields.length) return ''
+  return `<div class="rpl">${fields.map(([k, v]) => `<div><span class="k">${esc(k)}</span><span class="n">${esc(v)}</span></div>`).join('')}</div>`
+}
 
 /** Running background tasks: a pulsing dot, the first task's name and +N more; click expands the list. Empty when none. */
 function bgTag(r) {
@@ -196,12 +262,46 @@ const LINKS_SHOWN = 3
  * Links the session posted (`npm run link`): HUD chips, three then +N. The URL is re-checked here (safeUrl) and only ever
  * reaches an escaped href; clicks on a chip are ignored by the row's own handler, so they never select or open the session.
  */
+const PR_BADGE = {
+  merged: { cls: 'pr-done', text: () => 'merged', tip: () => 'Merged' },
+  closed: { cls: 'pr-muted', text: () => 'closed', tip: () => 'Closed' },
+  ci_failed: {
+    cls: 'pr-fail',
+    text: (p) => (p.failingChecks?.length ? `CI fail (${p.failingChecks.length})` : 'CI fail'),
+    tip: (p) => (p.failingChecks?.length ? `Failing checks: ${p.failingChecks.join(', ')}` : 'CI failed'),
+  },
+  conflicts: { cls: 'pr-warn', text: () => 'conflict', tip: () => 'Merge conflicts' },
+  changes_requested: { cls: 'pr-warn', text: () => 'changes', tip: () => 'Changes requested' },
+  unresolved: {
+    cls: 'pr-warn',
+    text: (p) => `${p.unresolvedThreads} thread${p.unresolvedThreads > 1 ? 's' : ''}`,
+    tip: (p) => `${p.unresolvedThreads} unresolved discussion thread${p.unresolvedThreads > 1 ? 's' : ''}`,
+  },
+  draft: { cls: 'pr-muted', text: () => 'draft', tip: () => 'Draft' },
+  ci_pending: { cls: 'pr-info', text: () => 'CI pending', tip: () => 'CI checks running' },
+  ready_to_merge: { cls: 'pr-ok', text: () => 'ready', tip: () => 'Ready to merge' },
+  open: { cls: 'pr-info', text: () => 'open', tip: () => 'Open' },
+}
+
+function prPillHtml(p) {
+  if (!p) return ''
+  const b = PR_BADGE[p.status] || PR_BADGE.open
+  return `<span class="pr-st ${b.cls}" title="${esc(b.tip(p))}">${esc(b.text(p))}</span>`
+}
+
 function linksHtml(r) {
   const ls = (Array.isArray(r.links) ? r.links : []).map((l) => ({ url: safeUrl(l?.url) || safeFile(l?.url), label: String(l?.label ?? '').slice(0, 60) })).filter((l) => l.url)
+  const prByUrl = new Map((Array.isArray(r.pr) ? r.pr : []).map((p) => [p.url, p]))
   const clock = clockChip(r.sessionId) + costChip(r)
   if (!ls.length) return clock ? `<div class="lks">${clock}</div>` : ''
   const all = openLk.has(r.sessionId)
-  const chips = (all ? ls : ls.slice(0, LINKS_SHOWN)).map((l) => l.url.startsWith('file:') ? `<button type="button" class="lk lkf" data-u="${esc(l.url)}" title="Open ${esc(decodeURI(l.url.slice(7)))} (Shift-click: show in Finder)"><span>${esc(l.label || l.url)}</span><b aria-hidden="true">▤</b></button>` : `<a class="lk" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" title="${esc(l.url)}"><span>${esc(l.label || l.url)}</span><b aria-hidden="true">↗</b></a>`)
+  const chips = (all ? ls : ls.slice(0, LINKS_SHOWN)).map((l) => {
+    if (l.url.startsWith('file:')) {
+      return `<button type="button" class="lk lkf" data-u="${esc(l.url)}" title="Open ${esc(decodeURI(l.url.slice(7)))} (Shift-click: show in Finder)"><span>${esc(l.label || l.url)}</span><b aria-hidden="true">▤</b></button>`
+    }
+    const pr = prByUrl.get(l.url.replace(/\/(?:files|commits|checks|diffs)(?:\/.*)?$/, '')) || prByUrl.get(l.url)
+    return `<span class="lk-wrap"><a class="lk" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" title="${esc(l.url)}"><span>${esc(l.label || l.url)}</span><b aria-hidden="true">↗</b></a>${prPillHtml(pr)}</span>`
+  })
   const more = ls.length > LINKS_SHOWN ? `<span class="lkm" role="button" title="${all ? 'Show fewer links' : 'Show all links'}">${all ? '−' : `+${ls.length - LINKS_SHOWN}`}</span>` : ''
   return `<div class="lks">${chips.join('')}${more}${clock}</div>`
 }
@@ -254,8 +354,8 @@ function treeRow(r, depth) {
   const roll = r.blockedChildren?.length ? ` <span class="ap">${r.blockedChildren.length} blocked</span>` : ''
   return (
     `<div class="q tr s-${r.state}${r.parked ? ' pkd' : ''}${r.done ? ' dn' : ''}${r.sessionId === sel ? ' sel' : ''}"${nd(r)} style="margin-left:${depth * 22}px" data-id="${esc(r.sessionId)}">` +
-    `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span>${lifeTag(r)}${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${name}${warn(r)}${hint}${roll}${bgTag(r)}${ctxHtml(r)}` +
-    `<span class="wt">${esc(treeStatus(r))}</span></div>${linksHtml(r)}${bgList(r)}<span class="go">ENTER ↵ OPEN</span></div>`
+    `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span>${lifeTag(r)}${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${name}${warn(r)}${hint}${roll}${repTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}` +
+    `<span class="wt">${esc(treeStatus(r))}</span></div>${linksHtml(r)}${bgList(r)}<span class="go">ENTER ↵ OPEN</span>${r.report?.done ? `<div class="rps">${esc(r.report.done)}</div>` : ''}${repList(r)}${handoffBtnHtml(r)}</div>`
   )
 }
 
@@ -295,7 +395,7 @@ function renderParkedInner() {
     parkedList
       .map((r) => {
         const p = r.parked
-        const wake = r.wakeReady ? ' · <span class="wr">wake ready</span>' : p.wake ? ` · wakes ${esc(p.wake.value)}` : ''
+        const wake = r.wakeReady ? ' · <span class="wr">wake ready</span>' : p.wake ? (p.wake.type === 'pr' ? ' · wakes on PR/MR' : ` · wakes ${esc(p.wake.value)}`) : ''
         const by = p.parkedBy ? `by ${esc(p.parkedByName || p.parkedBy)}` : 'by hand'
         return (
           `<div class="q tr pkv${r.archived ? ' arch' : ''}${r.sessionId === sel ? ' sel' : ''}" data-id="${esc(r.sessionId)}">` +
@@ -303,6 +403,7 @@ function renderParkedInner() {
           `<span class="wt">${r.archived ? '<span class="ap">archived</span> ' : ''}parked ${esc(when(p.parkedAt))}</span></div>` +
           `<div class="prompt">${esc(p.reason)} · ${by}${wake}</div>` +
           (p.handoffNote ? `<div class="note">${esc(p.handoffNote)}</div>` : '') +
+          handoffBtnHtml(r, true) +
           `<span class="go">ENTER ↵ OPEN · u UNPARK</span></div>`
         )
       })
@@ -366,6 +467,14 @@ async function loadTree() {
 }
 setInterval(loadTree, 2000)
 
+/** Optional "Hand off (fresh worker)" action on high-context worker cards and Parked cards. */
+function handoffBtnHtml(r, forceParked = false) {
+  const highCtx = r?.role === 'worker' && (r.ctx?.level === 'warn' || r.ctx?.level === 'hot')
+  if (!forceParked && !highCtx) return ''
+  const label = r?.role === 'worker' ? 'Hand off (fresh worker)' : 'Hand off (fresh)'
+  return `<button class="ho" type="button" data-id="${esc(r.sessionId)}" title="Hand off to a fresh session (H)">${label}</button>`
+}
+
 /** The context gauge: a thin bar, the exact token count and a clearly approximate share of the reference window. Server-side numbers only. */
 function ctxHtml(r) {
   const c = r.ctx
@@ -416,16 +525,18 @@ function rowHtml(r, now) {
     renaming === r.sessionId
       ? `<input id="renIn" value="${esc(r.name)}" maxlength="120">`
       : `<span class="nm">${esc(r.name)}</span>` + (r.overlay ? `<span class="ap">app: ${esc(r.title)}</span>` : '')
-  // The section heading already says Working / Idle: drop that line unless it says more (background tasks, no app link).
-  const quiet = r.link && !r.parked && (working || (idle && !r.tasks?.count))
+  // The section heading already says Working / Idle: drop that line unless it says more (report, background tasks, no app link).
+  const quiet = r.link && !r.parked && !r.report?.done && (working || (idle && !r.tasks?.count))
   const cmd = r.command || r.tool ? `<div class="cmd mono"><span class="tool">${esc(r.kind === 'question' ? 'asks' : r.tool)}</span>${esc(r.command)}</div>` : ''
   return (
     `<div class="q${r.parked ? ' pkd' : ''}${r.state === 'unknown' ? ' ns' : ''}${working || r.state === 'waiting_on_child' ? ' wk' : ''}${idle ? ' wk id' : ''}${quiet ? ' quiet' : ''}${od ? ' od' : ''}${r.sessionId === sel ? ' sel' : ''}${fresh.has(r.sessionId) ? ' arrive' : ''}" data-id="${esc(r.sessionId)}"${nd(r)}${canBeOverdue(r) ? '' : ' data-nood="1"'}>` +
-    `<div class="r1"><span class="ri" title="${esc(r.role || '')}">${ICON[r.role] || ''}</span><span class="role ${esc(r.role || '')}">${esc(r.role || '')}</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${lifeTag(r)}${name}${warn(r)}${bgTag(r)}${ctxHtml(r)}<span class="wt num" data-since="${r.since}">${fmt(now - r.since)}</span></div>` +
-    `<div class="prompt">${r.state === 'waiting_on_child' ? esc(r.prompt) + ' · Enter jumps to it' : working ? 'Working…' : idle ? (r.tasks?.count ? `Idle · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : 'Idle — waiting for your next prompt') : esc(r.prompt)}${r.link ? '' : ' <span class="ap">(terminal session: cannot open from here)</span>'}</div>` +
+    `<div class="r1"><span class="ri" title="${esc(r.role || '')}">${ICON[r.role] || ''}</span><span class="role ${esc(r.role || '')}">${esc(r.role || '')}</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${lifeTag(r)}${name}${warn(r)}${repTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}<span class="wt num" data-since="${r.since}">${fmt(now - r.since)}</span></div>` +
+    `<div class="prompt">${r.state === 'waiting_on_child' ? esc(r.prompt) + ' · Enter jumps to it' : working ? 'Working…' : idle ? (r.report?.done ? esc(r.report.done) + (r.tasks?.count ? ` · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : '') : r.tasks?.count ? `Idle · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : 'Idle — waiting for your next prompt') : esc(r.prompt)}${r.link ? '' : ' <span class="ap">(terminal session: cannot open from here)</span>'}</div>` +
     cmd +
     linksHtml(r) +
     bgList(r, now) +
+    repList(r) +
+    handoffBtnHtml(r) +
     fuseHtml(r, now) +
     (fresh.has(r.sessionId) ? '<i class="sweep"></i>' : '') +
     `<span class="go">ENTER ↵ OPEN</span></div>`
@@ -554,6 +665,238 @@ document.addEventListener('click', (e) => { if (listOpen && !e.target.closest('#
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && listOpen) setList(false) })
 paintTickerState()
 paintStrip(null)
+
+// ---- Durable Notification Center (Shift+N / Bell) + opt-in Browser Notifications ----
+const NOTIF_KINDS = ['blocked', 'ready_for_review', 'wake_ready', 'context_warn', 'pr_event']
+const NOTIF_KIND_LABELS = { blocked: 'Blocked', ready_for_review: 'Review', wake_ready: 'Wake', context_warn: 'Context', pr_event: 'PR' }
+let notifOpen = false
+let notifItems = []
+let notifUnread = 0
+let notifNewestId = ''
+let notifSeeded = false
+let desktopAlerts = false
+let notifMute = {}
+const browserNotifiedIds = new Set()
+try { desktopAlerts = localStorage.getItem('zarvis.desktopAlerts') === '1' } catch { /* storage blocked */ }
+try { notifMute = JSON.parse(localStorage.getItem('zarvis.notifMute') || '{}') || {} } catch { notifMute = {} }
+
+function saveNotifPrefs() {
+  try { localStorage.setItem('zarvis.desktopAlerts', desktopAlerts ? '1' : '0') } catch { /* storage blocked */ }
+  try { localStorage.setItem('zarvis.notifMute', JSON.stringify(notifMute)) } catch { /* storage blocked */ }
+}
+
+function paintNotifBadge() {
+  const b = $('#notifBadge')
+  const btn = $('#notifBtn')
+  if (!b || !btn) return
+  b.textContent = notifUnread > 0 ? String(notifUnread) : ''
+  btn.classList.toggle('has-un', notifUnread > 0)
+  btn.setAttribute('aria-expanded', String(notifOpen))
+}
+
+function openNotifItem(n) {
+  if (!n) return
+  const href = n.kind === 'pr_event' ? safeUrl(n.url) : ''
+  if (href) {
+    window.open(href, '_blank', 'noopener,noreferrer')
+    setNotifDrawer(false)
+    return
+  }
+  if (n.sessionId) {
+    setNotifDrawer(false)
+    jumpToSession(n.sessionId)
+  }
+}
+
+function renderNotifDrawer() {
+  const list = $('#notifList')
+  const total = $('#notifTotal')
+  const toggle = $('#notifDesktopToggle')
+  const mutes = $('#notifMutes')
+  if (!list) return
+  if (total) total.textContent = notifItems.length ? `${notifItems.length} total` : 'empty'
+  if (toggle) toggle.checked = desktopAlerts && ('Notification' in window) && Notification.permission === 'granted'
+  if (mutes) {
+    mutes.replaceChildren(...NOTIF_KINDS.map((k) => {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = `nd-mute${notifMute[k] ? ' off' : ''}`
+      btn.textContent = NOTIF_KIND_LABELS[k]
+      btn.title = `${notifMute[k] ? 'Unmute' : 'Mute'} ${NOTIF_KIND_LABELS[k]} desktop alerts`
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        notifMute[k] = !notifMute[k]
+        saveNotifPrefs()
+        renderNotifDrawer()
+      })
+      return btn
+    }))
+  }
+  if (!notifItems.length) {
+    list.replaceChildren(Object.assign(document.createElement('div'), { className: 'nd-empty', textContent: 'No actionable alerts' }))
+    return
+  }
+  list.replaceChildren(...notifItems.map((n) => {
+    const row = document.createElement('div')
+    row.className = `nd-item${n.read ? '' : ' unread'}`
+    const main = document.createElement('div')
+    main.className = 'nd-main'
+    const r1 = document.createElement('div')
+    r1.className = 'nd-row1'
+    const kd = document.createElement('span')
+    kd.className = `nd-kd k-${n.kind}`
+    kd.textContent = NOTIF_KIND_LABELS[n.kind] || n.kind
+    const tm = document.createElement('span')
+    tm.className = 'nd-tm mono'
+    tm.textContent = evTime(n.at)
+    r1.append(kd, tm)
+    const ttl = document.createElement('div')
+    ttl.className = 'nd-ttl'
+    ttl.textContent = n.title
+    const dt = document.createElement('div')
+    dt.className = 'nd-dt'
+    dt.textContent = n.detail || n.sessionName || ''
+    main.append(r1, ttl, dt)
+    const clr = document.createElement('button')
+    clr.type = 'button'
+    clr.className = 'nd-clr'
+    clr.textContent = '×'
+    clr.title = 'Clear notification'
+    clr.setAttribute('aria-label', 'Clear notification')
+    clr.addEventListener('click', async (e) => {
+      e.stopPropagation()
+      const { ok, data } = await post('/api/notifications/clear', { id: n.id })
+      if (ok) {
+        notifItems = Array.isArray(data.notifications) ? data.notifications : []
+        notifUnread = Number(data.unreadCount || 0)
+        paintNotifBadge()
+        renderNotifDrawer()
+      }
+    })
+    row.append(main, clr)
+    row.addEventListener('click', () => openNotifItem(n))
+    return row
+  }))
+  while (list.scrollHeight > list.clientHeight + 1 && list.children.length > 1) list.lastElementChild.remove()
+}
+
+async function fetchNotifications() {
+  try {
+    const res = await fetch('/api/notifications')
+    if (!res.ok) return null
+    const data = await res.json()
+    notifItems = Array.isArray(data.notifications) ? data.notifications : []
+    notifUnread = Number(data.unreadCount || 0)
+    paintNotifBadge()
+    if (notifOpen) renderNotifDrawer()
+    return notifItems
+  } catch {
+    return null
+  }
+}
+
+async function markLoadedNotificationsRead(items) {
+  const unreadIds = (items || []).filter((n) => !n.read).map((n) => n.id)
+  if (!unreadIds.length) return
+  const { ok, data } = await post('/api/notifications/read', { ids: unreadIds })
+  if (ok) {
+    notifItems = Array.isArray(data.notifications) ? data.notifications : notifItems
+    notifUnread = Number(data.unreadCount || 0)
+    paintNotifBadge()
+  }
+}
+
+async function setNotifDrawer(open) {
+  notifOpen = open
+  const drawer = $('#notifDrawer')
+  if (!drawer) return
+  if (open) {
+    drawer.hidden = false
+    if (reduceMotion.matches) drawer.classList.add('on')
+    else requestAnimationFrame(() => drawer.classList.add('on'))
+    paintNotifBadge()
+    renderNotifDrawer()
+    const items = await fetchNotifications()
+    if (items && notifOpen) await markLoadedNotificationsRead(items)
+  } else {
+    drawer.classList.remove('on')
+    drawer.hidden = true
+    paintNotifBadge()
+  }
+}
+
+function fireBrowserNotifications(items) {
+  if (!desktopAlerts || !('Notification' in window) || Notification.permission !== 'granted') return
+  for (const n of items || []) {
+    if (n.read || notifMute[n.kind] || browserNotifiedIds.has(n.id)) continue
+    browserNotifiedIds.add(n.id)
+    try {
+      const bn = new Notification(n.title, {
+        body: n.detail || n.sessionName || '',
+        tag: n.dedupeKey,
+      })
+      bn.onclick = () => {
+        window.focus()
+        openNotifItem(n)
+      }
+    } catch { /* ignore notification errors */ }
+  }
+}
+
+function handleSseNotifications(d) {
+  notifUnread = Number(d.unreadNotifications || 0)
+  paintNotifBadge()
+  const incomingNewest = d.newestNotificationId || ''
+  if (notifSeeded && incomingNewest && incomingNewest !== notifNewestId) {
+    fetchNotifications().then((items) => {
+      if (items) fireBrowserNotifications(items)
+      if (items && notifOpen) markLoadedNotificationsRead(items)
+    })
+  }
+  notifNewestId = incomingNewest
+  notifSeeded = true
+}
+
+$('#notifBtn')?.addEventListener('click', (e) => { e.stopPropagation(); setNotifDrawer(!notifOpen) })
+$('#notifClose')?.addEventListener('click', () => setNotifDrawer(false))
+$('#notifClearAll')?.addEventListener('click', async () => {
+  const { ok, data } = await post('/api/notifications/clear', { all: true })
+  if (ok) {
+    notifItems = Array.isArray(data.notifications) ? data.notifications : []
+    notifUnread = Number(data.unreadCount || 0)
+    paintNotifBadge()
+    renderNotifDrawer()
+  }
+})
+$('#notifDesktopToggle')?.addEventListener('change', async (e) => {
+  const want = e.target.checked
+  if (!want) {
+    desktopAlerts = false
+    saveNotifPrefs()
+    return
+  }
+  if (!('Notification' in window)) {
+    e.target.checked = false
+    toast('Browser notifications are not supported here')
+    return
+  }
+  let perm = Notification.permission
+  if (perm === 'default') perm = await Notification.requestPermission()
+  if (perm === 'granted') {
+    desktopAlerts = true
+    saveNotifPrefs()
+    toast('Desktop alerts enabled')
+  } else {
+    desktopAlerts = false
+    e.target.checked = false
+    saveNotifPrefs()
+    toast('Browser notifications are blocked in site settings')
+  }
+})
+document.addEventListener('click', (e) => {
+  if (notifOpen && !e.target.closest('#notifDrawer, #notifBtn')) setNotifDrawer(false)
+})
+paintNotifBadge()
 
 /** Ambient edge glow on <body>: amber while anything needs you, red once any worker wait is overdue (managers stay amber). Not filtered: it is the attention signal. */
 function updateAmbient(now = Date.now()) {
@@ -1036,6 +1379,32 @@ async function newSession(role, runtime = 'claude') {
   toast(ok ? msg : data?.error || 'New session failed', data?.keystrokeFailed ? 8000 : data?.marker ? 7000 : 3500)
 }
 
+const hasReviewTarget = (r) => Boolean(r && r.role === 'worker' && (r.branch || (r.links || []).some((l) => l?.url && (/\/(?:pull|merge_requests)\/\d+/i.test(l.url) || /^(?:PR|MR)\b/i.test(l.label || '')))))
+
+async function launchHandoff(mode, sessionId, runtime = 'claude', cueName = '') {
+  const { ok, data } = await post('/api/handoff', { mode, sessionId, runtime, cueName, keystrokes: agyKeystrokes })
+  if (data?.prompt && navigator.clipboard?.writeText) {
+    try { await navigator.clipboard.writeText(data.prompt) } catch {}
+  }
+  const where = data?.folder ? ` in ${data.folder.split(/[\\/]/).pop()}` : ''
+  const rtLabel = runtime === 'antigravity' ? 'Antigravity' : 'Claude Code'
+  const actionLabel = mode === 'review' ? 'review' : mode === 'cue' ? `cue “${cueName}”` : 'handoff'
+  let msg = `Opening ${actionLabel} in ${rtLabel}${where} (prefilled, not sent)…${data?.dryRun ? ' (dry run)' : ''}`
+  if (runtime === 'antigravity' && (!data?.keystrokesUsed || data?.keystrokeFailed)) {
+    msg = `Antigravity activated (prompt copied). Press ⌘N then ⌘V to paste ${actionLabel}!`
+  }
+  toast(ok ? msg : data?.error || `${actionLabel} failed`, data?.keystrokeFailed ? 8000 : 5000)
+}
+
+function startHandoff(mode = 'handoff', sessionId = '') {
+  const r = sessionId ? items().find((x) => x.sessionId === sessionId) || selRow() : selRow()
+  if (!r) return toast('Select a session first')
+  if (mode === 'review' && !hasReviewTarget(r)) return toast('Select a worker with a branch or linked PR/MR to review')
+  awaitingHandoff = { mode, sessionId: r.sessionId, name: r.name, cueName: '' }
+  const label = mode === 'review' ? 'Review' : 'Hand off'
+  toast(`${label} “${r.name}”: a antigravity · c claude (or Space/Enter) · Esc cancels`, 60000)
+}
+
 async function lifecycle(path, body, label, back) {
   const { ok, data } = await post(path, body)
   if (!ok) return toast(data.error || 'Failed')
@@ -1062,6 +1431,8 @@ function parkSel() {
   parking = { sessionId: r.sessionId, name: r.name }
   $('#parkHd').textContent = `Park “${r.name}”`
   for (const id of ['#parkReason', '#parkDate', '#parkNote']) $(id).value = ''
+  $('#parkPr').checked = false
+  $('#parkDate').disabled = false
   $('#ovPark').classList.add('on')
   $('#parkReason').focus()
 }
@@ -1076,9 +1447,11 @@ async function commitPark() {
   const reason = $('#parkReason').value.trim()
   if (!reason) return toast('A park needs a one-line reason')
   const { sessionId, name } = parking
+  const wakePr = $('#parkPr').checked
   const date = $('#parkDate').value.trim()
-  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return toast('Wake date must be YYYY-MM-DD, or blank')
-  const body = { sessionId, reason, wake: date ? { type: 'date', value: date } : null, handoffNote: $('#parkNote').value }
+  if (!wakePr && date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return toast('Wake date must be YYYY-MM-DD, or blank')
+  const wake = wakePr ? { type: 'pr' } : date ? { type: 'date', value: date } : null
+  const body = { sessionId, reason, wake, handoffNote: $('#parkNote').value }
   closePark()
   await lifecycle('/api/park', body, `Parked “${name}”`, () => post('/api/unpark', { sessionId }))
 }
@@ -1106,6 +1479,10 @@ for (const id of ['#parkReason', '#parkDate', '#parkNote']) {
     else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || id !== '#parkNote')) { e.preventDefault(); commitPark() }
   })
 }
+$('#parkPr').addEventListener('change', (e) => {
+  $('#parkDate').disabled = e.target.checked
+  if (e.target.checked) $('#parkDate').value = ''
+})
 $('#parkGo').addEventListener('click', () => parking && commitPark())
 
 $('#flt').addEventListener('input', (e) => { filter = e.target.value; if (rawTree) applyTree() })
@@ -1395,6 +1772,10 @@ const RUN = {
   done: () => (items().length ? doneSel() : toast('Nothing to mark done')),
   undo: undoLast,
   attach: openPick,
+  'handoff-claude': () => { const r = selRow(); return r ? launchHandoff('handoff', r.sessionId, 'claude') : toast('Select a session first') },
+  'handoff-agy': () => { const r = selRow(); return r ? launchHandoff('handoff', r.sessionId, 'antigravity') : toast('Select a session first') },
+  'review-claude': () => { const r = selRow(); return hasReviewTarget(r) ? launchHandoff('review', r.sessionId, 'claude') : toast('Select a worker with a branch or linked PR/MR to review') },
+  'review-agy': () => { const r = selRow(); return hasReviewTarget(r) ? launchHandoff('review', r.sessionId, 'antigravity') : toast('Select a worker with a branch or linked PR/MR to review') },
   'new-interface': () => newSession('interface', 'claude'),
   'new-interface-agy': () => newSession('interface', 'antigravity'),
   'new-manager': () => newSession('manager', 'claude'),
@@ -1411,6 +1792,7 @@ const RUN = {
   rail: () => setRail(!railOpen),
   ticker: () => setTicker(!tickerOpen),
   events: () => setList(!listOpen),
+  notifications: () => setNotifDrawer(!notifOpen),
   'toggle-keystrokes': toggleAgyKeystrokes,
   help: toggleHelp,
   update: openUpdate,
@@ -1440,6 +1822,7 @@ function paletteSessions() {
 
 // Prompt and last reply per session id, fetched when the palette opens so a query can match what a session was asked.
 let promptText = {}
+let cuesList = []
 async function loadPrompts() {
   try {
     promptText = await (await fetch('/api/prompts')).json()
@@ -1448,9 +1831,22 @@ async function loadPrompts() {
     /* the palette still searches names, branches and notes */
   }
 }
+async function loadCues() {
+  try {
+    const d = await (await fetch('/api/cues')).json()
+    cuesList = Array.isArray(d?.cues) ? d.cues : []
+    if (palette) renderPalette(true)
+  } catch {
+    /* cues are optional */
+  }
+}
 const withPrompts = (rows) => rows.map((r) => (promptText[r.sessionId] ? { ...r, prompt: promptText[r.sessionId].prompt, reply: promptText[r.sessionId].reply } : r))
 
-const paletteEntries = () => paletteSearch(palette.q, withPrompts(paletteSessions()), buildCommands(projectList().map((p) => p.project)), { stateLabel: (r) => STATE_LABEL[r.state] || r.state, schedules: schedList })
+const activePaletteCues = () => {
+  const p = (selRow()?.project || activeProject() || '').toLowerCase()
+  return cuesList.filter((c) => !c.project || !p || c.project.toLowerCase() === p)
+}
+const paletteEntries = () => paletteSearch(palette.q, withPrompts(paletteSessions()), buildCommands(projectList().map((p) => p.project), activePaletteCues()), { stateLabel: (r) => STATE_LABEL[r.state] || r.state, schedules: schedList })
 
 function markName(label, idx) {
   if (!idx.length) return esc(label)
@@ -1516,6 +1912,7 @@ function openPalette(prefix = '') {
   renderPalette(true)
   $('#palIn').focus()
   loadPrompts()
+  loadCues()
 }
 
 function closePalette(restore = true) {
@@ -1556,6 +1953,13 @@ function runPalette(i) {
   if (e.type === 'schedule') return selectLane(e.ref.name)
   const id = e.ref.id
   if (id.startsWith('project:')) return setProject(id.slice(8))
+  if (id.startsWith('cue:')) {
+    const cueName = id.slice(4)
+    const r = selRow()
+    awaitingHandoff = { mode: 'cue', sessionId: r?.sessionId || '', name: r?.name || 'new session', cueName }
+    toast(`Cue “${cueName}”: a antigravity · c claude (or Space/Enter) · Esc cancels`, 60000)
+    return
+  }
   RUN[id]?.()
 }
 
@@ -1647,6 +2051,19 @@ document.addEventListener('keydown', (e) => {
     }
     return
   }
+  if (awaitingHandoff) {
+    const h = awaitingHandoff
+    awaitingHandoff = null
+    $('#toast').classList.remove('on')
+    if (e.key === 'Escape') return
+    const runtime = { a: 'antigravity', A: 'antigravity', c: 'claude', C: 'claude', ' ': 'claude', Spacebar: 'claude', Enter: 'claude' }[e.key]
+    if (runtime !== undefined) {
+      e.preventDefault()
+      launchHandoff(h.mode, h.sessionId, runtime, h.cueName)
+      return
+    }
+    return
+  }
   if (awaitingRole) {
     awaitingRole = false
     $('#toast').classList.remove('on')
@@ -1668,6 +2085,7 @@ document.addEventListener('keydown', (e) => {
     return
   }
   const help = $('#ovHelp')
+  if (e.key === 'Escape' && notifOpen) { e.preventDefault(); return setNotifDrawer(false) }
   if (view === 'costs' && !help.classList.contains('on') && ['j', 'k', 'ArrowDown', 'ArrowUp', 'Enter', 'Escape', 'Backspace'].includes(e.key)) {
     e.preventDefault()
     return e.key === 'Enter' ? enterCost() : e.key === 'Escape' || e.key === 'Backspace' ? leaveCost() : moveCost(e.key === 'j' || e.key === 'ArrowDown' ? 1 : -1)
@@ -1701,6 +2119,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'b') { e.preventDefault(); setRail(!railOpen) }
   else if (e.key === 'e') { e.preventDefault(); setTicker(!tickerOpen) }
   else if (e.key === 'E') { e.preventDefault(); setList(!listOpen) }
+  else if (e.key === 'N') { e.preventDefault(); setNotifDrawer(!notifOpen) }
   else if (e.key === 'v') { e.preventDefault(); toggleParkedShown() }
   else if (e.key === 'm' || e.key === 'w') { e.preventDefault(); toggleRoleKey(e.key) }
   else if (e.key === 'h') { e.preventDefault(); cycleHarnessKey() }
@@ -1720,6 +2139,8 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'C' && view === 'tree') { e.preventDefault(); classifyGroup() }
   else if (e.key === 'r' && view === 'costs') { e.preventDefault(); startCostRename() }
   else if (e.key === 'r' && items().length) { e.preventDefault(); startRename() }
+  else if (e.key === 'H' && (view === 'queue' || view === 'tree' || view === 'parked')) { e.preventDefault(); startHandoff('handoff') }
+  else if (e.key === 'R' && (view === 'queue' || view === 'tree' || view === 'parked')) { e.preventDefault(); startHandoff('review') }
   else if (e.key === 'n') { e.preventDefault(); startNew() }
 })
 
@@ -1728,6 +2149,13 @@ for (const el of [$('#list'), $('#side')]) {
   el.addEventListener('click', (e) => {
     const q = e.target.closest('.q')
     if (!q || e.target.tagName === 'INPUT') return
+    const ho = e.target.closest('.ho')
+    if (ho) {
+      e.stopPropagation()
+      sel = ho.dataset.id
+      startHandoff('handoff', ho.dataset.id)
+      return
+    }
     const kk = e.target.closest('.lkk')
     if (kk) return openManagerCost(kk.dataset.m)
     const ck = e.target.closest('.lkc')
@@ -1740,10 +2168,11 @@ for (const el of [$('#list'), $('#side')]) {
     }
     sel = q.dataset.id
     if (e.target.closest('.lkm')) openLk.has(sel) ? openLk.delete(sel) : openLk.add(sel)
+    if (e.target.closest('.rp.has-det')) openRep.has(sel) ? openRep.delete(sel) : openRep.add(sel)
     if (e.target.closest('.bg')) openBg.has(sel) ? openBg.delete(sel) : openBg.add(sel)
     render()
   })
-  el.addEventListener('dblclick', (e) => { if (e.target.closest('.q') && !e.target.closest('.lk, .lkm')) openSel() })
+  el.addEventListener('dblclick', (e) => { if (e.target.closest('.ho')) return; if (e.target.closest('.q') && !e.target.closest('.lk, .lkm')) openSel() })
 }
 // ---- Update app: a banner when the app on disk changed, and a dialog that checks and hard-refreshes ----
 let loadedVersion = ''
@@ -1911,6 +2340,7 @@ es.onmessage = (m) => {
   setHook(d.hook)
   claims = Array.isArray(d.claims) ? d.claims : []
   pushPushed(d.events)
+  handleSseNotifications(d)
   setQueue(d.queue)
 }
 es.onerror = () => live(false)

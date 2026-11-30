@@ -30,6 +30,22 @@ an asset upload), PRs or MRs opened via `Bash` / `run_command` (`gh pr create`, 
 (`ArtifactMetadata.UserFacing: true`) are pinned to its card automatically by the hook on `PostToolUse`, with no
 `npm run link` call. They count toward the 8-link limit like any other link. An `Artifact` chip is labelled with the page's `<title>` (HTML) or first `# heading` (Markdown), else `Artifact<n>.<type>`; standalone `.html` reports and user-facing Antigravity artifacts use `<title>` / first `# heading`, falling back to the file name. Off with `ZARVIS_AUTO_LINKS=0` or `"autoLinks": false` in `~/.zarvis/state.json`.
 
+**Read-only PR/MR & CI observer.** Pinned `PR #<n>` (GitHub) and `MR !<n>` (GitLab) links on non-done sessions are polled asynchronously via read-only `gh api` / `glab api` GET endpoints every `ZARVIS_SCM_POLL_SEC` seconds (default `60`; disable with `ZARVIS_SCM_POLL=0` or `"scmPoll": false` in `~/.zarvis/state.json`), writing a minimal-facts snapshot to `~/.zarvis/scm-cache.json` and rendering compact status pills beside link chips (`CI fail`, `conflict`, `changes`, `N threads`, `draft`, `CI pending`, `ready`, `merged`, `closed`). Only `github.com` and `gitlab.com` are queried by default; self-managed hosts require explicit opt-in via `ZARVIS_SCM_HOSTS` (comma-separated) or `scmAllowedHosts` in `~/.zarvis/state.json`. Transitions to `ci_failed`, `conflicts`, `changes_requested`, `ready_to_merge`, `merged`, or `closed` emit deduplicated ticker events.
+
+## Structured worker reports
+
+Workers can record a structured outcome (`ready_for_review`, `checkpoint`, or `stuck`) in `~/.zarvis/reports/<session id>.json` using `npm run report`, or simply end their turn with the structured `Done:` / `Branch:` / `Commits:` / `Verified:` / `Only checked in code:` / `Open items:` block (which the `Stop` hook extracts automatically when no explicit report was recorded for that turn).
+
+```bash
+npm run report -- --done "Implemented X" --verified "npm test (481/481)" --unverified "nothing" --open "none" --branch "fix/x" [--link <url|path>] [--by <session id>]
+npm run report -- --checkpoint "Completed phase 1" [--by <session id>]
+npm run report -- --stuck "Blocked on missing API key" [--by <session id>]
+npm run report -- get <session id> [--json]
+npm run report -- clear [--by <session id>]
+```
+
+`--by` accepts a CLI session id or desktop `local_…` id, falling back to `CLAUDE_CODE_SESSION_ID`. Passing `--link` delegates validation and storage to `npm run link` (`addLink()`). Starting a new turn (`UserPromptSubmit` / `pre_invocation`) clears any stale report from the previous turn, and `SessionEnd` removes the report file. Idle workers carrying a report surface in the **Ready for review** queue section (without an overdue fuse), in `roster.md` (`[ready for review: <done>]` / `[checkpoint: <done>]` / `[stuck: <done>]`), and in `npm run roster -- get|list --json` (`report`).
+
 ## Schedule
 
 The Schedule view (`s`, or Tab) is a timeline of the upcoming runs of your scheduled jobs: one lane per job, a fixed
@@ -161,7 +177,7 @@ one line why. Claims live in `~/.zarvis/claims/<id>.json` (id = first 16 hex of 
 real path), written atomically; a new claim is created exclusively, so two sessions cannot both create it.
 
 **Where you see them.** `~/.zarvis/roster.md` has a *Checkouts* section (root, label, branch, holder,
-sharers, last write, live/stale); `GET /api/claims` and the live-update payload carry them; the dashboard
+sharers, last write, live/stale); `GET /api/claims`, `GET /api/queue`, `GET /api/tree`, `npm run claims -- list [--json]`, and `~/.zarvis/roster.md` also surface cached read-only git workspace telemetry (`conflict`/`rebasing`, dirty counts, ahead/no-upstream, or `clean`) refreshed every 20s via `git --no-optional-locks status --porcelain=v2 --branch` (off with `ZARVIS_GIT_STATUS=0` or `"gitStatus": false` in `~/.zarvis/state.json`). `npm run park -- done` and `done-children` refuse when a target worker holds a live/recent claim on a dirty worktree unless `--force` is passed; `npm run park -- park` prints a non-fatal stderr warning when a held worktree is dirty or has unpushed commits. The dashboard
 puts a `⛓ LABEL` chip on the holder's rows (`⇄` on a sharer's) and lists checkouts at the top of the Roles view. Checkout cards are selectable like session rows (`j`/`k`, click); `Enter` or a double-click opens the holder in the Claude desktop app, and a holder with no app session (a terminal session) only shows a notice and its card is not marked as openable.
 
 **Upgrading.** The guard is two new hook entries (a second `PreToolUse` and `PostToolUse`, each with
@@ -198,3 +214,17 @@ To have an agent log other things, paste this into a project's `CLAUDE.md` (adju
 After every git push, run: npm run --prefix /path/to/zarvis event -- 'pushed <branch>' --kind push --by $CLAUDE_CODE_SESSION_ID
 When a task is finished, run the same with --kind done and a one-line summary.
 ```
+
+## Project Cues
+
+Reusable prompt-only templates stored in `~/.zarvis/cues.json` (up to 40 cues, 2000-character prompt cap, global or scoped to a project). Cues are never executed as shell commands and are always prefilled for human review (never auto-sent).
+
+```sh
+npm run cue -- add "Fix CI failures" --project my-app --role worker --prompt "Inspect failing checks on {pr} for branch {branch}, fix root cause, run tests, commit."
+npm run cue -- list [--project my-app] [--json]
+npm run cue -- remove "Fix CI failures" [--project my-app]
+```
+
+Supported placeholders (expanded server-side from trusted session metadata; unknown placeholders are left literal): `{project}`, `{branch}`, `{worktree}`, `{initiative}`, `{pr}`, `{parent}`, `{handoff}`.
+
+In the web UI, open the command palette (`Cmd/Ctrl+K`) and search `> Cue: <name>` to launch a prefilled session for the selected row.

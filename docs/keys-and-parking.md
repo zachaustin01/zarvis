@@ -4,19 +4,22 @@
 
 ## Keys
 
-`j`/`k` or arrows move · `]`/`[` (or `PageDown`/`PageUp`, the wheel, a swipe, or the pager) turn the page when the list does not fit the window (nothing scrolls) · `Cmd/Ctrl+K` command palette (fuzzy-find a session by name or by what it was asked and last said, or run any key action; `>` commands only, `@` sessions only, `#` projects only) · `b` show/hide the project rail (wide windows) · `e` collapse/expand the event ticker · `E` (Shift+E) open/close the event list · `Tab`/`Shift+Tab` cycle Queue → Roles → Parked → Schedule → Costs (`1`–`5` or `q`/`t`/`p`/`s`/`$` jump straight there; not while typing in a box) · `i` jump to the interface session · `v` visibility toggle (Queue: show/hide sub-agents · Roles: show/hide parked sessions, hidden by default · Costs: by project/manager; remembered) · `m`/`w` queue role filter (managers / workers only; again to clear; remembered) · `h` cycle queue harness filter (All / Claude Code / Antigravity; remembered) · `f` queue filter chord (`c` Claude, `a` Antigravity, `m`/`w` role, `s` sub-agents, `x` clear) · `0` clear all queue filters · `g` pick a project filter (All first, then A to Z; type to narrow; remembered; blocked sessions in other projects stay counted) · `G` All projects, again to go back to the last one · `Enter` open in Claude (on a Roles-view checkout card: the session holding it) · `n` new Claude Code session · `r` rename
+`j`/`k` or arrows move · `]`/`[` (or `PageDown`/`PageUp`, the wheel, a swipe, or the pager) turn the page when the list does not fit the window (nothing scrolls) · `Cmd/Ctrl+K` command palette (fuzzy-find a session by name or by what it was asked and last said, or run any key action; `>` commands only, `@` sessions only, `#` projects only) · `b` show/hide the project rail (wide windows) · `e` collapse/expand the event ticker · `E` (Shift+E) open/close the event list · `N` (Shift+N) open/close the Notification Center (durable actionable alerts, mark read, clear, and opt-in desktop alerts) · `Tab`/`Shift+Tab` cycle Queue → Roles → Parked → Schedule → Costs (`1`–`5` or `q`/`t`/`p`/`s`/`$` jump straight there; not while typing in a box) · `i` jump to the interface session · `v` visibility toggle (Queue: show/hide sub-agents · Roles: show/hide parked sessions, hidden by default · Costs: by project/manager; remembered) · `m`/`w` queue role filter (managers / workers only; again to clear; remembered) · `h` cycle queue harness filter (All / Claude Code / Antigravity; remembered) · `f` queue filter chord (`c` Claude, `a` Antigravity, `m`/`w` role, `s` sub-agents, `x` clear) · `0` clear all queue filters · `g` pick a project filter (All first, then A to Z; type to narrow; remembered; blocked sessions in other projects stay counted) · `G` All projects, again to go back to the last one · `Enter` open in Claude (on a Roles-view checkout card: the session holding it) · `n` new Claude Code session · `H` hand off selected session to a fresh context (`c` Claude, `a` Antigravity) · `R` review worker branch in a fresh read-only session (`c` Claude, `a` Antigravity) · `r` rename
 (overlay; Esc cancels; empty restores the app title) · `P` park (Shift+P) · `d` done · `u` unpark · `z` undo ·
 `p` parked view · `s` schedule (`-`/`=` widen/narrow its window) · `$` costs (`v` project/manager, `-`/`=` range) · `/` search the role tree · `?` key sheet.
 
 `n` opens a new session in the Claude desktop app via `claude://code/new`, in the selected
 session's repo (its root, not its worktree), or a plain new session when nothing is selected.
 
+`H` (Shift+H) hands off the selected session in Queue, Roles, or Parked to a fresh context (`c` Claude or `a` Antigravity), preserving its `[zarvis: role=...]` tag and parent manager, launching workers in their live worktree (falling back to repo root) and managers in repo root, with branch, linked PR/MR, and park/handoff context prefilled (never auto-sent). High-context worker cards (`warn`/`hot`) and Parked cards also show a **Hand off (fresh worker)** button.
+
+`R` (Shift+R) launches an independent read-only review session (`c` Claude or `a` Antigravity) in the repo root against a worker's branch or linked PR/MR.
+
 ## Park and done
 
-`P` (Shift+P) parks the selected session: a one-line reason, an optional wake date (`YYYY-MM-DD`, blank for
-none) and a handoff note (Enter or ⌘/Ctrl+Enter saves). A parked session leaves the "Needs you"
+`P` (Shift+P) parks the selected session: a one-line reason, an optional wake condition (wake date `YYYY-MM-DD`, or **Wake on PR/MR event**), and a handoff note (Enter or ⌘/Ctrl+Enter saves). A parked session leaves the "Needs you"
 queue and shows dim with a hollow dot in the role tree; a *blocked* parked session still appears in
-the queue, marked. When its wake date passes it is marked **wake ready** and returns to the queue.
+the queue, marked. When its wake date passes or a linked PR/MR enters an actionable state (`ci_failed`, `conflicts`, `changes_requested`, `unresolved`, `ready_to_merge`, `merged`, or `closed`) observed after parking, it is marked **wake ready** and returns to the queue.
 `u` (or `P` again) unparks. `d` marks a session done: hidden everywhere unless you search the role
 tree (`/`), where `d` brings it back. `z` undoes the last park, unpark or done.
 
@@ -29,7 +32,7 @@ reasons and notes; `u` unparks the selected one.
 A manager can park or mark done a finished worker so it drops out of your attention:
 
 ```bash
-npm run park -- park <workerSessionId> --by <managerSessionId> --reason "PR 7 merged" --note "..." [--wake YYYY-MM-DD]
+npm run park -- park <workerSessionId> --by <managerSessionId> --reason "PR 7 merged" --note "..." [--wake YYYY-MM-DD|pr]
 npm run park -- unpark <workerSessionId> --by <managerSessionId>
 npm run park -- done <workerSessionId> --by <managerSessionId>
 npm run park -- undone <workerSessionId> --by <managerSessionId>

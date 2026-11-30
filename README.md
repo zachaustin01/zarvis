@@ -87,11 +87,14 @@ All run with the server stopped; none need extra setup beyond `npm run setup`.
 | `npm run park` | Managers and workers park or mark done finished sessions | [keys-and-parking](docs/keys-and-parking.md#managers-parking-their-own-workers) |
 | `npm run claims` | Claim / release a checkout, list holders | [session-tools](docs/session-tools.md#checkout-claims) |
 | `npm run link` | Attach links to a session card | [session-tools](docs/session-tools.md#session-links) |
+| `npm run report` | Record or inspect a structured worker report | [session-tools](docs/session-tools.md#structured-worker-reports) |
 | `npm run event` | Push a line to the footer ticker | [session-tools](docs/session-tools.md#pushing-events) |
 | `npm run schedule` | Register scheduled jobs for the timeline | [session-tools](docs/session-tools.md#schedule) |
 | `npm run costs` | Token usage and API-equivalent cost | [session-tools](docs/session-tools.md#costs) |
 | `npm run project` | Tag sessions with a project | [session-tools](docs/session-tools.md#costs) |
+| `npm run cue` | Save and list reusable Project Cues | [session-tools](docs/session-tools.md#project-cues) |
 | `npm run role` | Set, clear or reset session roles from the CLI | [roles-and-roster](docs/roles-and-roster.md#role-cli) |
+| `npm run doctor` | Self-diagnostic for hooks, skills, sources, and `~/.zarvis/` hygiene (`--json`, `--fix`, `--dry-run`) | [hook](docs/hook.md) |
 
 ## Reference docs
 
@@ -113,8 +116,12 @@ All run with the server stopped; none need extra setup beyond `npm run setup`.
 | `ZARVIS_WORKING_MAX_AGE_MIN` | Drop a quiet working session after this (default 30) |
 | `ZARVIS_CONTEXT_WINDOW` | Reference window for the context bar (default 1,000,000) |
 | `ZARVIS_AUTO_EVENTS=0` / `ZARVIS_AUTO_LINKS=0` | Turn off automatic ticker events / card links |
+| `ZARVIS_SCM_POLL=0` / `ZARVIS_SCM_POLL_SEC=60` | Disable or tune read-only PR/MR & CI polling (`"scmPoll": false` in `state.json`) |
+| `ZARVIS_SCM_HOSTS=gitlab.example.com` | Comma-separated self-managed GitHub/GitLab hosts allowlisted for `gh`/`glab` polling (`scmAllowedHosts` in `state.json`) |
 | `ZARVIS_DESKTOP_SESSIONS`, `ZARVIS_CLI_PROJECTS` | Override where session records are read from |
 | `ZARVIS_DRY_OPEN=1` | Report the `claude://` link instead of opening it |
+| `ZARVIS_NOTIFY_BLOCKED_AFTER_SEC` | Grace delay in seconds before a `blocked` session notifies (default `15`, `0` = immediate) |
+| `ZARVIS_OS_NOTIFICATIONS=1` | Opt-in macOS `osascript` notification fallback when no browser client is connected |
 
 ## Repo layout
 

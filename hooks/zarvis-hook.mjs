@@ -142,6 +142,37 @@ export function askedQuestion(tailText) {
   return null
 }
 
+/** Last assistant text message in the current turn from a Claude transcript tail, or ''. */
+export function lastAssistantText(tailText) {
+  const lines = String(tailText).split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let r
+    try {
+      r = JSON.parse(lines[i])
+    } catch {
+      continue
+    }
+    if (!r || typeof r !== 'object' || r.isSidechain) continue
+    const content = r.message?.content
+    if (r.type === 'user' && !r.isMeta) {
+      const parts = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []
+      if (parts.some((p) => p?.type === 'text' && String(p.text ?? '').trim())) return ''
+      continue
+    }
+    if (r.type !== 'assistant') continue
+    if (typeof content === 'string' && content.trim()) return content
+    if (Array.isArray(content)) {
+      const text = content
+        .filter((p) => p?.type === 'text' && typeof p.text === 'string')
+        .map((p) => p.text)
+        .join('\n')
+        .trim()
+      if (text) return text
+    }
+  }
+  return ''
+}
+
 /** The blocked marker for a session whose turn ended waiting on the user's answer. Exported for tests. */
 export function buildQuestionMarker(payload, q, now = Date.now()) {
   return {
@@ -316,7 +347,13 @@ async function main() {
   } else if (mode === 'clear') {
     await clearMarker(file)
   } else if (mode === 'done') {
-    await Promise.all([clearMarker(file), clearMarker(workFile), clearMarker(path.join(home, 'tasks', `${id}.json`)), clearMarker(path.join(home, 'links', `${id}.json`))])
+    await Promise.all([
+      clearMarker(file),
+      clearMarker(workFile),
+      clearMarker(path.join(home, 'tasks', `${id}.json`)),
+      clearMarker(path.join(home, 'links', `${id}.json`)),
+      clearMarker(path.join(home, 'reports', `${id}.json`)),
+    ])
     try {
       ;(await import('../lib/claims.mjs')).releaseSession(home, id)
     } catch {
@@ -329,18 +366,30 @@ async function main() {
     }
   } else if (mode === 'idle') {
     if (agentId) return // a subagent's lifecycle event says nothing about the visible session
+    let tail = null
+    if (typeof payload.transcript_path === 'string' && payload.hook_event_name !== 'SessionStart') {
+      try {
+        tail = await readTail(payload.transcript_path)
+      } catch {
+        /* transcript missing or unreadable: plain idle */
+      }
+    }
     // A turn can end while a background subagent still waits on a prompt: that prompt stands.
     if (!(await readJson(file))?.agentId) {
-      let q = null
-      if (typeof payload.transcript_path === 'string' && payload.hook_event_name !== 'SessionStart') {
-        try {
-          q = askedQuestion(await readTail(payload.transcript_path))
-        } catch {
-          /* transcript missing or unreadable: plain idle */
-        }
-      }
+      const q = tail ? askedQuestion(tail) : null
       if (q) await writeAtomic(file, buildQuestionMarker(payload, q))
       else await clearMarker(file)
+    }
+    if (tail && payload.hook_event_name !== 'SessionStart') {
+      try {
+        const { readReport, parseStructuredReport, writeReport } = await import('../lib/reports.mjs')
+        if (!(await readReport(home, id))) {
+          const parsed = parseStructuredReport(lastAssistantText(tail))
+          if (parsed) await writeReport(home, id, parsed)
+        }
+      } catch {
+        /* report extraction is best effort */
+      }
     }
     await writeAtomic(workFile, buildWorking(payload, null, Date.now(), 'idle'))
     await backgroundTasks('idle', payload, home)
@@ -348,6 +397,7 @@ async function main() {
   } else if (mode === 'start' || mode === 'resume' || mode === 'work') {
     const prev = mode !== 'start' ? await readJson(workFile) : null
     if (mode === 'start') {
+      await clearMarker(path.join(home, 'reports', `${id}.json`))
       // "First prompt" = we are the first `start` to claim the `<id>.first` sentinel (wx write).
       // The working marker can't tell us: SessionStart's idle writes one before any prompt, and
       // idle/work/resume rewrite it. The sentinel is not .json, so the server's role reader skips it.

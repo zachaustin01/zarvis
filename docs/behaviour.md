@@ -28,6 +28,12 @@
   (row text "Waiting for your answer", the question as the command line) instead of an idle one. It clears like
   any blocked marker: a new prompt, the next tool call, SessionEnd. An unreadable transcript just means idle.
   No new hook events: nothing to re-run.
+- **Structured worker reports & Ready for review**: idle non-parked sessions carrying a report in
+  `~/.zarvis/reports/<sessionId>.json` (written explicitly via `npm run report` or auto-extracted on `Stop`
+  from a closing `Done:` / `Verified:` / ... block when at least `Done:` and one other field appear) surface in
+  a dedicated **Ready for review** queue section with the one-line `Done:` summary and click-to-expand details,
+  without triggering the overdue red fuse. Starting a new turn (`UserPromptSubmit` / `pre_invocation`) clears
+  any stale report from the prior turn, and `SessionEnd` cleans up the report file.
 - Only sessions with their own marker appear (leaf-only); a parent waiting on a child never does.
 - **Worktrees and scratch sessions**: `splitWorktree()` and `projectPathOf()` roll `.claude/worktrees/<name>`,
   sibling `<repo>-worktrees/<name>` directories, and linked git worktrees (`.git` `gitdir: …/<repo>/.git/worktrees/<name>`)
@@ -44,7 +50,7 @@
 - Markers are dropped if the session record is archived/deleted, the session has no record or
   transcript, or the marker is older than 12 h (`ZARVIS_MAX_AGE_HOURS`).
 - Terminal-only sessions (no desktop record) are listed but cannot be opened.
-- Env: `ZARVIS_HOME`, `ZARVIS_PORT`, `ZARVIS_DESKTOP_SESSIONS`, `ZARVIS_CLI_PROJECTS`, `ZARVIS_DRY_OPEN=1`
+- Env: `ZARVIS_HOME`, `ZARVIS_PORT`, `ZARVIS_DESKTOP_SESSIONS`, `ZARVIS_CLI_PROJECTS`, `ZARVIS_DRY_OPEN=1`, `ZARVIS_GIT_STATUS=0` (disables local git workspace telemetry; also `"gitStatus": false` in `~/.zarvis/state.json`)
   (report the link instead of opening it).
 
 ## Context use per session
