@@ -327,9 +327,9 @@ async function extractToolResponse(payload) {
   if (direct !== undefined) return direct
   const tc = payload?.toolCall
   const cmd = tc?.name === 'run_command' ? (tc.args?.CommandLine ?? tc.args?.command) : ''
+  const needsTranscript = tc?.name === 'schedule' || (typeof cmd === 'string' && /\b(push|pr|mr)\b|merge_requests/.test(cmd))
   if (
-    typeof cmd === 'string' &&
-    /\b(push|pr|mr)\b|merge_requests/.test(cmd) &&
+    needsTranscript &&
     typeof payload?.transcriptPath === 'string' &&
     payload.transcriptPath &&
     Number.isInteger(payload.stepIdx)
@@ -388,7 +388,7 @@ async function autoLinksAntigravity(payload, home = getHome(), toolResponse = un
 }
 
 /** Auto-schedules logger for Antigravity `schedule` and `manage_task` `kill` calls. Best-effort, never throws. */
-export async function autoSchedulesAntigravity(payload, home = getHome(), toolResponse = undefined, now = Date.now()) {
+export async function autoSchedulesAntigravity(payload, home = getHome(), toolResponse = undefined, now = Date.now(), mode = 'pre_tool_use') {
   try {
     const id = payload?.conversationId || payload?.session_id
     const tc = payload?.toolCall
@@ -397,19 +397,46 @@ export async function autoSchedulesAntigravity(payload, home = getHome(), toolRe
     const { autoSchedulesEnabled, upsertAutoJob, removeAutoJob } = await import('../lib/schedule.mjs')
     if (!autoSchedulesEnabled(home)) return
     if (tc.name === 'schedule') {
-      let cron = typeof tc.args.CronExpression === 'string' ? tc.args.CronExpression.trim() : ''
-      if (!cron && Number(tc.args.DurationSeconds) > 0) {
-        const t = new Date(now + Number(tc.args.DurationSeconds) * 1000)
-        cron = `${t.getMinutes()} ${t.getHours()} ${t.getDate()} ${t.getMonth() + 1} *`
-      }
-      if (!cron) return
       const respText = typeof toolResponse === 'string' ? toolResponse : JSON.stringify(toolResponse || '')
       const extMatch = /([A-Za-z0-9_-]{8,80}\/task-\d+)/.exec(respText)
-      const externalId = extMatch ? extMatch[1] : ''
+      const externalId = extMatch ? extMatch[1] : (Number.isInteger(payload?.stepIdx) ? `${id}/task-${payload.stepIdx}` : '')
+      if (mode === 'post_tool_use') {
+        if (externalId) await removeAutoJob(home, { externalId, source: 'antigravity' })
+        return
+      }
+      let cron = typeof tc.args.CronExpression === 'string' ? tc.args.CronExpression.trim() : ''
+      let oneShot = false
+      let expiresAt = 0
+      let maxIterations = Number.isFinite(Number(tc.args.MaxIterations)) && Number(tc.args.MaxIterations) >= 1 ? Math.floor(Number(tc.args.MaxIterations)) : 0
+      const isDaemon = tc.args.IsDaemon === true
+      if (!cron && Number(tc.args.DurationSeconds) > 0) {
+        const fireAt = now + Number(tc.args.DurationSeconds) * 1000
+        const t = new Date(fireAt)
+        cron = `${t.getMinutes()} ${t.getHours()} ${t.getDate()} ${t.getMonth() + 1} *`
+        oneShot = true
+        expiresAt = fireAt
+        maxIterations = 1
+      }
+      if (!cron) return
       const prompt = String(tc.args.Prompt || '').replace(/\s+/g, ' ').trim()
       const name = prompt.slice(0, 60).trim() || 'Scheduled task'
       const note = prompt.slice(0, 200).trim()
-      await upsertAutoJob(home, { name, cron, note, externalId, source: 'antigravity', owner: { session: id, app: '' } }, { now })
+      await upsertAutoJob(
+        home,
+        {
+          name,
+          cron,
+          note,
+          externalId,
+          source: 'antigravity',
+          owner: { session: id, app: '' },
+          ...(oneShot ? { oneShot: true } : {}),
+          ...(expiresAt ? { expiresAt } : {}),
+          ...(maxIterations ? { maxIterations } : {}),
+          ...(isDaemon ? { isDaemon: true } : {}),
+        },
+        { now },
+      )
     } else {
       const taskId = typeof tc.args.TaskId === 'string' ? tc.args.TaskId.trim() : ''
       if (taskId) await removeAutoJob(home, { externalId: taskId, source: 'antigravity' })
@@ -430,8 +457,11 @@ export async function handleHook(mode, payload) {
   const workFile = path.join(workingDir, `${id}.json`)
 
   if (mode === 'session_start') {
-    // Initial session life: write an idle marker until first prompt
+    // Initial session life: write an idle marker until first prompt, clear stale auto-schedules
     await writeAtomic(workFile, buildAntigravityWorking(payload, null, Date.now(), 'idle'))
+    try {
+      await (await import('../lib/schedule.mjs')).cleanupSessionSchedules(home, id)
+    } catch { /* best effort */ }
     return { decision: "allow" }
   }
 
@@ -473,6 +503,7 @@ export async function handleHook(mode, payload) {
     }
 
     await clearMarker(file)
+    await autoSchedulesAntigravity(payload, home, undefined, Date.now(), 'pre_tool_use')
     return { decision: 'allow' }
   }
 
@@ -485,7 +516,7 @@ export async function handleHook(mode, payload) {
     const toolResponse = await extractToolResponse(payload)
     await autoEventsAntigravity(payload, home, toolResponse)
     await autoLinksAntigravity(payload, home, toolResponse)
-    await autoSchedulesAntigravity(payload, home, toolResponse)
+    await autoSchedulesAntigravity(payload, home, toolResponse, Date.now(), 'post_tool_use')
     await checkWorkerContextWarn({ sessionId: id, transcriptPath: payload.transcriptPath ?? payload.transcript_path, home })
     return {}
   }
@@ -507,8 +538,22 @@ export async function handleHook(mode, payload) {
       await clearMarker(file)
     }
 
+    if (payload.fullyIdle === true) {
+      try {
+        await (await import('../lib/schedule.mjs')).cleanupSessionSchedules(home, id, { keepDaemon: true })
+      } catch { /* best effort */ }
+    }
+
     await writeAtomic(workFile, buildAntigravityWorking(payload, null, Date.now(), 'idle'))
     await checkWorkerContextWarn({ sessionId: id, transcriptPath: payload.transcriptPath ?? payload.transcript_path, home })
+    return { decision: "allow" }
+  }
+
+  if (mode === 'session_end') {
+    await clearMarker(file)
+    try {
+      await (await import('../lib/schedule.mjs')).cleanupSessionSchedules(home, id)
+    } catch { /* best effort */ }
     return { decision: "allow" }
   }
 

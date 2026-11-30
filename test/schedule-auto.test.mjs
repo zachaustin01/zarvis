@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { SOURCES, addJob, readJobs, upsertAutoJob, removeAutoJob, cleanupSessionSchedules, autoSchedulesEnabled } from '../lib/schedule.mjs'
 import { importAntigravitySidecars, importSchedules } from '../lib/schedule-import.mjs'
-import { autoSchedulesAntigravity } from '../hooks/zarvis-antigravity-hook.mjs'
+import { autoSchedulesAntigravity, handleHook } from '../hooks/zarvis-antigravity-hook.mjs'
 import { autoSchedulesClaude } from '../hooks/zarvis-hook.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -202,6 +202,121 @@ test('ZARVIS_AUTO_SCHEDULES=0 and state.autoSchedules=false disable auto-registr
   } finally {
     if (prevEnv === undefined) delete process.env.ZARVIS_AUTO_SCHEDULES
     else process.env.ZARVIS_AUTO_SCHEDULES = prevEnv
+    await fsp.rm(home, { recursive: true, force: true })
+  }
+})
+
+test('Antigravity handleHook registers schedule on pre_tool_use, removes on post_tool_use/kill, and cleans up on stop/session_end (#35)', async () => {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-agy-hook-sched-'))
+  const prevHome = process.env.ZARVIS_HOME
+  process.env.ZARVIS_HOME = home
+  try {
+    const sid = '55555555-5555-4555-8555-555555555555'
+    const trFile = path.join(home, 'transcript.jsonl')
+
+    // 1. pre_tool_use registers schedule immediately with stepIdx-based externalId
+    await handleHook('pre_tool_use', {
+      conversationId: sid,
+      stepIdx: 7,
+      transcriptPath: trFile,
+      toolCall: {
+        name: 'schedule',
+        args: { CronExpression: '0 13-17 25 11 *', MaxIterations: 5, Prompt: 'Check PR queue' },
+      },
+    })
+    let jobs = await readJobs(home)
+    assert.equal(jobs.length, 1)
+    assert.equal(jobs[0].externalId, `${sid}/task-7`)
+    assert.equal(jobs[0].maxIterations, 5)
+
+    // 2. manage_task(kill) removes it, and subsequent post_tool_use of the killed schedule does NOT re-add it
+    await handleHook('post_tool_use', {
+      conversationId: sid,
+      stepIdx: 9,
+      toolCall: { name: 'manage_task', args: { Action: 'kill', TaskId: `${sid}/task-7` } },
+    })
+    assert.equal((await readJobs(home)).length, 0)
+
+    await fsp.writeFile(
+      trFile,
+      JSON.stringify({
+        step_index: 7,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'DONE',
+        content: `Task id "${sid}/task-7" killed.`,
+      }) + '\n',
+    )
+    await handleHook('post_tool_use', {
+      conversationId: sid,
+      stepIdx: 7,
+      transcriptPath: trFile,
+      toolCall: {
+        name: 'schedule',
+        args: { CronExpression: '0 13-17 25 11 *', MaxIterations: 5, Prompt: 'Check PR queue' },
+      },
+    })
+    assert.equal((await readJobs(home)).length, 0)
+
+    // 3. DurationSeconds one-shot registered on pre_tool_use is removed when post_tool_use fires via transcript fallback
+    await handleHook('pre_tool_use', {
+      conversationId: sid,
+      stepIdx: 11,
+      transcriptPath: trFile,
+      toolCall: {
+        name: 'schedule',
+        args: { DurationSeconds: 90, Prompt: 'Short one-shot timer' },
+      },
+    })
+    jobs = await readJobs(home)
+    assert.equal(jobs.length, 1)
+    assert.equal(jobs[0].oneShot, true)
+    assert.equal(jobs[0].maxIterations, 1)
+    assert.ok(jobs[0].expiresAt > jobs[0].addedAt)
+
+    await fsp.appendFile(
+      trFile,
+      JSON.stringify({
+        step_index: 11,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'DONE',
+        content: `Tool is running as a background task with task id: ${sid}/task-11`,
+      }) + '\n',
+    )
+    await handleHook('post_tool_use', {
+      conversationId: sid,
+      stepIdx: 11,
+      transcriptPath: trFile,
+      toolCall: {
+        name: 'schedule',
+        args: { DurationSeconds: 90, Prompt: 'Short one-shot timer' },
+      },
+    })
+    assert.equal((await readJobs(home)).length, 0)
+
+    // 4. Stop(fullyIdle: true) cleans non-daemon jobs while preserving IsDaemon jobs; session_end cleans all
+    await handleHook('pre_tool_use', {
+      conversationId: sid,
+      stepIdx: 12,
+      toolCall: { name: 'schedule', args: { CronExpression: '*/10 * * * *', Prompt: 'Turn-scoped cron' } },
+    })
+    await handleHook('pre_tool_use', {
+      conversationId: sid,
+      stepIdx: 13,
+      toolCall: { name: 'schedule', args: { CronExpression: '0 * * * *', IsDaemon: true, Prompt: 'Standing daemon cron' } },
+    })
+    assert.equal((await readJobs(home)).length, 2)
+
+    await handleHook('stop', { conversationId: sid, fullyIdle: true })
+    jobs = await readJobs(home)
+    assert.deepEqual(jobs.map((j) => j.name), ['Standing daemon cron'])
+
+    await handleHook('session_end', { conversationId: sid })
+    assert.equal((await readJobs(home)).length, 0)
+  } finally {
+    if (prevHome === undefined) delete process.env.ZARVIS_HOME
+    else process.env.ZARVIS_HOME = prevHome
     await fsp.rm(home, { recursive: true, force: true })
   }
 })
