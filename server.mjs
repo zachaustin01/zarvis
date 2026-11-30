@@ -33,6 +33,16 @@ import { costsReport } from './lib/costs-cli.mjs'
 import { liveDeps } from './lib/roster-cli.mjs'
 import { normalizeRange, normalizeProvider } from './lib/costs.mjs'
 import { inspectWorkspace, cachedWorkspace, invalidateWorkspace, gitSummary, isGitStatusEnabled } from './lib/git-status.mjs'
+import {
+  readNotifications,
+  appendNotifications,
+  markNotificationsRead,
+  clearNotifications,
+  unreadCount,
+  notifyBlockedAfterSec,
+  diffActionableNotifications,
+  sendOsNotification,
+} from './lib/notifications.mjs'
 
 const PORT = Number(process.env.ZARVIS_PORT) || 5274
 const HOST = '127.0.0.1' // loopback only, by design
@@ -40,6 +50,7 @@ const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public')
 const MAX_AGE_MS = (Number(process.env.ZARVIS_MAX_AGE_HOURS) || DEFAULT_MAX_AGE_MS / 3600000) * 3600000
 const WORKING_MAX_AGE_MS = (Number(process.env.ZARVIS_WORKING_MAX_AGE_MIN) || DEFAULT_WORKING_MAX_AGE_MS / 60000) * 60000
 const DRY_OPEN = process.env.ZARVIS_DRY_OPEN === '1' // report the URL instead of opening it
+const OS_NOTIFICATIONS = process.env.ZARVIS_OS_NOTIFICATIONS === '1'
 const KEYSTROKES_ALLOWED = process.env.ZARVIS_KEYSTROKES === '1' || process.env.ZARVIS_MAC_AUTOMATION === '1' || process.argv.includes('--keystrokes')
 const KEYSTROKES_FORBIDDEN = process.env.ZARVIS_KEYSTROKES === '0' || process.env.ZARVIS_MAC_AUTOMATION === '0'
 
@@ -556,11 +567,34 @@ const scmObserver = createScmObserver({
 const clients = new Set()
 let lastSig = ''
 let lastQueue = []
+let lastAllRows = null
 let lastHook = { status: 'absent', lastAt: 0 }
 let lastClaims = []
 let lastEvents = []
 let lastVersion = ''
-const payload = () => ({ now: Date.now(), queue: lastQueue, hook: lastHook, claims: lastClaims, events: lastEvents, version: lastVersion })
+let lastUnreadNotifications = 0
+let lastNewestNotificationId = ''
+const payload = () => ({
+  now: Date.now(),
+  queue: lastQueue,
+  hook: lastHook,
+  claims: lastClaims,
+  events: lastEvents,
+  version: lastVersion,
+  unreadNotifications: lastUnreadNotifications,
+  newestNotificationId: lastNewestNotificationId,
+})
+const currentSig = () => JSON.stringify([lastQueue.map(({ waitMs, ...r }) => r), lastHook, lastClaims, lastEvents, lastVersion, lastUnreadNotifications, lastNewestNotificationId])
+function syncNotificationMeta(list) {
+  lastUnreadNotifications = unreadCount(list)
+  lastNewestNotificationId = list[0]?.id || ''
+}
+function pushIfChanged() {
+  const sig = currentSig()
+  if (sig === lastSig) return
+  lastSig = sig
+  for (const c of clients) c.write(`data: ${JSON.stringify(payload())}\n\n`)
+}
 /** A parked session that got a new prompt is working again: unpark it, with a ticker line saying why. */
 async function unparkResumed(snap) {
   const { state, working } = snap
@@ -576,22 +610,38 @@ async function tick() {
   try {
     const snap = await readWorldSnapshot()
     await unparkResumed(snap).catch((e) => console.error('auto-unpark failed:', e.message))
-    const [queue, version, claims, events] = await Promise.all([
-      currentQueue(snap),
+    const [rows, version, claims, events, currentNotifs] = await Promise.all([
+      allRows(snap),
       appVersion(PUBLIC),
       currentClaims(snap),
       currentEvents(snap),
+      readNotifications(ZARVIS_HOME),
     ])
-    lastQueue = queue
+    const now = Date.now()
+    const candidates = diffActionableNotifications({
+      prevRows: lastAllRows,
+      nextRows: rows,
+      now,
+      blockedAfterSec: notifyBlockedAfterSec(snap.state),
+    })
+    let notifs = currentNotifs
+    if (candidates.length) {
+      const res = await appendNotifications(ZARVIS_HOME, candidates, { now }).catch(() => null)
+      if (res) {
+        notifs = res.notifications
+        if (res.added.length && OS_NOTIFICATIONS && clients.size === 0) {
+          for (const item of res.added.slice(0, 3)) sendOsNotification(item).catch(() => {})
+        }
+      }
+    }
+    lastAllRows = rows
+    lastQueue = visibleRows(rows)
     lastVersion = version
     lastHook = hookStatus([...snap.markers, ...snap.working])
     lastClaims = claims
     lastEvents = events
-    const sig = JSON.stringify([lastQueue.map(({ waitMs, ...r }) => r), lastHook, lastClaims, lastEvents, lastVersion])
-    if (sig !== lastSig) {
-      lastSig = sig
-      for (const c of clients) c.write(`data: ${JSON.stringify(payload())}\n\n`)
-    }
+    syncNotificationMeta(notifs)
+    pushIfChanged()
   } catch (e) {
     console.error('scan failed:', e.message)
   }
@@ -737,6 +787,25 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/costs') return send(res, 200, await costs(normalizeRange(url.searchParams.get('range')), url.searchParams.get('project') || '', normalizeProvider(url.searchParams.get('provider'))))
     if (req.method === 'GET' && url.pathname === '/api/version') return send(res, 200, { version: await appVersion(PUBLIC) })
     if (req.method === 'GET' && url.pathname === '/api/claims') return send(res, 200, { now: Date.now(), claims: await currentClaims() })
+    if (req.method === 'GET' && url.pathname === '/api/notifications') {
+      const notifications = await readNotifications(ZARVIS_HOME)
+      syncNotificationMeta(notifications)
+      return send(res, 200, { now: Date.now(), notifications, unreadCount: unreadCount(notifications) })
+    }
+    if (req.method === 'POST' && url.pathname === '/api/notifications/read') {
+      const body = await readJson(req)
+      const result = await markNotificationsRead(ZARVIS_HOME, { ids: body?.ids, all: Boolean(body?.all) })
+      syncNotificationMeta(result.notifications)
+      pushIfChanged()
+      return send(res, 200, { ok: true, notifications: result.notifications, unreadCount: result.unreadCount })
+    }
+    if (req.method === 'POST' && url.pathname === '/api/notifications/clear') {
+      const body = await readJson(req)
+      const result = await clearNotifications(ZARVIS_HOME, { id: body?.id, all: Boolean(body?.all) })
+      syncNotificationMeta(result.notifications)
+      pushIfChanged()
+      return send(res, 200, { ok: true, notifications: result.notifications, unreadCount: result.unreadCount })
+    }
     // What each listed session was asked and last said, for the palette's content search. Fetched when the palette opens, not pushed live.
     if (req.method === 'GET' && url.pathname === '/api/prompts') {
       const out = {}

@@ -664,6 +664,238 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && listOpen
 paintTickerState()
 paintStrip(null)
 
+// ---- Durable Notification Center (Shift+N / Bell) + opt-in Browser Notifications ----
+const NOTIF_KINDS = ['blocked', 'ready_for_review', 'wake_ready', 'context_warn', 'pr_event']
+const NOTIF_KIND_LABELS = { blocked: 'Blocked', ready_for_review: 'Review', wake_ready: 'Wake', context_warn: 'Context', pr_event: 'PR' }
+let notifOpen = false
+let notifItems = []
+let notifUnread = 0
+let notifNewestId = ''
+let notifSeeded = false
+let desktopAlerts = false
+let notifMute = {}
+const browserNotifiedIds = new Set()
+try { desktopAlerts = localStorage.getItem('zarvis.desktopAlerts') === '1' } catch { /* storage blocked */ }
+try { notifMute = JSON.parse(localStorage.getItem('zarvis.notifMute') || '{}') || {} } catch { notifMute = {} }
+
+function saveNotifPrefs() {
+  try { localStorage.setItem('zarvis.desktopAlerts', desktopAlerts ? '1' : '0') } catch { /* storage blocked */ }
+  try { localStorage.setItem('zarvis.notifMute', JSON.stringify(notifMute)) } catch { /* storage blocked */ }
+}
+
+function paintNotifBadge() {
+  const b = $('#notifBadge')
+  const btn = $('#notifBtn')
+  if (!b || !btn) return
+  b.textContent = notifUnread > 0 ? String(notifUnread) : ''
+  btn.classList.toggle('has-un', notifUnread > 0)
+  btn.setAttribute('aria-expanded', String(notifOpen))
+}
+
+function openNotifItem(n) {
+  if (!n) return
+  const href = n.kind === 'pr_event' ? safeUrl(n.url) : ''
+  if (href) {
+    window.open(href, '_blank', 'noopener,noreferrer')
+    setNotifDrawer(false)
+    return
+  }
+  if (n.sessionId) {
+    setNotifDrawer(false)
+    jumpToSession(n.sessionId)
+  }
+}
+
+function renderNotifDrawer() {
+  const list = $('#notifList')
+  const total = $('#notifTotal')
+  const toggle = $('#notifDesktopToggle')
+  const mutes = $('#notifMutes')
+  if (!list) return
+  if (total) total.textContent = notifItems.length ? `${notifItems.length} total` : 'empty'
+  if (toggle) toggle.checked = desktopAlerts && ('Notification' in window) && Notification.permission === 'granted'
+  if (mutes) {
+    mutes.replaceChildren(...NOTIF_KINDS.map((k) => {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = `nd-mute${notifMute[k] ? ' off' : ''}`
+      btn.textContent = NOTIF_KIND_LABELS[k]
+      btn.title = `${notifMute[k] ? 'Unmute' : 'Mute'} ${NOTIF_KIND_LABELS[k]} desktop alerts`
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        notifMute[k] = !notifMute[k]
+        saveNotifPrefs()
+        renderNotifDrawer()
+      })
+      return btn
+    }))
+  }
+  if (!notifItems.length) {
+    list.replaceChildren(Object.assign(document.createElement('div'), { className: 'nd-empty', textContent: 'No actionable alerts' }))
+    return
+  }
+  list.replaceChildren(...notifItems.map((n) => {
+    const row = document.createElement('div')
+    row.className = `nd-item${n.read ? '' : ' unread'}`
+    const main = document.createElement('div')
+    main.className = 'nd-main'
+    const r1 = document.createElement('div')
+    r1.className = 'nd-row1'
+    const kd = document.createElement('span')
+    kd.className = `nd-kd k-${n.kind}`
+    kd.textContent = NOTIF_KIND_LABELS[n.kind] || n.kind
+    const tm = document.createElement('span')
+    tm.className = 'nd-tm mono'
+    tm.textContent = evTime(n.at)
+    r1.append(kd, tm)
+    const ttl = document.createElement('div')
+    ttl.className = 'nd-ttl'
+    ttl.textContent = n.title
+    const dt = document.createElement('div')
+    dt.className = 'nd-dt'
+    dt.textContent = n.detail || n.sessionName || ''
+    main.append(r1, ttl, dt)
+    const clr = document.createElement('button')
+    clr.type = 'button'
+    clr.className = 'nd-clr'
+    clr.textContent = '×'
+    clr.title = 'Clear notification'
+    clr.setAttribute('aria-label', 'Clear notification')
+    clr.addEventListener('click', async (e) => {
+      e.stopPropagation()
+      const { ok, data } = await post('/api/notifications/clear', { id: n.id })
+      if (ok) {
+        notifItems = Array.isArray(data.notifications) ? data.notifications : []
+        notifUnread = Number(data.unreadCount || 0)
+        paintNotifBadge()
+        renderNotifDrawer()
+      }
+    })
+    row.append(main, clr)
+    row.addEventListener('click', () => openNotifItem(n))
+    return row
+  }))
+  while (list.scrollHeight > list.clientHeight + 1 && list.children.length > 1) list.lastElementChild.remove()
+}
+
+async function fetchNotifications() {
+  try {
+    const res = await fetch('/api/notifications')
+    if (!res.ok) return null
+    const data = await res.json()
+    notifItems = Array.isArray(data.notifications) ? data.notifications : []
+    notifUnread = Number(data.unreadCount || 0)
+    paintNotifBadge()
+    if (notifOpen) renderNotifDrawer()
+    return notifItems
+  } catch {
+    return null
+  }
+}
+
+async function markLoadedNotificationsRead(items) {
+  const unreadIds = (items || []).filter((n) => !n.read).map((n) => n.id)
+  if (!unreadIds.length) return
+  const { ok, data } = await post('/api/notifications/read', { ids: unreadIds })
+  if (ok) {
+    notifItems = Array.isArray(data.notifications) ? data.notifications : notifItems
+    notifUnread = Number(data.unreadCount || 0)
+    paintNotifBadge()
+  }
+}
+
+async function setNotifDrawer(open) {
+  notifOpen = open
+  const drawer = $('#notifDrawer')
+  if (!drawer) return
+  if (open) {
+    drawer.hidden = false
+    if (reduceMotion.matches) drawer.classList.add('on')
+    else requestAnimationFrame(() => drawer.classList.add('on'))
+    paintNotifBadge()
+    renderNotifDrawer()
+    const items = await fetchNotifications()
+    if (items && notifOpen) await markLoadedNotificationsRead(items)
+  } else {
+    drawer.classList.remove('on')
+    drawer.hidden = true
+    paintNotifBadge()
+  }
+}
+
+function fireBrowserNotifications(items) {
+  if (!desktopAlerts || !('Notification' in window) || Notification.permission !== 'granted') return
+  for (const n of items || []) {
+    if (n.read || notifMute[n.kind] || browserNotifiedIds.has(n.id)) continue
+    browserNotifiedIds.add(n.id)
+    try {
+      const bn = new Notification(n.title, {
+        body: n.detail || n.sessionName || '',
+        tag: n.dedupeKey,
+      })
+      bn.onclick = () => {
+        window.focus()
+        openNotifItem(n)
+      }
+    } catch { /* ignore notification errors */ }
+  }
+}
+
+function handleSseNotifications(d) {
+  notifUnread = Number(d.unreadNotifications || 0)
+  paintNotifBadge()
+  const incomingNewest = d.newestNotificationId || ''
+  if (notifSeeded && incomingNewest && incomingNewest !== notifNewestId) {
+    fetchNotifications().then((items) => {
+      if (items) fireBrowserNotifications(items)
+      if (items && notifOpen) markLoadedNotificationsRead(items)
+    })
+  }
+  notifNewestId = incomingNewest
+  notifSeeded = true
+}
+
+$('#notifBtn')?.addEventListener('click', (e) => { e.stopPropagation(); setNotifDrawer(!notifOpen) })
+$('#notifClose')?.addEventListener('click', () => setNotifDrawer(false))
+$('#notifClearAll')?.addEventListener('click', async () => {
+  const { ok, data } = await post('/api/notifications/clear', { all: true })
+  if (ok) {
+    notifItems = Array.isArray(data.notifications) ? data.notifications : []
+    notifUnread = Number(data.unreadCount || 0)
+    paintNotifBadge()
+    renderNotifDrawer()
+  }
+})
+$('#notifDesktopToggle')?.addEventListener('change', async (e) => {
+  const want = e.target.checked
+  if (!want) {
+    desktopAlerts = false
+    saveNotifPrefs()
+    return
+  }
+  if (!('Notification' in window)) {
+    e.target.checked = false
+    toast('Browser notifications are not supported here')
+    return
+  }
+  let perm = Notification.permission
+  if (perm === 'default') perm = await Notification.requestPermission()
+  if (perm === 'granted') {
+    desktopAlerts = true
+    saveNotifPrefs()
+    toast('Desktop alerts enabled')
+  } else {
+    desktopAlerts = false
+    e.target.checked = false
+    saveNotifPrefs()
+    toast('Browser notifications are blocked in site settings')
+  }
+})
+document.addEventListener('click', (e) => {
+  if (notifOpen && !e.target.closest('#notifDrawer, #notifBtn')) setNotifDrawer(false)
+})
+paintNotifBadge()
+
 /** Ambient edge glow on <body>: amber while anything needs you, red once any worker wait is overdue (managers stay amber). Not filtered: it is the attention signal. */
 function updateAmbient(now = Date.now()) {
   const g = glowState(queue, now, OVERDUE_MS)
@@ -1558,6 +1790,7 @@ const RUN = {
   rail: () => setRail(!railOpen),
   ticker: () => setTicker(!tickerOpen),
   events: () => setList(!listOpen),
+  notifications: () => setNotifDrawer(!notifOpen),
   'toggle-keystrokes': toggleAgyKeystrokes,
   help: toggleHelp,
   update: openUpdate,
@@ -1850,6 +2083,7 @@ document.addEventListener('keydown', (e) => {
     return
   }
   const help = $('#ovHelp')
+  if (e.key === 'Escape' && notifOpen) { e.preventDefault(); return setNotifDrawer(false) }
   if (view === 'costs' && !help.classList.contains('on') && ['j', 'k', 'ArrowDown', 'ArrowUp', 'Enter', 'Escape', 'Backspace'].includes(e.key)) {
     e.preventDefault()
     return e.key === 'Enter' ? enterCost() : e.key === 'Escape' || e.key === 'Backspace' ? leaveCost() : moveCost(e.key === 'j' || e.key === 'ArrowDown' ? 1 : -1)
@@ -1883,6 +2117,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'b') { e.preventDefault(); setRail(!railOpen) }
   else if (e.key === 'e') { e.preventDefault(); setTicker(!tickerOpen) }
   else if (e.key === 'E') { e.preventDefault(); setList(!listOpen) }
+  else if (e.key === 'N') { e.preventDefault(); setNotifDrawer(!notifOpen) }
   else if (e.key === 'v') { e.preventDefault(); toggleParkedShown() }
   else if (e.key === 'm' || e.key === 'w') { e.preventDefault(); toggleRoleKey(e.key) }
   else if (e.key === 'h') { e.preventDefault(); cycleHarnessKey() }
@@ -2103,6 +2338,7 @@ es.onmessage = (m) => {
   setHook(d.hook)
   claims = Array.isArray(d.claims) ? d.claims : []
   pushPushed(d.events)
+  handleSseNotifications(d)
   setQueue(d.queue)
 }
 es.onerror = () => live(false)
