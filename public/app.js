@@ -18,6 +18,7 @@ let pick = null // the attach picker: { mgr, rows, checked, idx } for a manager,
 let awaitingNew = false // after `n`: the next key picks the new session's role
 let awaitingNewRuntime = false // after `n` + role: the next key picks the runtime (a antigravity · c/space claude)
 let pendingNewRole = ''
+let awaitingHandoff = null // after `H` / `R` / Cue: { mode, sessionId, name, cueName } awaiting runtime (a / c)
 let awaitingRole = false // after `c`: the next key picks the role
 let awaitingFilter = false // after `f`: the next key picks a queue filter (c claude · a antigravity · m/w role · s sub-agents · x clear)
 let sel = null // sessionId of the selected row
@@ -352,7 +353,7 @@ function treeRow(r, depth) {
   return (
     `<div class="q tr s-${r.state}${r.parked ? ' pkd' : ''}${r.done ? ' dn' : ''}${r.sessionId === sel ? ' sel' : ''}"${nd(r)} style="margin-left:${depth * 22}px" data-id="${esc(r.sessionId)}">` +
     `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span>${lifeTag(r)}${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${name}${warn(r)}${hint}${roll}${repTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}` +
-    `<span class="wt">${esc(treeStatus(r))}</span></div>${linksHtml(r)}${bgList(r)}<span class="go">ENTER ↵ OPEN</span>${r.report?.done ? `<div class="rps">${esc(r.report.done)}</div>` : ''}${repList(r)}</div>`
+    `<span class="wt">${esc(treeStatus(r))}</span></div>${linksHtml(r)}${bgList(r)}<span class="go">ENTER ↵ OPEN</span>${r.report?.done ? `<div class="rps">${esc(r.report.done)}</div>` : ''}${repList(r)}${handoffBtnHtml(r)}</div>`
   )
 }
 
@@ -400,6 +401,7 @@ function renderParkedInner() {
           `<span class="wt">${r.archived ? '<span class="ap">archived</span> ' : ''}parked ${esc(when(p.parkedAt))}</span></div>` +
           `<div class="prompt">${esc(p.reason)} · ${by}${wake}</div>` +
           (p.handoffNote ? `<div class="note">${esc(p.handoffNote)}</div>` : '') +
+          handoffBtnHtml(r, true) +
           `<span class="go">ENTER ↵ OPEN · u UNPARK</span></div>`
         )
       })
@@ -463,6 +465,14 @@ async function loadTree() {
 }
 setInterval(loadTree, 2000)
 
+/** Optional "Hand off (fresh worker)" action on high-context worker cards and Parked cards. */
+function handoffBtnHtml(r, forceParked = false) {
+  const highCtx = r?.role === 'worker' && (r.ctx?.level === 'warn' || r.ctx?.level === 'hot')
+  if (!forceParked && !highCtx) return ''
+  const label = r?.role === 'worker' ? 'Hand off (fresh worker)' : 'Hand off (fresh)'
+  return `<button class="ho" type="button" data-id="${esc(r.sessionId)}" title="Hand off to a fresh session (H)">${label}</button>`
+}
+
 /** The context gauge: a thin bar, the exact token count and a clearly approximate share of the reference window. Server-side numbers only. */
 function ctxHtml(r) {
   const c = r.ctx
@@ -524,6 +534,7 @@ function rowHtml(r, now) {
     linksHtml(r) +
     bgList(r, now) +
     repList(r) +
+    handoffBtnHtml(r) +
     fuseHtml(r, now) +
     (fresh.has(r.sessionId) ? '<i class="sweep"></i>' : '') +
     `<span class="go">ENTER ↵ OPEN</span></div>`
@@ -1134,6 +1145,32 @@ async function newSession(role, runtime = 'claude') {
   toast(ok ? msg : data?.error || 'New session failed', data?.keystrokeFailed ? 8000 : data?.marker ? 7000 : 3500)
 }
 
+const hasReviewTarget = (r) => Boolean(r && r.role === 'worker' && (r.branch || (r.links || []).some((l) => l?.url && (/\/(?:pull|merge_requests)\/\d+/i.test(l.url) || /^(?:PR|MR)\b/i.test(l.label || '')))))
+
+async function launchHandoff(mode, sessionId, runtime = 'claude', cueName = '') {
+  const { ok, data } = await post('/api/handoff', { mode, sessionId, runtime, cueName, keystrokes: agyKeystrokes })
+  if (data?.prompt && navigator.clipboard?.writeText) {
+    try { await navigator.clipboard.writeText(data.prompt) } catch {}
+  }
+  const where = data?.folder ? ` in ${data.folder.split(/[\\/]/).pop()}` : ''
+  const rtLabel = runtime === 'antigravity' ? 'Antigravity' : 'Claude Code'
+  const actionLabel = mode === 'review' ? 'review' : mode === 'cue' ? `cue “${cueName}”` : 'handoff'
+  let msg = `Opening ${actionLabel} in ${rtLabel}${where} (prefilled, not sent)…${data?.dryRun ? ' (dry run)' : ''}`
+  if (runtime === 'antigravity' && (!data?.keystrokesUsed || data?.keystrokeFailed)) {
+    msg = `Antigravity activated (prompt copied). Press ⌘N then ⌘V to paste ${actionLabel}!`
+  }
+  toast(ok ? msg : data?.error || `${actionLabel} failed`, data?.keystrokeFailed ? 8000 : 5000)
+}
+
+function startHandoff(mode = 'handoff', sessionId = '') {
+  const r = sessionId ? items().find((x) => x.sessionId === sessionId) || selRow() : selRow()
+  if (!r) return toast('Select a session first')
+  if (mode === 'review' && !hasReviewTarget(r)) return toast('Select a worker with a branch or linked PR/MR to review')
+  awaitingHandoff = { mode, sessionId: r.sessionId, name: r.name, cueName: '' }
+  const label = mode === 'review' ? 'Review' : 'Hand off'
+  toast(`${label} “${r.name}”: a antigravity · c claude (or Space/Enter) · Esc cancels`, 60000)
+}
+
 async function lifecycle(path, body, label, back) {
   const { ok, data } = await post(path, body)
   if (!ok) return toast(data.error || 'Failed')
@@ -1501,6 +1538,10 @@ const RUN = {
   done: () => (items().length ? doneSel() : toast('Nothing to mark done')),
   undo: undoLast,
   attach: openPick,
+  'handoff-claude': () => { const r = selRow(); return r ? launchHandoff('handoff', r.sessionId, 'claude') : toast('Select a session first') },
+  'handoff-agy': () => { const r = selRow(); return r ? launchHandoff('handoff', r.sessionId, 'antigravity') : toast('Select a session first') },
+  'review-claude': () => { const r = selRow(); return hasReviewTarget(r) ? launchHandoff('review', r.sessionId, 'claude') : toast('Select a worker with a branch or linked PR/MR to review') },
+  'review-agy': () => { const r = selRow(); return hasReviewTarget(r) ? launchHandoff('review', r.sessionId, 'antigravity') : toast('Select a worker with a branch or linked PR/MR to review') },
   'new-interface': () => newSession('interface', 'claude'),
   'new-interface-agy': () => newSession('interface', 'antigravity'),
   'new-manager': () => newSession('manager', 'claude'),
@@ -1546,6 +1587,7 @@ function paletteSessions() {
 
 // Prompt and last reply per session id, fetched when the palette opens so a query can match what a session was asked.
 let promptText = {}
+let cuesList = []
 async function loadPrompts() {
   try {
     promptText = await (await fetch('/api/prompts')).json()
@@ -1554,9 +1596,22 @@ async function loadPrompts() {
     /* the palette still searches names, branches and notes */
   }
 }
+async function loadCues() {
+  try {
+    const d = await (await fetch('/api/cues')).json()
+    cuesList = Array.isArray(d?.cues) ? d.cues : []
+    if (palette) renderPalette(true)
+  } catch {
+    /* cues are optional */
+  }
+}
 const withPrompts = (rows) => rows.map((r) => (promptText[r.sessionId] ? { ...r, prompt: promptText[r.sessionId].prompt, reply: promptText[r.sessionId].reply } : r))
 
-const paletteEntries = () => paletteSearch(palette.q, withPrompts(paletteSessions()), buildCommands(projectList().map((p) => p.project)), { stateLabel: (r) => STATE_LABEL[r.state] || r.state, schedules: schedList })
+const activePaletteCues = () => {
+  const p = (selRow()?.project || activeProject() || '').toLowerCase()
+  return cuesList.filter((c) => !c.project || !p || c.project.toLowerCase() === p)
+}
+const paletteEntries = () => paletteSearch(palette.q, withPrompts(paletteSessions()), buildCommands(projectList().map((p) => p.project), activePaletteCues()), { stateLabel: (r) => STATE_LABEL[r.state] || r.state, schedules: schedList })
 
 function markName(label, idx) {
   if (!idx.length) return esc(label)
@@ -1622,6 +1677,7 @@ function openPalette(prefix = '') {
   renderPalette(true)
   $('#palIn').focus()
   loadPrompts()
+  loadCues()
 }
 
 function closePalette(restore = true) {
@@ -1662,6 +1718,13 @@ function runPalette(i) {
   if (e.type === 'schedule') return selectLane(e.ref.name)
   const id = e.ref.id
   if (id.startsWith('project:')) return setProject(id.slice(8))
+  if (id.startsWith('cue:')) {
+    const cueName = id.slice(4)
+    const r = selRow()
+    awaitingHandoff = { mode: 'cue', sessionId: r?.sessionId || '', name: r?.name || 'new session', cueName }
+    toast(`Cue “${cueName}”: a antigravity · c claude (or Space/Enter) · Esc cancels`, 60000)
+    return
+  }
   RUN[id]?.()
 }
 
@@ -1753,6 +1816,19 @@ document.addEventListener('keydown', (e) => {
     }
     return
   }
+  if (awaitingHandoff) {
+    const h = awaitingHandoff
+    awaitingHandoff = null
+    $('#toast').classList.remove('on')
+    if (e.key === 'Escape') return
+    const runtime = { a: 'antigravity', A: 'antigravity', c: 'claude', C: 'claude', ' ': 'claude', Spacebar: 'claude', Enter: 'claude' }[e.key]
+    if (runtime !== undefined) {
+      e.preventDefault()
+      launchHandoff(h.mode, h.sessionId, runtime, h.cueName)
+      return
+    }
+    return
+  }
   if (awaitingRole) {
     awaitingRole = false
     $('#toast').classList.remove('on')
@@ -1826,6 +1902,8 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'C' && view === 'tree') { e.preventDefault(); classifyGroup() }
   else if (e.key === 'r' && view === 'costs') { e.preventDefault(); startCostRename() }
   else if (e.key === 'r' && items().length) { e.preventDefault(); startRename() }
+  else if (e.key === 'H' && (view === 'queue' || view === 'tree' || view === 'parked')) { e.preventDefault(); startHandoff('handoff') }
+  else if (e.key === 'R' && (view === 'queue' || view === 'tree' || view === 'parked')) { e.preventDefault(); startHandoff('review') }
   else if (e.key === 'n') { e.preventDefault(); startNew() }
 })
 
@@ -1834,6 +1912,13 @@ for (const el of [$('#list'), $('#side')]) {
   el.addEventListener('click', (e) => {
     const q = e.target.closest('.q')
     if (!q || e.target.tagName === 'INPUT') return
+    const ho = e.target.closest('.ho')
+    if (ho) {
+      e.stopPropagation()
+      sel = ho.dataset.id
+      startHandoff('handoff', ho.dataset.id)
+      return
+    }
     const kk = e.target.closest('.lkk')
     if (kk) return openManagerCost(kk.dataset.m)
     const ck = e.target.closest('.lkc')
@@ -1850,7 +1935,7 @@ for (const el of [$('#list'), $('#side')]) {
     if (e.target.closest('.bg')) openBg.has(sel) ? openBg.delete(sel) : openBg.add(sel)
     render()
   })
-  el.addEventListener('dblclick', (e) => { if (e.target.closest('.q') && !e.target.closest('.lk, .lkm')) openSel() })
+  el.addEventListener('dblclick', (e) => { if (e.target.closest('.ho')) return; if (e.target.closest('.q') && !e.target.closest('.lk, .lkm')) openSel() })
 }
 // ---- Update app: a banner when the app on disk changed, and a dialog that checks and hard-refreshes ----
 let loadedVersion = ''

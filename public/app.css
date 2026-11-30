@@ -416,6 +416,10 @@ body.tab-hidden #hudbg::after,body.tab-hidden .top::after,body.tab-hidden .rx-ti
 .cx-tx{font-family:ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
 .cx-warn{border:1px solid #ffb34766;padding:0 5px}
 .cx-red.cx-warn{border-color:#ff4d5e80}
+.ho{display:inline-flex;align-items:center;gap:4px;margin-top:6px;margin-right:6px;padding:2px 8px;border-radius:4px;border:1px solid #f5a62366;background:#f5a62314;color:var(--am);font:600 10px/1.35 var(--mono);cursor:pointer;letter-spacing:.02em}
+.ho:hover{background:#f5a62328;border-color:var(--am)}
+.q.pkv .ho{border-color:var(--bd2);background:transparent;color:var(--fg2)}
+.q.pkv .ho:hover{border-color:var(--fg2);color:var(--fg)}
 @media (max-width:760px){.cx-bar{width:30px}}
 
 /* ======= No scrolling anywhere: lists are paged (see paginateList), dialogs fit or page their own content ======= */

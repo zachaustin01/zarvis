@@ -214,3 +214,17 @@ To have an agent log other things, paste this into a project's `CLAUDE.md` (adju
 After every git push, run: npm run --prefix /path/to/zarvis event -- 'pushed <branch>' --kind push --by $CLAUDE_CODE_SESSION_ID
 When a task is finished, run the same with --kind done and a one-line summary.
 ```
+
+## Project Cues
+
+Reusable prompt-only templates stored in `~/.zarvis/cues.json` (up to 40 cues, 2000-character prompt cap, global or scoped to a project). Cues are never executed as shell commands and are always prefilled for human review (never auto-sent).
+
+```sh
+npm run cue -- add "Fix CI failures" --project my-app --role worker --prompt "Inspect failing checks on {pr} for branch {branch}, fix root cause, run tests, commit."
+npm run cue -- list [--project my-app] [--json]
+npm run cue -- remove "Fix CI failures" [--project my-app]
+```
+
+Supported placeholders (expanded server-side from trusted session metadata; unknown placeholders are left literal): `{project}`, `{branch}`, `{worktree}`, `{initiative}`, `{pr}`, `{parent}`, `{handoff}`.
+
+In the web UI, open the command palette (`Cmd/Ctrl+K`) and search `> Cue: <name>` to launch a prefilled session for the selected row.

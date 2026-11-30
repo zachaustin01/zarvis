@@ -321,3 +321,16 @@ test('session links: chips on queue and tree cards re-check the URL, open in a n
   assert.match(server, /links: links\[r\.sessionId\] \|\| \[\]/)
   assert.match(hook, /'links', `\$\{id\}\.json`/) // SessionEnd removes them
 })
+
+test('handoff (H) and cross-harness review (R) keys are wired in app.js, palette.js, index.html, and docs', async () => {
+  const [app, html, pal, readme] = await Promise.all([read('public/app.js'), read('public/index.html'), read('public/palette.js'), read('README.md')])
+  assert.match(app, /e\.key === 'H' && \(view === 'queue' \|\| view === 'tree' \|\| view === 'parked'\)/)
+  assert.match(app, /e\.key === 'R' && \(view === 'queue' \|\| view === 'tree' \|\| view === 'parked'\)/)
+  assert.match(app, /handoffBtnHtml\(r/)
+  assert.match(pal, /id: 'handoff-claude'/)
+  assert.match(pal, /id: 'review-claude'/)
+  assert.match(sheet(html), /<kbd>H<\/kbd>/)
+  assert.match(sheet(html), /<kbd>R<\/kbd>/)
+  assert.match(readme, /`H` \(Shift\+H\) hands off/)
+  assert.match(readme, /`R` \(Shift\+R\) launches/)
+})
