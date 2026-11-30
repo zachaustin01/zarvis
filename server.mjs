@@ -14,7 +14,9 @@ import { scheduleView } from './lib/schedule-view.mjs'
 import { renderRoster, visibleInterfaces } from './lib/roster.mjs'
 import { promptsOf } from './lib/prompts.mjs'
 import { scanDesktopRecords, gitBranchOf, findTranscript } from './lib/sessions.mjs'
-import { newSessionLink, deepLinkFor, splitWorktree, projectNameOf, initiativeOf, DEFAULT_MAX_AGE_MS, DEFAULT_WORKING_MAX_AGE_MS } from './lib/queue.mjs'
+import { newSessionLink, deepLinkFor, splitWorktree, projectPathOf, projectNameOf, initiativeOf, pickRecord, DEFAULT_MAX_AGE_MS, DEFAULT_WORKING_MAX_AGE_MS } from './lib/queue.mjs'
+import { readCues, findCue } from './lib/cues.mjs'
+import { buildHandoffPrompt, buildReviewPrompt, buildCuePrompt, resolveHandoffFolder, resolveReviewFolder, resolveCueFolder, prInfoOf } from './lib/handoff.mjs'
 import { collectRows, cwdsOf, enrichAgyMeta, nameFn, withHolderLinks, agyParentProject } from './lib/lookup.mjs'
 import { contextOf, contextWindow, workerWarnTokens, applyWorkerWarn } from './lib/context.mjs'
 import { appVersion } from './lib/version.mjs'
@@ -432,6 +434,49 @@ async function findInTree(sessionId) {
   return flat.find((n) => n.sessionId === sessionId)
 }
 
+/** Resolve full server-side metadata for a session id (for handoff, review, or cue launch). */
+async function resolveHandoffTarget(sessionId) {
+  if (!sessionId || typeof sessionId !== 'string') return null
+  const snap = await readWorldSnapshot()
+  const [rows, roles, links, projectTags] = await Promise.all([
+    allRows(snap),
+    roleRegistry(snap.state),
+    readAllLinks(ZARVIS_HOME),
+    readTags(ZARVIS_HOME),
+  ])
+  const allCwds = { ...cwdsOf(snap.markers), ...cwdsOf(snap.working), ...cwdsOf(rows) }
+  const agyMeta = enrichAgyMeta({ records: snap.records, roles, sessions: rows, cwds: allCwds })
+  const nodes = classify({ records: snap.records, roles, cwds: allCwds, sessions: rows, agyMeta })
+  const row = rows.find((r) => r.sessionId === sessionId)
+  const node = nodes.get(sessionId)
+  const archived = archivedParked(snap.records, snap.state, roles).find((n) => n.sessionId === sessionId)
+  if (!row && !node && !archived) return null
+
+  const rec = pickRecord(snap.records, sessionId)
+  const cwd = row?.cwd || node?.cwd || archived?.cwd || ''
+  const originCwd = rec?.originCwd || archived?.originCwd || ''
+  const folder = row?.folder || projectPathOf(cwd, originCwd)
+  const branch = row?.branch || rec?.branch || archived?.branch || (cwd ? await gitBranchOf(cwd) : '')
+  const worktree = row?.worktree || rec?.worktreeName || splitWorktree(cwd).worktree
+  const role = row?.role || node?.role || archived?.role || ''
+  const managerId = node?.managerId || ''
+  const derivedProject = row?.folderProject || projectNameOf(cwd, originCwd)
+  const { project } = resolveProject(sessionId, { managerId, derived: derivedProject, tags: projectTags })
+  return {
+    sessionId,
+    role,
+    managerId,
+    cwd,
+    folder,
+    branch,
+    worktree,
+    project: row?.project || project || derivedProject || 'unknown',
+    initiative: row?.initiative ?? initiativeOf(branch, worktree),
+    links: row?.links || links[sessionId] || [],
+    parked: row?.parked || snap.state.parked[sessionId] || null,
+  }
+}
+
 // --- costs: computed on demand from the transcripts, never in the 1s push loop. One scanner keeps a per-file cache
 // (path + mtime + size, read incrementally), so only the first pass over a big history is slow; the server starts it in
 // the background at boot and a request that arrives mid-scan gets the partial numbers (`scanning`) after a short wait.
@@ -577,6 +622,54 @@ const server = http.createServer(async (req, res) => {
         marker,
         prompt,
         runtime: rt,
+        keystrokesUsed: openResult?.keystrokesUsed || false,
+        keystrokeFailed: openResult?.keystrokeFailed || false,
+        dryRun: DRY_OPEN,
+      })
+    }
+    if (req.method === 'GET' && url.pathname === '/api/cues') {
+      const project = url.searchParams.get('project') || ''
+      return send(res, 200, { cues: await readCues(ZARVIS_HOME, project ? { project } : undefined) })
+    }
+    if (req.method === 'POST' && url.pathname === '/api/handoff') {
+      const { mode, sessionId, runtime = 'claude', cueName, keystrokes: clientKeystrokes } = await readJson(req)
+      if (!['handoff', 'review', 'cue'].includes(mode)) return send(res, 400, { error: 'unknown handoff mode' })
+      if (runtime !== 'claude' && runtime !== 'antigravity') return send(res, 400, { error: 'unknown runtime' })
+      if ((mode === 'handoff' || mode === 'review') && (!sessionId || typeof sessionId !== 'string')) {
+        return send(res, 400, { error: 'sessionId is required' })
+      }
+      const target = sessionId ? await resolveHandoffTarget(sessionId) : null
+      if (sessionId && !target) return send(res, 404, { error: 'session not found' })
+
+      let folder = ''
+      let prompt = ''
+      if (mode === 'handoff') {
+        folder = await resolveHandoffFolder(target, usableFolder)
+        prompt = buildHandoffPrompt(target, { rosterFile: ROSTER_FILE })
+      } else if (mode === 'review') {
+        const { primaryPr } = prInfoOf(target)
+        if (!target.branch && !primaryPr) return send(res, 400, { error: 'session has no branch or linked PR/MR to review' })
+        folder = await resolveReviewFolder(target, usableFolder)
+        prompt = buildReviewPrompt(target)
+      } else {
+        if (!cueName || typeof cueName !== 'string') return send(res, 400, { error: 'cueName is required' })
+        const cues = await readCues(ZARVIS_HOME)
+        const cue = findCue(cues, cueName, target?.project || '')
+        if (!cue) return send(res, 404, { error: `cue not found: ${cueName}` })
+        folder = target ? await resolveCueFolder(target, cue, usableFolder) : ''
+        prompt = buildCuePrompt(cue, target || {})
+      }
+
+      const link = newSessionLink(folder, prompt, runtime)
+      const allowKeystrokes = !KEYSTROKES_FORBIDDEN && (KEYSTROKES_ALLOWED || Boolean(clientKeystrokes))
+      const openResult = await openNewSession(link, runtime, folder, prompt, allowKeystrokes)
+      return send(res, 200, {
+        ok: true,
+        mode,
+        url: link,
+        folder,
+        prompt,
+        runtime,
         keystrokesUsed: openResult?.keystrokesUsed || false,
         keystrokeFailed: openResult?.keystrokeFailed || false,
         dryRun: DRY_OPEN,
