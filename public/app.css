@@ -170,6 +170,12 @@ input:focus,textarea:focus{border-color:var(--cy)}
 
 .clm{color:var(--gr);font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;border:1px solid #2f7a58;padding:0 6px;margin-left:6px;white-space:nowrap}
 .clm.sh{color:var(--am);border-color:var(--am)}.clm.off{color:var(--t3);border-color:var(--edge)}
+.gs{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;letter-spacing:.04em;border:1px solid var(--edge);padding:0 5px;margin-left:4px;white-space:nowrap;color:var(--t2)}
+.gs-op,.gs-cf{color:var(--rd);border-color:rgba(255,77,94,.45);background:rgba(255,77,94,.08)}
+.gs-dt{color:var(--am);border-color:rgba(255,179,71,.4);background:rgba(255,179,71,.07)}
+.gs-up{color:var(--cy);border-color:var(--cyd)}
+.gs-nu,.gs-cl{color:var(--t3);border-color:var(--edge)}
+.gs-cl{opacity:.75}
 .ck.off:not(.sel){opacity:.6}
 .ck.nolink{cursor:default}
 

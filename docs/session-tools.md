@@ -161,7 +161,7 @@ one line why. Claims live in `~/.zarvis/claims/<id>.json` (id = first 16 hex of 
 real path), written atomically; a new claim is created exclusively, so two sessions cannot both create it.
 
 **Where you see them.** `~/.zarvis/roster.md` has a *Checkouts* section (root, label, branch, holder,
-sharers, last write, live/stale); `GET /api/claims` and the live-update payload carry them; the dashboard
+sharers, last write, live/stale); `GET /api/claims`, `GET /api/queue`, `GET /api/tree`, `npm run claims -- list [--json]`, and `~/.zarvis/roster.md` also surface cached read-only git workspace telemetry (`conflict`/`rebasing`, dirty counts, ahead/no-upstream, or `clean`) refreshed every 20s via `git --no-optional-locks status --porcelain=v2 --branch` (off with `ZARVIS_GIT_STATUS=0` or `"gitStatus": false` in `~/.zarvis/state.json`). `npm run park -- done` and `done-children` refuse when a target worker holds a live/recent claim on a dirty worktree unless `--force` is passed; `npm run park -- park` prints a non-fatal stderr warning when a held worktree is dirty or has unpushed commits. The dashboard
 puts a `⛓ LABEL` chip on the holder's rows (`⇄` on a sharer's) and lists checkouts at the top of the Roles view. Checkout cards are selectable like session rows (`j`/`k`, click); `Enter` or a double-click opens the holder in the Claude desktop app, and a holder with no app session (a terminal session) only shows a notice and its card is not marked as openable.
 
 **Upgrading.** The guard is two new hook entries (a second `PreToolUse` and `PostToolUse`, each with
