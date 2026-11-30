@@ -283,3 +283,105 @@ test('runDoctor CLI --json and invalid flag handling', async (t) => {
   assert.equal(badCode, 2)
   assert.match(errs.join('\n'), /unknown option: --bogus/)
 })
+
+test('doctor surfaces unallowlisted SCM hosts, stale/legacy auto-schedules (--fix), and actionable claim/missing-session hints', async (t) => {
+  const { opts } = await makeTempEnv(t)
+
+  // 1. Unallowlisted self-hosted SCM host in links/
+  await fsp.mkdir(path.join(opts.zarvisHome, 'links'), { recursive: true })
+  await fsp.writeFile(
+    path.join(opts.zarvisHome, 'links', 'session-0001.json'),
+    JSON.stringify({ links: [{ url: 'https://git.internal.example/org/repo/-/merge_requests/42', label: 'MR !42' }] }),
+  )
+
+  // 2. Age-stale (>8h) claim with live PID + missing parked/done session references
+  await fsp.mkdir(path.join(opts.zarvisHome, 'claims'), { recursive: true })
+  await fsp.writeFile(
+    path.join(opts.zarvisHome, 'claims', `${claimId('/tmp/stale-repo')}.json`),
+    JSON.stringify({
+      v: 1,
+      root: '/tmp/stale-repo',
+      label: 'feat/stale',
+      holder: { sessionId: 'sess-live-1111', name: 'Worker', pid: process.pid, lastWrite: opts.now - 10 * 3600 * 1000 },
+      shared: [],
+    }),
+  )
+  await fsp.writeFile(
+    path.join(opts.zarvisHome, 'state.json'),
+    JSON.stringify({
+      overlays: {},
+      roles: {},
+      parked: { 'ghost-parked-1': { reason: 'waiting', parkedAt: opts.now - 1000 } },
+      done: { 'ghost-done-1': opts.now - 1000 },
+    }),
+  )
+
+  // 3. Legacy pre-fix >300d date-pinned Antigravity auto-schedule + manual job
+  await fsp.writeFile(
+    path.join(opts.zarvisHome, 'schedules.json'),
+    JSON.stringify({
+      jobs: [
+        {
+          id: 'legacy-1',
+          name: 'Old one-shot',
+          cron: '0 10 1 10 *',
+          source: 'antigravity',
+          owner: { session: 'agy-1', app: '' },
+          addedAt: opts.now - 30 * 24 * 3600 * 1000,
+        },
+        {
+          id: 'manual-1',
+          name: 'Keep manual',
+          cron: '0 9 * * *',
+          source: 'manual',
+          owner: { session: 'manual-1', app: '' },
+          addedAt: opts.now - 1000,
+        },
+      ],
+    }),
+  )
+
+  const report = await runDoctorChecks(opts)
+  assert.equal(report.exitCode, 1)
+
+  const scmCheck = findCheck(report, 'hygiene-scm-hosts')
+  assert.equal(scmCheck.status, 'warn')
+  assert.match(scmCheck.detail, /git\.internal\.example/)
+  assert.match(scmCheck.fix, /allow-host git\.internal\.example/)
+
+  const claimsCheck = findCheck(report, 'hygiene-claims')
+  assert.equal(claimsCheck.status, 'warn')
+  assert.match(claimsCheck.detail, /\/tmp\/stale-repo/)
+  assert.match(claimsCheck.fix, /npm run claims -- release/)
+  assert.equal(claimsCheck.items[0].root, '/tmp/stale-repo')
+
+  const missingCheck = findCheck(report, 'hygiene-missing-sessions')
+  assert.equal(missingCheck.status, 'warn')
+  assert.match(missingCheck.detail, /ghost-parked-1/)
+  assert.match(missingCheck.fix, /npm run park -- unpark ghost-parked-1/)
+  assert.match(missingCheck.fix, /npm run park -- undone ghost-done-1/)
+
+  const schedCheck = findCheck(report, 'hygiene-schedules')
+  assert.equal(schedCheck.status, 'warn')
+  assert.match(schedCheck.detail, /Old one-shot/)
+  assert.equal(schedCheck.fix, 'npm run doctor -- --fix')
+
+  // --fix prunes the legacy auto-schedule while preserving manual-1
+  const fixed = await runDoctorChecks({ ...opts, fix: true })
+  assert.equal(findCheck(fixed, 'hygiene-schedules').status, 'ok')
+  const remainingJobs = JSON.parse(await fsp.readFile(path.join(opts.zarvisHome, 'schedules.json'), 'utf8'))
+  assert.deepEqual(remainingJobs.jobs.map((j) => j.name), ['Keep manual'])
+
+  // npm run scm -- allow-host clears the unallowlisted host warning
+  const { runScmCli } = await import('../lib/scm-cli.mjs')
+  const scmLogs = []
+  const scmCode = await runScmCli(['allow-host', 'git.internal.example'], {
+    home: opts.zarvisHome,
+    log: (s) => scmLogs.push(s),
+    errLog: () => {},
+  })
+  assert.equal(scmCode, 0)
+  assert.match(scmLogs.join('\n'), /Allowlisted SCM host: git\.internal\.example/)
+  const afterScm = await runDoctorChecks(opts)
+  assert.equal(findCheck(afterScm, 'hygiene-scm-hosts').status, 'ok')
+})

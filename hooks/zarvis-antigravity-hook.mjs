@@ -420,7 +420,16 @@ export async function autoSchedulesAntigravity(payload, home = getHome(), toolRe
       const extMatch = /([A-Za-z0-9_-]{8,80}\/task-\d+)/.exec(respText)
       const externalId = extMatch ? extMatch[1] : (Number.isInteger(payload?.stepIdx) ? `${id}/task-${payload.stepIdx}` : '')
       if (mode === 'post_tool_use') {
-        if (externalId) await removeAutoJob(home, { externalId, source: 'antigravity' })
+        const prompt = String(tc.args.Prompt || '').replace(/\s+/g, ' ').trim()
+        const name = prompt.slice(0, 60).trim() || 'Scheduled task'
+        const cron = typeof tc.args.CronExpression === 'string' ? tc.args.CronExpression.trim() : ''
+        await removeAutoJob(home, {
+          externalId,
+          source: 'antigravity',
+          ownerSession: id,
+          name,
+          ...(cron ? { cron } : {}),
+        })
         return
       }
       let cron = typeof tc.args.CronExpression === 'string' ? tc.args.CronExpression.trim() : ''

@@ -18,6 +18,7 @@
     "event": "node scripts/event.mjs",
     "link": "node scripts/link.mjs",
     "report": "node scripts/report.mjs",
+    "scm": "node scripts/scm.mjs",
     "schedule": "node scripts/schedule.mjs",
     "project": "node scripts/project.mjs",
     "costs": "node scripts/costs.mjs",

@@ -314,6 +314,22 @@ test('Antigravity handleHook registers schedule on pre_tool_use, removes on post
 
     await handleHook('session_end', { conversationId: sid })
     assert.equal((await readJobs(home)).length, 0)
+
+    // 5. Fallback removal on post_tool_use when stepIdx is absent or mismatches externalId
+    await handleHook('pre_tool_use', {
+      conversationId: sid,
+      toolCall: { name: 'schedule', args: { CronExpression: '*/15 * * * *', Prompt: 'No stepIdx cron' } },
+    })
+    jobs = await readJobs(home)
+    assert.equal(jobs.length, 1)
+    assert.equal(jobs[0].externalId, undefined)
+
+    await handleHook('post_tool_use', {
+      conversationId: sid,
+      stepIdx: 99,
+      toolCall: { name: 'schedule', args: { CronExpression: '*/15 * * * *', Prompt: 'No stepIdx cron' } },
+    })
+    assert.equal((await readJobs(home)).length, 0)
   } finally {
     if (prevHome === undefined) delete process.env.ZARVIS_HOME
     else process.env.ZARVIS_HOME = prevHome
