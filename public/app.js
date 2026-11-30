@@ -143,7 +143,7 @@ function claimsSection() {
   if (!list.length) return ''
   const home = (p) => p.replace(/^\/(Users|home)\/[^/]+/, '~')
   const selIdx = Math.max(0, list.findIndex((c) => `ck:${c.id}` === sel))
-  const cap = fitCount(Math.max(160, innerHeight - 210), 42)
+  const cap = fitCount(Math.max(160, innerHeight - 210), 58)
   const [c0, c1] = windowAround(selIdx, list.length, cap)
   const slice = list.slice(c0, c1)
   const title = list.length > slice.length ? `Checkouts · ${c0 + 1}–${c1}/${list.length}` : 'Checkouts'
@@ -154,10 +154,12 @@ function claimsSection() {
         const isSel = `ck:${c.id}` === sel
         const pathInfo = `${home(c.root)}${c.branch && c.branch !== c.label ? ` · ${c.branch}` : ''}`
         return (
-          `<div class="q tr ck${c.live ? '' : ' off'}${c.holder.link ? '' : ' nolink'}${isSel ? ' sel' : ''}" data-id="ck:${esc(c.id)}" title="${esc(pathInfo)}"><div class="r1"><span class="clm${c.live ? '' : ' off'}">⛓ ${esc(c.label)}</span><span class="nm">${esc(c.holder.name)}</span>` +
+          `<div class="q tr ck${c.live ? '' : ' off'}${c.holder.link ? '' : ' nolink'}${isSel ? ' sel' : ''}" data-id="ck:${esc(c.id)}" title="${esc(pathInfo)}">` +
+          `<div class="r1"><span class="clm${c.live ? '' : ' off'}" title="${esc(c.label)}">⛓ ${esc(c.label)}</span>` +
           `${c.shared.length ? `<span class="ap">+${c.shared.length}</span>` : ''}` +
           `${gitChips(c.git, { showClean: true })}` +
           `<span class="wt">${c.live ? 'live' : c.stale ? 'stale' : 'dead'} · ${esc(ago(c.holder.lastWrite))}</span></div>` +
+          `<div class="ck-nm nm" title="${esc(c.holder.name)}">${esc(c.holder.name)}</div>` +
           (isSel ? `<div class="prompt mono">${esc(pathInfo)}</div><span class="go">ENTER ↵ SESSION</span>` : '') +
           `</div>`
         )
