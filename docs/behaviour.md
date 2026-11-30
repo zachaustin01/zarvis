@@ -44,7 +44,7 @@
 - Markers are dropped if the session record is archived/deleted, the session has no record or
   transcript, or the marker is older than 12 h (`ZARVIS_MAX_AGE_HOURS`).
 - Terminal-only sessions (no desktop record) are listed but cannot be opened.
-- Env: `ZARVIS_HOME`, `ZARVIS_PORT`, `ZARVIS_DESKTOP_SESSIONS`, `ZARVIS_CLI_PROJECTS`, `ZARVIS_DRY_OPEN=1`
+- Env: `ZARVIS_HOME`, `ZARVIS_PORT`, `ZARVIS_DESKTOP_SESSIONS`, `ZARVIS_CLI_PROJECTS`, `ZARVIS_DRY_OPEN=1`, `ZARVIS_GIT_STATUS=0` (disables local git workspace telemetry; also `"gitStatus": false` in `~/.zarvis/state.json`)
   (report the link instead of opening it).
 
 ## Context use per session

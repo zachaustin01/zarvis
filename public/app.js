@@ -108,6 +108,34 @@ function claimTag(r) {
     .join('')
 }
 
+/** Compact git workspace status chips (conflict/rebasing, N dirty, ↑N / no upstream, clean). */
+function gitChips(g, { showClean = false } = {}) {
+  if (!g) return ''
+  const chips = []
+  if (g.op === 'rebase') chips.push('<span class="gs gs-op" title="Rebase in progress">rebasing</span>')
+  else if (g.op === 'merge') chips.push('<span class="gs gs-op" title="Merge in progress">merging</span>')
+  else if (g.op === 'cherry-pick') chips.push('<span class="gs gs-op" title="Cherry-pick in progress">cherry-picking</span>')
+  if (g.conflicted > 0) {
+    chips.push(`<span class="gs gs-cf" title="${esc(`${g.conflicted} conflicted file${g.conflicted === 1 ? '' : 's'}`)}">${g.conflicted > 1 ? `${g.conflicted} ` : ''}conflict</span>`)
+  }
+  const dirtyCount = (g.staged || 0) + (g.unstaged || 0) + (g.untracked || 0)
+  if (dirtyCount > 0) {
+    const parts = [
+      g.staged ? `${g.staged} staged` : '',
+      g.unstaged ? `${g.unstaged} unstaged` : '',
+      g.untracked ? `${g.untracked} untracked` : '',
+    ].filter(Boolean)
+    chips.push(`<span class="gs gs-dt" title="${esc(parts.join(', '))}">${dirtyCount} dirty</span>`)
+  }
+  if (g.ahead > 0) {
+    chips.push(`<span class="gs gs-up" title="${esc(`${g.ahead} commit${g.ahead === 1 ? '' : 's'} ahead of ${g.upstream || 'upstream'}${g.behind ? `, ${g.behind} behind` : ''}`)}">↑${g.ahead}</span>`)
+  } else if (!g.upstream && g.branch && !g.branch.startsWith('detached@')) {
+    chips.push('<span class="gs gs-nu" title="No upstream tracking branch configured">no upstream</span>')
+  }
+  if (!chips.length && showClean) chips.push('<span class="gs gs-cl" title="Working tree clean">clean</span>')
+  return chips.join('')
+}
+
 /** The Roles view's Checkouts section: every claimed checkout, who holds it, who shares it, windowed around selection. */
 function claimsSection() {
   const list = visibleClaims()
@@ -127,6 +155,7 @@ function claimsSection() {
         return (
           `<div class="q tr ck${c.live ? '' : ' off'}${c.holder.link ? '' : ' nolink'}${isSel ? ' sel' : ''}" data-id="ck:${esc(c.id)}" title="${esc(pathInfo)}"><div class="r1"><span class="clm${c.live ? '' : ' off'}">⛓ ${esc(c.label)}</span><span class="nm">${esc(c.holder.name)}</span>` +
           `${c.shared.length ? `<span class="ap">+${c.shared.length}</span>` : ''}` +
+          `${gitChips(c.git, { showClean: true })}` +
           `<span class="wt">${c.live ? 'live' : c.stale ? 'stale' : 'dead'} · ${esc(ago(c.holder.lastWrite))}</span></div>` +
           (isSel ? `<div class="prompt mono">${esc(pathInfo)}</div><span class="go">ENTER ↵ SESSION</span>` : '') +
           `</div>`
@@ -254,7 +283,7 @@ function treeRow(r, depth) {
   const roll = r.blockedChildren?.length ? ` <span class="ap">${r.blockedChildren.length} blocked</span>` : ''
   return (
     `<div class="q tr s-${r.state}${r.parked ? ' pkd' : ''}${r.done ? ' dn' : ''}${r.sessionId === sel ? ' sel' : ''}"${nd(r)} style="margin-left:${depth * 22}px" data-id="${esc(r.sessionId)}">` +
-    `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span>${lifeTag(r)}${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${name}${warn(r)}${hint}${roll}${bgTag(r)}${ctxHtml(r)}` +
+    `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span>${lifeTag(r)}${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${name}${warn(r)}${hint}${roll}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}` +
     `<span class="wt">${esc(treeStatus(r))}</span></div>${linksHtml(r)}${bgList(r)}<span class="go">ENTER ↵ OPEN</span></div>`
   )
 }
@@ -421,7 +450,7 @@ function rowHtml(r, now) {
   const cmd = r.command || r.tool ? `<div class="cmd mono"><span class="tool">${esc(r.kind === 'question' ? 'asks' : r.tool)}</span>${esc(r.command)}</div>` : ''
   return (
     `<div class="q${r.parked ? ' pkd' : ''}${r.state === 'unknown' ? ' ns' : ''}${working || r.state === 'waiting_on_child' ? ' wk' : ''}${idle ? ' wk id' : ''}${quiet ? ' quiet' : ''}${od ? ' od' : ''}${r.sessionId === sel ? ' sel' : ''}${fresh.has(r.sessionId) ? ' arrive' : ''}" data-id="${esc(r.sessionId)}"${nd(r)}${canBeOverdue(r) ? '' : ' data-nood="1"'}>` +
-    `<div class="r1"><span class="ri" title="${esc(r.role || '')}">${ICON[r.role] || ''}</span><span class="role ${esc(r.role || '')}">${esc(r.role || '')}</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${lifeTag(r)}${name}${warn(r)}${bgTag(r)}${ctxHtml(r)}<span class="wt num" data-since="${r.since}">${fmt(now - r.since)}</span></div>` +
+    `<div class="r1"><span class="ri" title="${esc(r.role || '')}">${ICON[r.role] || ''}</span><span class="role ${esc(r.role || '')}">${esc(r.role || '')}</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${lifeTag(r)}${name}${warn(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}<span class="wt num" data-since="${r.since}">${fmt(now - r.since)}</span></div>` +
     `<div class="prompt">${r.state === 'waiting_on_child' ? esc(r.prompt) + ' · Enter jumps to it' : working ? 'Working…' : idle ? (r.tasks?.count ? `Idle · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : 'Idle — waiting for your next prompt') : esc(r.prompt)}${r.link ? '' : ' <span class="ap">(terminal session: cannot open from here)</span>'}</div>` +
     cmd +
     linksHtml(r) +

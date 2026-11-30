@@ -28,6 +28,7 @@ import { createUsageScanner } from './lib/usage.mjs'
 import { costsReport } from './lib/costs-cli.mjs'
 import { liveDeps } from './lib/roster-cli.mjs'
 import { normalizeRange, normalizeProvider } from './lib/costs.mjs'
+import { inspectWorkspace, cachedWorkspace, invalidateWorkspace, gitSummary, isGitStatusEnabled } from './lib/git-status.mjs'
 
 const PORT = Number(process.env.ZARVIS_PORT) || 5274
 const HOST = '127.0.0.1' // loopback only, by design
@@ -95,7 +96,8 @@ async function allRows(snapshot) {
       const file = transcript || (await transcriptFor(r.sessionId))
       const rawCtx = await contextOf(file, win)
       const ctx = r.role === 'worker' ? applyWorkerWarn(rawCtx, workerWarn) : rawCtx
-      return ctx ? { ...r, ctx, links: links[r.sessionId] || [] } : { ...r, links: links[r.sessionId] || [] }
+      const git = r.role !== 'manager' ? gitFor(r.cwd, state) : null
+      return { ...r, ...(ctx ? { ctx } : {}), links: links[r.sessionId] || [], ...(git ? { git } : {}) }
     }),
   )
 }
@@ -150,6 +152,7 @@ async function currentTree(snapshot) {
     const overlay = state.overlays[n.sessionId]?.name || ''
     const branch = row?.branch || branchOf.get(n.sessionId) || ''
     const worktree = row?.worktree || recOf.get(n.sessionId)?.worktreeName || splitWorktree(n.cwd).worktree
+    const git = n.role !== 'manager' ? (row?.git ?? gitFor(n.cwd, state)) : null
     return {
       sessionId: n.sessionId,
       desktopSessionId: n.desktopSessionId,
@@ -171,6 +174,7 @@ async function currentTree(snapshot) {
       links: links[n.sessionId] || [],
       tasks: row?.tasks ?? { count: 0, items: [] },
       blockedChildren: row?.blockedChildren ?? [],
+      ...(git ? { git } : {}),
       ...projectOf(n, row?.folderProject || agyParentProject({ sessionId: n.sessionId, cwd: n.cwd }, nodes, rowOf) || projectNameOf(n.cwd, recOf.get(n.sessionId)?.originCwd)),
       ...lifecycleOf(state, n.sessionId, now, nameFn(nodes, state)),
     }
@@ -215,6 +219,23 @@ async function currentTree(snapshot) {
   return { interface: interfaces, managers, orphans, unclassified, archived }
 }
 
+// --- git workspace telemetry: cached read-only probes refreshed asynchronously off the 1s tick() loop ---
+const gitFor = (cwd, state) => (cwd && isGitStatusEnabled(state) ? gitSummary(cachedWorkspace(cwd)) : null)
+const claimLastWrite = new Map() // root -> lastWrite seen, to invalidate cached git status when a claim advances
+
+async function refreshGitTelemetry() {
+  const state = await readState()
+  if (!isGitStatusEnabled(state)) return
+  const roots = new Set()
+  for (const { claim } of readClaims()) {
+    if (claim?.root) roots.add(claim.root)
+  }
+  for (const r of lastQueue) {
+    if (r.role !== 'manager' && r.cwd) roots.add(r.cwd)
+  }
+  await Promise.all([...roots].map((root) => inspectWorkspace(root, { state }).catch(() => null)))
+}
+
 // --- checkout claims: read-only; the hook and the claims CLI write them ---
 const lstartOf = new Map() // a live pid's start time never changes, so one `ps` per pid
 const claimProbes = {
@@ -237,7 +258,21 @@ async function currentClaims(snapshot) {
   for (const r of records) if (r.cliSessionId && r.title) names[r.cliSessionId] = r.title
   for (const [id, o] of Object.entries(state.overlays)) if (o?.name) names[id] = o.name
   const now = Date.now()
-  const views = entries.map((e) => claimView(e, now, claimProbes, names)).sort((a, b) => b.holder.lastWrite - a.holder.lastWrite)
+  for (const e of entries) {
+    const prev = claimLastWrite.get(e.claim.root)
+    if (prev !== undefined && e.claim.holder.lastWrite > prev) {
+      invalidateWorkspace(e.claim.root)
+      inspectWorkspace(e.claim.root, { state }).catch(() => {})
+    }
+    claimLastWrite.set(e.claim.root, e.claim.holder.lastWrite)
+  }
+  const views = entries
+    .map((e) => {
+      const v = claimView(e, now, claimProbes, names)
+      const git = gitFor(v.root, state)
+      return git ? { ...v, git } : v
+    })
+    .sort((a, b) => b.holder.lastWrite - a.holder.lastWrite)
   return withHolderLinks(views, records, deleted)
 }
 
@@ -631,7 +666,9 @@ const server = http.createServer(async (req, res) => {
 })
 
 await tick()
+refreshGitTelemetry().catch(() => {})
 setInterval(tick, 1000).unref?.()
+setInterval(() => refreshGitTelemetry().catch((e) => console.error('git telemetry failed:', e.message)), 20_000).unref?.()
 writeRoster().catch(() => {})
 if (process.env.ZARVIS_COSTS_WARM !== '0') usageScanner.refresh().catch(() => {}) // warm the cache so the first Costs view is quick
 setInterval(() => writeRoster().catch((e) => console.error('roster failed:', e.message)), 5000).unref?.()
