@@ -150,10 +150,12 @@ function crumbBase(r) {
 }
 
 const heading = (text) => `<div class="hd sec">${text}</div>`
-const SECTION = { working: 'Working', idle: 'Idle', blocked: 'Needs you', parked_blocked: 'Blocked, parked', waiting_on_child: 'Waiting on a worker', unknown: 'No signal' }
+const SECTION = { working: 'Working', idle: 'Idle', ready_for_review: 'Ready for review', blocked: 'Needs you', parked_blocked: 'Blocked, parked', waiting_on_child: 'Waiting on a worker', unknown: 'No signal' }
+const hasReport = (r) => r.state === 'idle' && !r.parked && Boolean(r.report?.done)
 // Parked-but-blocked sessions are still shown, but apart from "Needs you" so that section and the badge agree.
-const sectionOf = (r) => (r.state === 'blocked' && r.parked ? 'parked_blocked' : r.state)
-const SECTION_RANK = { blocked: 0, parked_blocked: 1, waiting_on_child: 2, working: 3, idle: 4, unknown: 5 }
+// Idle sessions carrying a structured report surface in "Ready for review" without an overdue fuse.
+const sectionOf = (r) => (r.state === 'blocked' && r.parked ? 'parked_blocked' : hasReport(r) ? 'ready_for_review' : r.state)
+const SECTION_RANK = { blocked: 0, parked_blocked: 1, waiting_on_child: 2, ready_for_review: 3, working: 4, idle: 5, unknown: 6 }
 
 function warn(r) {
   return r.warnings?.length ? ` <span class="warn" title="${esc(r.warnings.join('; '))}">▲</span>` : ''
@@ -179,6 +181,38 @@ function runtimeTag(r) {
 const bgName = (t) => ((t?.label || t?.kind || 'task').length > 28 ? `${(t.label || t.kind).slice(0, 27)}…` : t?.label || t?.kind || 'task')
 
 const openBg = new Set() // sessions whose background-task list is expanded (click the chip)
+const openRep = new Set() // sessions whose report details are expanded (click the chip)
+
+const REPORT_LABEL = { ready_for_review: 'ready for review', checkpoint: 'checkpoint', stuck: 'stuck' }
+
+function reportFields(rep) {
+  if (!rep) return []
+  const out = []
+  if (rep.verified) out.push(['Verified', rep.verified])
+  if (rep.unverified) out.push(['Only checked in code', rep.unverified])
+  if (Array.isArray(rep.commits) && rep.commits.length) out.push(['Commits', rep.commits.join(' · ')])
+  if (rep.openItems) out.push(['Open items', rep.openItems])
+  return out
+}
+
+/** Structured report status chip; click expands Verified / Only checked in code / Commits / Open items. */
+function repTag(r) {
+  const rep = r.report
+  if (!rep?.done) return ''
+  const fields = reportFields(rep)
+  const open = openRep.has(r.sessionId)
+  const label = REPORT_LABEL[rep.status] || 'ready for review'
+  const arrow = fields.length ? `<b>${open ? '▾' : '▸'}</b>` : ''
+  return `<span class="rp rp-${esc(rep.status)}${fields.length ? ' has-det' : ''}${open ? ' open' : ''}" title="${fields.length ? (open ? 'Hide report details' : 'Show report details') : esc(label)}">${esc(label)}${arrow}</span>`
+}
+
+/** Expanded structured report details under a card (matching bgList). */
+function repList(r) {
+  if (!r.report?.done || !openRep.has(r.sessionId)) return ''
+  const fields = reportFields(r.report)
+  if (!fields.length) return ''
+  return `<div class="rpl">${fields.map(([k, v]) => `<div><span class="k">${esc(k)}</span><span class="n">${esc(v)}</span></div>`).join('')}</div>`
+}
 
 /** Running background tasks: a pulsing dot, the first task's name and +N more; click expands the list. Empty when none. */
 function bgTag(r) {
@@ -254,8 +288,8 @@ function treeRow(r, depth) {
   const roll = r.blockedChildren?.length ? ` <span class="ap">${r.blockedChildren.length} blocked</span>` : ''
   return (
     `<div class="q tr s-${r.state}${r.parked ? ' pkd' : ''}${r.done ? ' dn' : ''}${r.sessionId === sel ? ' sel' : ''}"${nd(r)} style="margin-left:${depth * 22}px" data-id="${esc(r.sessionId)}">` +
-    `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span>${lifeTag(r)}${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${name}${warn(r)}${hint}${roll}${bgTag(r)}${ctxHtml(r)}` +
-    `<span class="wt">${esc(treeStatus(r))}</span></div>${linksHtml(r)}${bgList(r)}<span class="go">ENTER ↵ OPEN</span></div>`
+    `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span>${lifeTag(r)}${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${name}${warn(r)}${hint}${roll}${repTag(r)}${bgTag(r)}${ctxHtml(r)}` +
+    `<span class="wt">${esc(treeStatus(r))}</span></div>${linksHtml(r)}${bgList(r)}<span class="go">ENTER ↵ OPEN</span>${r.report?.done ? `<div class="rps">${esc(r.report.done)}</div>` : ''}${repList(r)}</div>`
   )
 }
 
@@ -416,16 +450,17 @@ function rowHtml(r, now) {
     renaming === r.sessionId
       ? `<input id="renIn" value="${esc(r.name)}" maxlength="120">`
       : `<span class="nm">${esc(r.name)}</span>` + (r.overlay ? `<span class="ap">app: ${esc(r.title)}</span>` : '')
-  // The section heading already says Working / Idle: drop that line unless it says more (background tasks, no app link).
-  const quiet = r.link && !r.parked && (working || (idle && !r.tasks?.count))
+  // The section heading already says Working / Idle: drop that line unless it says more (report, background tasks, no app link).
+  const quiet = r.link && !r.parked && !r.report?.done && (working || (idle && !r.tasks?.count))
   const cmd = r.command || r.tool ? `<div class="cmd mono"><span class="tool">${esc(r.kind === 'question' ? 'asks' : r.tool)}</span>${esc(r.command)}</div>` : ''
   return (
     `<div class="q${r.parked ? ' pkd' : ''}${r.state === 'unknown' ? ' ns' : ''}${working || r.state === 'waiting_on_child' ? ' wk' : ''}${idle ? ' wk id' : ''}${quiet ? ' quiet' : ''}${od ? ' od' : ''}${r.sessionId === sel ? ' sel' : ''}${fresh.has(r.sessionId) ? ' arrive' : ''}" data-id="${esc(r.sessionId)}"${nd(r)}${canBeOverdue(r) ? '' : ' data-nood="1"'}>` +
-    `<div class="r1"><span class="ri" title="${esc(r.role || '')}">${ICON[r.role] || ''}</span><span class="role ${esc(r.role || '')}">${esc(r.role || '')}</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${lifeTag(r)}${name}${warn(r)}${bgTag(r)}${ctxHtml(r)}<span class="wt num" data-since="${r.since}">${fmt(now - r.since)}</span></div>` +
-    `<div class="prompt">${r.state === 'waiting_on_child' ? esc(r.prompt) + ' · Enter jumps to it' : working ? 'Working…' : idle ? (r.tasks?.count ? `Idle · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : 'Idle — waiting for your next prompt') : esc(r.prompt)}${r.link ? '' : ' <span class="ap">(terminal session: cannot open from here)</span>'}</div>` +
+    `<div class="r1"><span class="ri" title="${esc(r.role || '')}">${ICON[r.role] || ''}</span><span class="role ${esc(r.role || '')}">${esc(r.role || '')}</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${lifeTag(r)}${name}${warn(r)}${repTag(r)}${bgTag(r)}${ctxHtml(r)}<span class="wt num" data-since="${r.since}">${fmt(now - r.since)}</span></div>` +
+    `<div class="prompt">${r.state === 'waiting_on_child' ? esc(r.prompt) + ' · Enter jumps to it' : working ? 'Working…' : idle ? (r.report?.done ? esc(r.report.done) + (r.tasks?.count ? ` · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : '') : r.tasks?.count ? `Idle · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : 'Idle — waiting for your next prompt') : esc(r.prompt)}${r.link ? '' : ' <span class="ap">(terminal session: cannot open from here)</span>'}</div>` +
     cmd +
     linksHtml(r) +
     bgList(r, now) +
+    repList(r) +
     fuseHtml(r, now) +
     (fresh.has(r.sessionId) ? '<i class="sweep"></i>' : '') +
     `<span class="go">ENTER ↵ OPEN</span></div>`
@@ -1740,6 +1775,7 @@ for (const el of [$('#list'), $('#side')]) {
     }
     sel = q.dataset.id
     if (e.target.closest('.lkm')) openLk.has(sel) ? openLk.delete(sel) : openLk.add(sel)
+    if (e.target.closest('.rp.has-det')) openRep.has(sel) ? openRep.delete(sel) : openRep.add(sel)
     if (e.target.closest('.bg')) openBg.has(sel) ? openBg.delete(sel) : openBg.add(sel)
     render()
   })

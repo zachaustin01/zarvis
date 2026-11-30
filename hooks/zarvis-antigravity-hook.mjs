@@ -118,6 +118,25 @@ export function askedQuestionAntigravity(tailText) {
   return null
 }
 
+/** Last assistant text message in the current turn from an Antigravity transcript tail, or ''. */
+export function lastAssistantTextAntigravity(tailText) {
+  const lines = String(tailText).split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let r
+    try {
+      r = JSON.parse(lines[i])
+    } catch {
+      continue
+    }
+    if (!r || typeof r !== 'object') continue
+    if (r.type === 'USER_INPUT' || r.source === 'USER_EXPLICIT') return ''
+    if (r.type === 'PLANNER_RESPONSE' && typeof r.content === 'string' && r.content.trim()) {
+      return r.content
+    }
+  }
+  return ''
+}
+
 /** Build working marker for Antigravity sessions. */
 export function buildAntigravityWorking(payload, prev, now = Date.now(), state = 'working') {
   const at = Number(prev?.at)
@@ -436,8 +455,8 @@ export async function handleHook(mode, payload) {
   }
 
   if (mode === 'pre_invocation') {
-    // Turn started: session is working, clear previous blocked markers
-    await clearMarker(file)
+    // Turn started: session is working, clear previous blocked markers and stale report
+    await Promise.all([clearMarker(file), clearMarker(path.join(home, 'reports', `${id}.json`))])
     let prev = await readJson(workFile)
 
     // First prompt / swarm worker assignment role registration
@@ -492,10 +511,12 @@ export async function handleHook(mode, payload) {
 
   if (mode === 'stop') {
     await ensureRoleTag(payload, id, rolesDir)
+    let tail = null
     let q = null
     if (typeof payload.transcriptPath === 'string') {
       try {
-        q = askedQuestionAntigravity(await readTail(payload.transcriptPath))
+        tail = await readTail(payload.transcriptPath)
+        q = askedQuestionAntigravity(tail)
       } catch {
         /* transcript unreadable */
       }
@@ -505,6 +526,18 @@ export async function handleHook(mode, payload) {
       await writeAtomic(file, buildAntigravityQuestionMarker(payload, q))
     } else {
       await clearMarker(file)
+    }
+
+    if (tail) {
+      try {
+        const { readReport, parseStructuredReport, writeReport } = await import('../lib/reports.mjs')
+        if (!(await readReport(home, id))) {
+          const parsed = parseStructuredReport(lastAssistantTextAntigravity(tail))
+          if (parsed) await writeReport(home, id, parsed)
+        }
+      } catch {
+        /* report extraction is best effort */
+      }
     }
 
     await writeAtomic(workFile, buildAntigravityWorking(payload, null, Date.now(), 'idle'))

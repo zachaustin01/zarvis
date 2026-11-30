@@ -9,6 +9,7 @@ import { readMarkers, hookStatus, WORKING_DIR, ZARVIS_HOME } from './lib/markers
 import { classify, childrenOf, roleMarker, rolePrompt, isNewSessionRole, NO_ROLE } from './lib/roles.mjs'
 import { readAllTasks } from './lib/tasks.mjs'
 import { readAllLinks, readLinks, openPlan, modeFor } from './lib/links.mjs'
+import { readAllReports } from './lib/reports.mjs'
 import { readJobs } from './lib/schedule.mjs'
 import { scheduleView } from './lib/schedule-view.mjs'
 import { renderRoster, visibleInterfaces } from './lib/roster.mjs'
@@ -89,13 +90,14 @@ async function allRows(snapshot) {
   // the file path never reaches the browser, and a session with no usage yet gets no `ctx` at all.
   const win = contextWindow()
   const workerWarn = workerWarnTokens(ZARVIS_HOME)
-  const links = await readAllLinks(ZARVIS_HOME) // posted with `npm run link`; re-validated on read
+  const [links, reports] = await Promise.all([readAllLinks(ZARVIS_HOME), readAllReports(ZARVIS_HOME)]) // posted with `npm run link` / `npm run report`; re-validated on read
   return Promise.all(
     rows.map(async ({ transcript, ...r }) => {
       const file = transcript || (await transcriptFor(r.sessionId))
       const rawCtx = await contextOf(file, win)
       const ctx = r.role === 'worker' ? applyWorkerWarn(rawCtx, workerWarn) : rawCtx
-      return ctx ? { ...r, ctx, links: links[r.sessionId] || [] } : { ...r, links: links[r.sessionId] || [] }
+      const extra = { links: links[r.sessionId] || [], report: reports[r.sessionId] || null }
+      return ctx ? { ...r, ctx, ...extra } : { ...r, ...extra }
     }),
   )
 }
@@ -123,10 +125,11 @@ const STATE_RANK = { blocked: 0, waiting_on_child: 1, working: 2, idle: 3 }
 async function currentTree(snapshot) {
   const snap = snapshot ?? (await readWorldSnapshot())
   const { records, state, markers, working } = snap
-  const [queue, roles, links, projectTags] = await Promise.all([
+  const [queue, roles, links, reports, projectTags] = await Promise.all([
     allRows(snap),
     roleRegistry(state),
     readAllLinks(ZARVIS_HOME),
+    readAllReports(ZARVIS_HOME),
     readTags(ZARVIS_HOME),
   ])
   const allCwds = { ...cwdsOf(markers), ...cwdsOf(working), ...cwdsOf(queue) }
@@ -169,6 +172,7 @@ async function currentTree(snapshot) {
       kind: row?.kind ?? '',
       ctx: row?.ctx ?? null,
       links: links[n.sessionId] || [],
+      report: reports[n.sessionId] || null,
       tasks: row?.tasks ?? { count: 0, items: [] },
       blockedChildren: row?.blockedChildren ?? [],
       ...projectOf(n, row?.folderProject || agyParentProject({ sessionId: n.sessionId, cwd: n.cwd }, nodes, rowOf) || projectNameOf(n.cwd, recOf.get(n.sessionId)?.originCwd)),
@@ -203,6 +207,7 @@ async function currentTree(snapshot) {
       state: 'unknown',
       kind: '',
       links: links[n.sessionId] || [],
+      report: reports[n.sessionId] || null,
       blockedChildren: [],
       ...projectOf(n, projectNameOf(n.cwd, n.originCwd)),
       ...lifecycleOf(state, n.sessionId, now, nameFn(nodes, state)),

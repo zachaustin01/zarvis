@@ -87,6 +87,7 @@ All run with the server stopped; none need extra setup beyond `npm run setup`.
 | `npm run park` | Managers and workers park or mark done finished sessions | [keys-and-parking](docs/keys-and-parking.md#managers-parking-their-own-workers) |
 | `npm run claims` | Claim / release a checkout, list holders | [session-tools](docs/session-tools.md#checkout-claims) |
 | `npm run link` | Attach links to a session card | [session-tools](docs/session-tools.md#session-links) |
+| `npm run report` | Record or inspect a structured worker report | [session-tools](docs/session-tools.md#structured-worker-reports) |
 | `npm run event` | Push a line to the footer ticker | [session-tools](docs/session-tools.md#pushing-events) |
 | `npm run schedule` | Register scheduled jobs for the timeline | [session-tools](docs/session-tools.md#schedule) |
 | `npm run costs` | Token usage and API-equivalent cost | [session-tools](docs/session-tools.md#costs) |
