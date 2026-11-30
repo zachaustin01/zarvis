@@ -115,6 +115,8 @@ All run with the server stopped; none need extra setup beyond `npm run setup`.
 | `ZARVIS_AUTO_EVENTS=0` / `ZARVIS_AUTO_LINKS=0` | Turn off automatic ticker events / card links |
 | `ZARVIS_DESKTOP_SESSIONS`, `ZARVIS_CLI_PROJECTS` | Override where session records are read from |
 | `ZARVIS_DRY_OPEN=1` | Report the `claude://` link instead of opening it |
+| `ZARVIS_NOTIFY_BLOCKED_AFTER_SEC` | Grace delay in seconds before a `blocked` session notifies (default `15`, `0` = immediate) |
+| `ZARVIS_OS_NOTIFICATIONS=1` | Opt-in macOS `osascript` notification fallback when no browser client is connected |
 
 ## Repo layout
 

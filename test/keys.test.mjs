@@ -321,3 +321,23 @@ test('session links: chips on queue and tree cards re-check the URL, open in a n
   assert.match(server, /links: links\[r\.sessionId\] \|\| \[\]/)
   assert.match(hook, /'links', `\$\{id\}\.json`/) // SessionEnd removes them
 })
+
+test('notification center: Shift+N, bell button, outside #list, palette command, documented', async () => {
+  const [app, html, css, palette, readme] = await Promise.all([
+    read('public/app.js'),
+    read('public/index.html'),
+    read('public/app.css'),
+    read('public/palette.js'),
+    read('README.md'),
+  ])
+  assert.match(app, /e\.key === 'N'\) \{ e\.preventDefault\(\); setNotifDrawer\(!notifOpen\) \}/)
+  assert.match(app, /notifications: \(\) => setNotifDrawer\(!notifOpen\)/)
+  assert.match(app, /Notification\.requestPermission\(\)/)
+  assert.match(html, /id="notifBtn"/)
+  assert.match(html, /id="notifDrawer"/)
+  assert.ok(html.indexOf('id="notifDrawer"') > html.indexOf('</main>'), 'drawer lives outside #list')
+  assert.match(sheet(html), /<kbd>N<\/kbd><\/span><span class="kd">Notification center/)
+  assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{\.notif-drawer\{transition:none;transform:none\}\}/)
+  assert.match(palette, /id: 'notifications'/)
+  assert.match(readme, /`N` \(Shift\+N\) open\/close the Notification Center/)
+})
