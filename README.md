@@ -113,6 +113,8 @@ All run with the server stopped; none need extra setup beyond `npm run setup`.
 | `ZARVIS_WORKING_MAX_AGE_MIN` | Drop a quiet working session after this (default 30) |
 | `ZARVIS_CONTEXT_WINDOW` | Reference window for the context bar (default 1,000,000) |
 | `ZARVIS_AUTO_EVENTS=0` / `ZARVIS_AUTO_LINKS=0` | Turn off automatic ticker events / card links |
+| `ZARVIS_SCM_POLL=0` / `ZARVIS_SCM_POLL_SEC=60` | Disable or tune read-only PR/MR & CI polling (`"scmPoll": false` in `state.json`) |
+| `ZARVIS_SCM_HOSTS=gitlab.example.com` | Comma-separated self-managed GitHub/GitLab hosts allowlisted for `gh`/`glab` polling (`scmAllowedHosts` in `state.json`) |
 | `ZARVIS_DESKTOP_SESSIONS`, `ZARVIS_CLI_PROJECTS` | Override where session records are read from |
 | `ZARVIS_DRY_OPEN=1` | Report the `claude://` link instead of opening it |
 

@@ -1,0 +1,373 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fsp from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+
+import {
+  parseScmUrl,
+  allowedHosts,
+  isHostAllowed,
+  scmEnabled,
+  deriveScmStatus,
+  createScmObserver,
+  readScmCache,
+  prSummariesForLinks,
+  formatScmRosterTags,
+} from '../lib/scm.mjs'
+import { prEvents, autoEventsFor, scmTransitionEvent } from '../lib/events.mjs'
+import { WAKE_TYPES, isWakeReady, lifecycleOf } from '../lib/lifecycle.mjs'
+import { cleanPark, parkSession, readState } from '../lib/state.mjs'
+import { runPark } from '../lib/park-cli.mjs'
+import { buildLookup } from '../lib/lookup.mjs'
+import { renderRoster } from '../lib/roster.mjs'
+
+async function mkHome() {
+  return fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-scm-test-'))
+}
+
+test('parseScmUrl parses GitHub PR and GitLab MR URLs (including nested groups and self-managed hosts)', () => {
+  assert.deepEqual(parseScmUrl('https://github.com/acme/widget/pull/42/files'), {
+    url: 'https://github.com/acme/widget/pull/42',
+    provider: 'github',
+    host: 'github.com',
+    owner: 'acme',
+    repo: 'widget',
+    number: 42,
+  })
+  assert.deepEqual(parseScmUrl('https://gitlab.example.com/group/sub/repo/-/merge_requests/17/diffs'), {
+    url: 'https://gitlab.example.com/group/sub/repo/-/merge_requests/17',
+    provider: 'gitlab',
+    host: 'gitlab.example.com',
+    projectPath: 'group/sub/repo',
+    number: 17,
+  })
+  assert.equal(parseScmUrl('https://github.com/acme/widget/issues/12'), null)
+  assert.equal(parseScmUrl('file:///tmp/report.html'), null)
+  assert.equal(parseScmUrl('not a url'), null)
+})
+
+test('host allowlist defaults to github.com and gitlab.com and opts in via state or env', () => {
+  const def = allowedHosts({}, {})
+  assert.equal(isHostAllowed('github.com', def), true)
+  assert.equal(isHostAllowed('gitlab.com', def), true)
+  assert.equal(isHostAllowed('git.corp.example', def), false)
+
+  const combined = allowedHosts(
+    { scmAllowedHosts: ['ghe.example.com'] },
+    { ZARVIS_SCM_HOSTS: 'gitlab.example.com, GHE2.example.com' },
+  )
+  assert.equal(isHostAllowed('ghe.example.com', combined), true)
+  assert.equal(isHostAllowed('gitlab.example.com', combined), true)
+  assert.equal(isHostAllowed('ghe2.example.com', combined), true)
+  assert.equal(isHostAllowed('evil.example.com', combined), false)
+})
+
+test('scmEnabled respects ZARVIS_SCM_POLL=0 and state.scmPoll=false', () => {
+  assert.equal(scmEnabled({}, {}), true)
+  assert.equal(scmEnabled({ scmPoll: false }, {}), false)
+  assert.equal(scmEnabled({}, { ZARVIS_SCM_POLL: '0' }), false)
+})
+
+test('deriveScmStatus follows exact precedence order', () => {
+  const base = {
+    url: 'https://github.com/acme/app/pull/1',
+    provider: 'github',
+    number: 1,
+    state: 'open',
+    draft: false,
+    ci: 'pass',
+    failingChecks: [],
+    unresolvedThreads: 0,
+    changesRequested: false,
+    approved: true,
+    conflicts: false,
+    mergeable: true,
+  }
+  assert.equal(deriveScmStatus({ ...base, state: 'merged', ci: 'fail', conflicts: true }), 'merged')
+  assert.equal(deriveScmStatus({ ...base, state: 'closed', ci: 'fail', conflicts: true }), 'closed')
+  assert.equal(deriveScmStatus({ ...base, ci: 'fail', conflicts: true, changesRequested: true }), 'ci_failed')
+  assert.equal(deriveScmStatus({ ...base, conflicts: true, changesRequested: true, unresolvedThreads: 2 }), 'conflicts')
+  assert.equal(deriveScmStatus({ ...base, changesRequested: true, unresolvedThreads: 2, draft: true }), 'changes_requested')
+  assert.equal(deriveScmStatus({ ...base, unresolvedThreads: 2, draft: true, ci: 'pending' }), 'unresolved')
+  assert.equal(deriveScmStatus({ ...base, draft: true, ci: 'pending' }), 'draft')
+  assert.equal(deriveScmStatus({ ...base, ci: 'pending' }), 'ci_pending')
+  assert.equal(deriveScmStatus({ ...base }), 'ready_to_merge')
+  assert.equal(deriveScmStatus({ ...base, ci: 'none', approved: false }), 'open')
+})
+
+test('observer rejects unallowlisted hosts without invoking CLI, polls allowlisted GitHub/GitLab, caches facts, and deduplicates transition events', async () => {
+  const home = await mkHome()
+  try {
+    const calls = []
+    const events = []
+    let now = 1_700_000_000_000
+    let ghChecksState = 'failure'
+
+    const execFileFn = async (cmd, args) => {
+      calls.push([cmd, ...args])
+      const joined = args.join(' ')
+      if (cmd === 'gh') {
+        if (joined.includes('/pulls/10/reviews')) {
+          return { stdout: JSON.stringify([{ user: { login: 'rev1' }, state: 'APPROVED' }]) }
+        }
+        if (joined.includes('/pulls/10')) {
+          return {
+            stdout: [
+              'HTTP/2 200',
+              'ETag: "pr-etag-1"',
+              '',
+              JSON.stringify({
+                state: 'open',
+                draft: false,
+                mergeable: true,
+                mergeable_state: 'clean',
+                head: { sha: 'abc123' },
+              }),
+            ].join('\r\n'),
+          }
+        }
+        if (joined.includes('/check-runs')) {
+          return {
+            stdout: JSON.stringify({
+              check_runs: [
+                { name: 'unit-tests', status: 'completed', conclusion: ghChecksState },
+                { name: 'lint', status: 'completed', conclusion: 'success' },
+              ],
+            }),
+          }
+        }
+      }
+      if (cmd === 'glab') {
+        if (joined.includes('/discussions')) {
+          return { stdout: JSON.stringify([{ notes: [{ resolvable: true, resolved: false }] }]) }
+        }
+        if (joined.includes('/approvals')) {
+          return { stdout: JSON.stringify({ approved: false, approvals_left: 1, approved_by: [] }) }
+        }
+        if (joined.includes('/merge_requests/5')) {
+          return {
+            stdout: JSON.stringify({
+              state: 'opened',
+              draft: false,
+              has_conflicts: false,
+              merge_status: 'can_be_merged',
+              head_pipeline: { id: 99, status: 'success' },
+            }),
+          }
+        }
+      }
+      throw new Error(`unexpected call: ${cmd} ${args.join(' ')}`)
+    }
+
+    const observer = createScmObserver({
+      home,
+      env: { ZARVIS_SCM_HOSTS: 'gitlab.corp.local' },
+      execFileFn,
+      nowFn: () => now,
+      readStateFn: async () => ({ done: { doneSess: true } }),
+      readLinksFn: async () => ({
+        sess1: [
+          { url: 'https://github.com/acme/repo/pull/10', label: 'PR #10' },
+          { url: 'https://untrusted.example.com/x/y/pull/99', label: 'PR #99' },
+        ],
+        sess2: [
+          { url: 'https://gitlab.corp.local/team/svc/-/merge_requests/5', label: 'MR !5' },
+        ],
+        doneSess: [
+          { url: 'https://github.com/acme/repo/pull/77', label: 'PR #77' },
+        ],
+      }),
+      onTransition: async (t) => {
+        const ev = scmTransitionEvent(t, now)
+        if (ev) events.push(ev)
+      },
+    })
+
+    await observer.pollOnce()
+
+    // Untrusted host and done session must never be queried
+    assert.equal(calls.some((c) => c.join(' ').includes('untrusted.example.com')), false)
+    assert.equal(calls.some((c) => c.join(' ').includes('pulls/77')), false)
+    // Self-managed GitLab uses --hostname
+    assert.equal(calls.some((c) => c[0] === 'glab' && c.includes('--hostname') && c.includes('gitlab.corp.local')), true)
+
+    // Only ci_failed emits on first poll (unresolved is not in SCM_EVENT_STATES)
+    assert.equal(events.length, 1)
+    assert.equal(events[0].kind, 'warn')
+    assert.match(events[0].text, /PR #10 CI failed \(unit-tests\)/)
+
+    // Cache file written atomically
+    const disk = await readScmCache(home)
+    assert.equal(disk['https://github.com/acme/repo/pull/10'].ci, 'fail')
+    assert.deepEqual(disk['https://github.com/acme/repo/pull/10'].failingChecks, ['unit-tests'])
+    assert.equal(disk['https://gitlab.corp.local/team/svc/-/merge_requests/5'].unresolvedThreads, 1)
+
+    // Second poll with unchanged state does not duplicate event
+    now += 60_000
+    await observer.pollOnce()
+    assert.equal(events.length, 1)
+
+    // When CI turns green, transitions to ready_to_merge
+    ghChecksState = 'success'
+    now += 60_000
+    await observer.pollOnce()
+    assert.equal(events.length, 2)
+    assert.equal(events[1].kind, 'info')
+    assert.match(events[1].text, /PR #10 ready to merge/)
+  } finally {
+    await fsp.rm(home, { recursive: true, force: true })
+  }
+})
+
+test('observer applies cooldown on HTTP 429 and ENOENT without crashing', async () => {
+  const home = await mkHome()
+  try {
+    let calls = 0
+    let now = 1_700_000_000_000
+    const observer = createScmObserver({
+      home,
+      env: {},
+      nowFn: () => now,
+      readStateFn: async () => ({}),
+      readLinksFn: async () => ({
+        s1: [{ url: 'https://github.com/acme/repo/pull/1', label: 'PR #1' }],
+        s2: [{ url: 'https://gitlab.com/acme/repo/-/merge_requests/2', label: 'MR !2' }],
+      }),
+      execFileFn: async (cmd) => {
+        calls++
+        if (cmd === 'gh') {
+          throw Object.assign(new Error('HTTP 429'), { stderr: 'API rate limit exceeded Retry-After: 120' })
+        }
+        throw Object.assign(new Error('spawn glab ENOENT'), { code: 'ENOENT' })
+      },
+    })
+
+    await observer.pollOnce()
+    assert.equal(calls, 2)
+    assert.equal(observer.getCooldowns().has('github:github.com'), true)
+    assert.equal(observer.getCooldowns().has('gitlab:gitlab.com'), true)
+
+    // Subsequent poll during cooldown makes 0 CLI calls
+    now += 30_000
+    await observer.pollOnce()
+    assert.equal(calls, 2)
+  } finally {
+    await fsp.rm(home, { recursive: true, force: true })
+  }
+})
+
+test('prEvents and autoEventsFor recognize glab mr create, glab mr new, and glab api merge_requests', () => {
+  assert.deepEqual(
+    prEvents('glab mr create --title "Fix"', 'https://gitlab.com/acme/app/-/merge_requests/14\n'),
+    [{ kind: 'pr', text: 'opened an MR', url: 'https://gitlab.com/acme/app/-/merge_requests/14' }],
+  )
+  assert.deepEqual(
+    prEvents('glab mr new --fill', 'Created merge request https://gitlab.example.com/g/p/-/merge_requests/8'),
+    [{ kind: 'pr', text: 'opened an MR', url: 'https://gitlab.example.com/g/p/-/merge_requests/8' }],
+  )
+  assert.deepEqual(
+    prEvents('glab api -X POST projects/1/merge_requests -f title=hi', '{"web_url":"https://gitlab.com/acme/app/-/merge_requests/22"}'),
+    [{ kind: 'pr', text: 'opened an MR', url: 'https://gitlab.com/acme/app/-/merge_requests/22' }],
+  )
+  const evs = autoEventsFor({
+    tool_name: 'Bash',
+    tool_input: { command: 'glab mr create --fill' },
+    tool_response: { stdout: 'https://gitlab.com/acme/app/-/merge_requests/14\n', exitCode: 0 },
+  })
+  assert.equal(evs.length, 1)
+  assert.equal(evs[0].kind, 'pr')
+  assert.equal(evs[0].url, 'https://gitlab.com/acme/app/-/merge_requests/14')
+})
+
+test('wake-on-PR parking: WAKE_TYPES, cleanPark, isWakeReady, and npm run park --wake pr', async () => {
+  assert.equal(WAKE_TYPES.includes('pr'), true)
+  const parked = cleanPark({ reason: 'Waiting on CI', wake: { type: 'pr' }, handoffNote: 'Check PR #5' }, 1000)
+  assert.deepEqual(parked.wake, { type: 'pr' })
+
+  // Not wake-ready if checkedAt <= parkedAt or status is non-actionable (e.g. ci_pending)
+  assert.equal(isWakeReady(parked, 2000, [{ status: 'ci_failed', checkedAt: 900 }]), false)
+  assert.equal(isWakeReady(parked, 2000, [{ status: 'ci_pending', checkedAt: 1500 }]), false)
+  assert.equal(isWakeReady(parked, 2000, [{ status: 'ci_failed', checkedAt: 1500 }]), true)
+  assert.equal(isWakeReady(parked, 2000, [{ status: 'ready_to_merge', checkedAt: 1500 }]), true)
+  assert.equal(isWakeReady(parked, 2000, [{ status: 'merged', checkedAt: 1500 }]), true)
+
+  const home = await mkHome()
+  try {
+    const stateFile = path.join(home, 'state.json')
+    const deps = {
+      records: [
+        { sessionId: 'local_m', cliSessionId: 'manager-0001', title: 'Manager', cwd: '/opt/repo' },
+        { sessionId: 'local_w', cliSessionId: 'worker-0001', title: 'Worker', cwd: '/opt/repo' },
+      ],
+      sessions: [],
+      roles: { 'manager-0001': { role: 'manager' }, 'worker-0001': { role: 'worker', parent: 'manager-0001' } },
+      blocked: [],
+      working: [],
+    }
+    const logs = []
+    const code = await runPark(
+      ['park', 'worker-0001', '--by', 'manager-0001', '--reason', 'Waiting on PR', '--wake', 'pr'],
+      { deps, stateFile, now: 5000, log: (s) => logs.push(s), err: (s) => logs.push(s) },
+    )
+    assert.equal(code, 0)
+    const state = await readState(stateFile)
+    assert.deepEqual(state.parked['worker-0001'].wake, { type: 'pr' })
+    const lc = lifecycleOf(state, 'worker-0001', 6000, () => 'Manager', [{ status: 'merged', checkedAt: 5500 }])
+    assert.equal(lc.wakeReady, true)
+  } finally {
+    await fsp.rm(home, { recursive: true, force: true })
+  }
+})
+
+test('lookup and roster include concise PR/MR summaries', async () => {
+  const scmCache = {
+    'https://github.com/acme/repo/pull/10': {
+      url: 'https://github.com/acme/repo/pull/10',
+      provider: 'github',
+      number: 10,
+      state: 'open',
+      draft: false,
+      ci: 'fail',
+      failingChecks: ['test', 'lint'],
+      unresolvedThreads: 0,
+      changesRequested: false,
+      approved: false,
+      conflicts: false,
+      mergeable: true,
+      checkedAt: 1000,
+    },
+  }
+  const links = { 'worker-0001': [{ url: 'https://github.com/acme/repo/pull/10', label: 'PR #10' }] }
+  const prs = prSummariesForLinks(links['worker-0001'], scmCache)
+  assert.equal(prs.length, 1)
+  assert.equal(prs[0].status, 'ci_failed')
+  assert.equal(formatScmRosterTags(prs), 'PR #10: CI fail (2)')
+
+  const entries = await buildLookup({
+    records: [{ sessionId: 'local_w1', cliSessionId: 'worker-0001', title: 'Fix bug', cwd: '/opt/repo', lastActivityAt: 1000 }],
+    state: { overlays: {}, roles: { 'worker-0001': { role: 'worker', parent: 'manager-0001' } }, parked: {}, done: {} },
+    roles: { 'worker-0001': { role: 'worker', parent: 'manager-0001' }, 'manager-0001': { role: 'manager' } },
+    links,
+    scmCache,
+    now: 2000,
+    all: true,
+    branchOf: async () => 'main',
+  })
+  const workerEntry = entries.find((e) => e.sessionId === 'worker-0001')
+  assert.equal(workerEntry.pr.length, 1)
+  assert.equal(workerEntry.pr[0].status, 'ci_failed')
+
+  const roster = renderRoster({
+    interface: [],
+    managers: [{
+      sessionId: 'm1',
+      name: 'Mgr',
+      state: 'idle',
+      children: [{ sessionId: 'w1', name: 'Worker 1', state: 'idle', pr: prs }],
+    }],
+    orphans: [],
+    unclassified: [],
+  })
+  assert.match(roster, /PR #10: CI fail \(2\)/)
+})

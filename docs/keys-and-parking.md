@@ -13,10 +13,9 @@ session's repo (its root, not its worktree), or a plain new session when nothing
 
 ## Park and done
 
-`P` (Shift+P) parks the selected session: a one-line reason, an optional wake date (`YYYY-MM-DD`, blank for
-none) and a handoff note (Enter or ⌘/Ctrl+Enter saves). A parked session leaves the "Needs you"
+`P` (Shift+P) parks the selected session: a one-line reason, an optional wake condition (wake date `YYYY-MM-DD`, or **Wake on PR/MR event**), and a handoff note (Enter or ⌘/Ctrl+Enter saves). A parked session leaves the "Needs you"
 queue and shows dim with a hollow dot in the role tree; a *blocked* parked session still appears in
-the queue, marked. When its wake date passes it is marked **wake ready** and returns to the queue.
+the queue, marked. When its wake date passes or a linked PR/MR enters an actionable state (`ci_failed`, `conflicts`, `changes_requested`, `unresolved`, `ready_to_merge`, `merged`, or `closed`) observed after parking, it is marked **wake ready** and returns to the queue.
 `u` (or `P` again) unparks. `d` marks a session done: hidden everywhere unless you search the role
 tree (`/`), where `d` brings it back. `z` undoes the last park, unpark or done.
 
@@ -29,7 +28,7 @@ reasons and notes; `u` unparks the selected one.
 A manager can park or mark done a finished worker so it drops out of your attention:
 
 ```bash
-npm run park -- park <workerSessionId> --by <managerSessionId> --reason "PR 7 merged" --note "..." [--wake YYYY-MM-DD]
+npm run park -- park <workerSessionId> --by <managerSessionId> --reason "PR 7 merged" --note "..." [--wake YYYY-MM-DD|pr]
 npm run park -- unpark <workerSessionId> --by <managerSessionId>
 npm run park -- done <workerSessionId> --by <managerSessionId>
 npm run park -- undone <workerSessionId> --by <managerSessionId>
