@@ -10,6 +10,7 @@ import { classify, childrenOf, roleMarker, rolePrompt, isNewSessionRole, NO_ROLE
 import { readAllTasks } from './lib/tasks.mjs'
 import { readAllLinks, readLinks, openPlan, modeFor } from './lib/links.mjs'
 import { createScmObserver, prSummariesForLinks } from './lib/scm.mjs'
+import { readAllReports } from './lib/reports.mjs'
 import { readJobs } from './lib/schedule.mjs'
 import { scheduleView } from './lib/schedule-view.mjs'
 import { renderRoster, visibleInterfaces } from './lib/roster.mjs'
@@ -91,7 +92,7 @@ async function allRows(snapshot) {
   // the file path never reaches the browser, and a session with no usage yet gets no `ctx` at all.
   const win = contextWindow()
   const workerWarn = workerWarnTokens(ZARVIS_HOME)
-  const links = await readAllLinks(ZARVIS_HOME) // posted with `npm run link`; re-validated on read
+  const [links, reports] = await Promise.all([readAllLinks(ZARVIS_HOME), readAllReports(ZARVIS_HOME)]) // posted with `npm run link` / `npm run report`; re-validated on read
   const scmCache = scmObserver.getCache()
   const now = Date.now()
   return Promise.all(
@@ -102,7 +103,7 @@ async function allRows(snapshot) {
       const git = r.role !== 'manager' ? gitFor(r.cwd, state) : null
       const pr = prSummariesForLinks(links[r.sessionId] || [], scmCache)
       const wakeReady = r.wakeReady || isWakeReady(r.parked, now, pr)
-      return { ...r, ...(ctx ? { ctx } : {}), links: links[r.sessionId] || [], pr, wakeReady, ...(git ? { git } : {}) }
+      return { ...r, ...(ctx ? { ctx } : {}), links: links[r.sessionId] || [], pr, wakeReady, report: reports[r.sessionId] || null, ...(git ? { git } : {}) }
     }),
   )
 }
@@ -130,10 +131,11 @@ const STATE_RANK = { blocked: 0, waiting_on_child: 1, working: 2, idle: 3 }
 async function currentTree(snapshot) {
   const snap = snapshot ?? (await readWorldSnapshot())
   const { records, state, markers, working } = snap
-  const [queue, roles, links, projectTags] = await Promise.all([
+  const [queue, roles, links, reports, projectTags] = await Promise.all([
     allRows(snap),
     roleRegistry(state),
     readAllLinks(ZARVIS_HOME),
+    readAllReports(ZARVIS_HOME),
     readTags(ZARVIS_HOME),
   ])
   const allCwds = { ...cwdsOf(markers), ...cwdsOf(working), ...cwdsOf(queue) }
@@ -180,6 +182,7 @@ async function currentTree(snapshot) {
       ctx: row?.ctx ?? null,
       links: links[n.sessionId] || [],
       pr,
+      report: reports[n.sessionId] || null,
       tasks: row?.tasks ?? { count: 0, items: [] },
       blockedChildren: row?.blockedChildren ?? [],
       ...(git ? { git } : {}),
@@ -217,6 +220,7 @@ async function currentTree(snapshot) {
       kind: '',
       links: links[n.sessionId] || [],
       pr,
+      report: reports[n.sessionId] || null,
       blockedChildren: [],
       ...projectOf(n, projectNameOf(n.cwd, n.originCwd)),
       ...lifecycleOf(state, n.sessionId, now, nameFn(nodes, state), pr),

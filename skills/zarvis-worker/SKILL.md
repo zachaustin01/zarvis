@@ -72,6 +72,8 @@ Open items: <decisions, risks, follow-ups, or "none">
 
 When the manager needs it, send it with `SendMessage`, `to` set to the manager's session id from your tag.
 
+For `Reporting: user review` workers, Zarvis automatically extracts this structured block on `Stop` (or you can record it explicitly with `node "{{ZARVIS_DIR}}/scripts/report.mjs" --done "<one line>" --verified "..." --unverified "..." --open "..." --branch "..." --by <your session id>`, or `--checkpoint` / `--stuck`), surfacing your card in **Ready for review** without needing to fake a blocking `AskUserQuestion` just to appear on the dashboard.
+
 The app also notes the manager at every turn end of a session it started, but that note quotes only
 the first ~400 characters of your last message. So put the outcome (done or blocked, branch, verified
 or not) in its first lines.

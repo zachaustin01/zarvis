@@ -17,6 +17,7 @@
     "roster": "node scripts/roster.mjs",
     "event": "node scripts/event.mjs",
     "link": "node scripts/link.mjs",
+    "report": "node scripts/report.mjs",
     "schedule": "node scripts/schedule.mjs",
     "project": "node scripts/project.mjs",
     "costs": "node scripts/costs.mjs",

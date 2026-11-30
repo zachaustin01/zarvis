@@ -32,6 +32,20 @@ an asset upload), PRs or MRs opened via `Bash` / `run_command` (`gh pr create`, 
 
 **Read-only PR/MR & CI observer.** Pinned `PR #<n>` (GitHub) and `MR !<n>` (GitLab) links on non-done sessions are polled asynchronously via read-only `gh api` / `glab api` GET endpoints every `ZARVIS_SCM_POLL_SEC` seconds (default `60`; disable with `ZARVIS_SCM_POLL=0` or `"scmPoll": false` in `~/.zarvis/state.json`), writing a minimal-facts snapshot to `~/.zarvis/scm-cache.json` and rendering compact status pills beside link chips (`CI fail`, `conflict`, `changes`, `N threads`, `draft`, `CI pending`, `ready`, `merged`, `closed`). Only `github.com` and `gitlab.com` are queried by default; self-managed hosts require explicit opt-in via `ZARVIS_SCM_HOSTS` (comma-separated) or `scmAllowedHosts` in `~/.zarvis/state.json`. Transitions to `ci_failed`, `conflicts`, `changes_requested`, `ready_to_merge`, `merged`, or `closed` emit deduplicated ticker events.
 
+## Structured worker reports
+
+Workers can record a structured outcome (`ready_for_review`, `checkpoint`, or `stuck`) in `~/.zarvis/reports/<session id>.json` using `npm run report`, or simply end their turn with the structured `Done:` / `Branch:` / `Commits:` / `Verified:` / `Only checked in code:` / `Open items:` block (which the `Stop` hook extracts automatically when no explicit report was recorded for that turn).
+
+```bash
+npm run report -- --done "Implemented X" --verified "npm test (481/481)" --unverified "nothing" --open "none" --branch "fix/x" [--link <url|path>] [--by <session id>]
+npm run report -- --checkpoint "Completed phase 1" [--by <session id>]
+npm run report -- --stuck "Blocked on missing API key" [--by <session id>]
+npm run report -- get <session id> [--json]
+npm run report -- clear [--by <session id>]
+```
+
+`--by` accepts a CLI session id or desktop `local_…` id, falling back to `CLAUDE_CODE_SESSION_ID`. Passing `--link` delegates validation and storage to `npm run link` (`addLink()`). Starting a new turn (`UserPromptSubmit` / `pre_invocation`) clears any stale report from the previous turn, and `SessionEnd` removes the report file. Idle workers carrying a report surface in the **Ready for review** queue section (without an overdue fuse), in `roster.md` (`[ready for review: <done>]` / `[checkpoint: <done>]` / `[stuck: <done>]`), and in `npm run roster -- get|list --json` (`report`).
+
 ## Schedule
 
 The Schedule view (`s`, or Tab) is a timeline of the upcoming runs of your scheduled jobs: one lane per job, a fixed
