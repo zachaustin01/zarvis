@@ -467,3 +467,16 @@ test('renderRoster and buildLookup suppress duplicate untitled zero-activity int
     await fsp.rm(tmpAgy, { recursive: true, force: true }).catch(() => {})
   }
 })
+
+test('childrenOf excludes workers whose managerId is not a manager so they surface as orphans', () => {
+  const nodes = classify({
+    records: [rec(2), rec(3)],
+    roles: {
+      [id(2)]: { role: 'worker' },
+      [id(3)]: { role: 'worker', parent: id(2) },
+    },
+  })
+  const kids = childrenOf(nodes)
+  assert.equal(kids.has(id(2)), false)
+  assert.ok(nodes.get(id(3)).warnings.includes('worker is attached to something that is not a manager'))
+})

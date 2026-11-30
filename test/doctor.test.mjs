@@ -352,25 +352,32 @@ test('doctor surfaces unallowlisted SCM hosts, stale/legacy auto-schedules (--fi
   const claimsCheck = findCheck(report, 'hygiene-claims')
   assert.equal(claimsCheck.status, 'warn')
   assert.match(claimsCheck.detail, /\/tmp\/stale-repo/)
-  assert.match(claimsCheck.fix, /npm run claims -- release/)
+  assert.match(claimsCheck.fix, /npm run claims -- release --root "\/tmp\/stale-repo" --by sess-live-1111/)
   assert.equal(claimsCheck.items[0].root, '/tmp/stale-repo')
 
   const missingCheck = findCheck(report, 'hygiene-missing-sessions')
   assert.equal(missingCheck.status, 'warn')
   assert.match(missingCheck.detail, /ghost-parked-1/)
-  assert.match(missingCheck.fix, /npm run park -- unpark ghost-parked-1/)
-  assert.match(missingCheck.fix, /npm run park -- undone ghost-done-1/)
+  assert.equal(missingCheck.fix, 'npm run doctor -- --fix --prune-orphans')
 
   const schedCheck = findCheck(report, 'hygiene-schedules')
   assert.equal(schedCheck.status, 'warn')
   assert.match(schedCheck.detail, /Old one-shot/)
   assert.equal(schedCheck.fix, 'npm run doctor -- --fix')
 
-  // --fix prunes the legacy auto-schedule while preserving manual-1
+  // --fix prunes the legacy auto-schedule while preserving manual-1 (and keeps orphaned parked/done without --prune-orphans)
   const fixed = await runDoctorChecks({ ...opts, fix: true })
   assert.equal(findCheck(fixed, 'hygiene-schedules').status, 'ok')
+  assert.equal(findCheck(fixed, 'hygiene-missing-sessions').status, 'warn')
   const remainingJobs = JSON.parse(await fsp.readFile(path.join(opts.zarvisHome, 'schedules.json'), 'utf8'))
   assert.deepEqual(remainingJobs.jobs.map((j) => j.name), ['Keep manual'])
+
+  // --fix --prune-orphans prunes orphaned parked/done entries
+  const prunedOrphans = await runDoctorChecks({ ...opts, fix: true, pruneOrphans: true })
+  assert.equal(findCheck(prunedOrphans, 'hygiene-missing-sessions').status, 'ok')
+  const updatedState = JSON.parse(await fsp.readFile(path.join(opts.zarvisHome, 'state.json'), 'utf8'))
+  assert.deepEqual(updatedState.parked, {})
+  assert.deepEqual(updatedState.done, {})
 
   // npm run scm -- allow-host clears the unallowlisted host warning
   const { runScmCli } = await import('../lib/scm-cli.mjs')
