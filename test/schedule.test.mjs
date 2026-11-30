@@ -535,3 +535,77 @@ test('owner: wiring - chip on the lane, jump through the palette\'s code, clock 
   assert.match(readme, /schedule -- set/)
   for (const skill of ['worker', 'manager', 'interface']) assert.match(await read(`skills/zarvis-${skill}/SKILL.md`), /--by <(your )?(own )?session id>/, skill)
 })
+
+test('one-shot timers and maxIterations bounded crons expire instead of wrapping to next year (#35)', async () => {
+  const home = await tmp()
+  const { upsertAutoJob } = await import('../lib/schedule.mjs')
+  const addedAt = at(2026, 11, 25, 12, 0)
+  // Bounded cron: 0 13-17 25 11 * with maxIterations: 5 (fires 13:00, 14:00, 15:00, 16:00, 17:00)
+  await upsertAutoJob(home, { name: 'bounded', cron: '0 13-17 25 11 *', maxIterations: 5, source: 'antigravity', owner: { session: CLI, app: '' } }, { now: addedAt })
+  // One-shot timer: 90s after 12:00 -> 12:01:30
+  const fireAt = addedAt + 90_000
+  await upsertAutoJob(home, { name: 'oneshot', cron: '1 12 25 11 *', oneShot: true, expiresAt: fireAt, maxIterations: 1, source: 'antigravity', owner: { session: CLI, app: '' } }, { now: addedAt })
+
+  // Before one-shot fires: both appear with 2026 timestamps
+  const v1 = await scheduleView(home, { span: 12 * 3600000, now: addedAt + 10_000 })
+  assert.deepEqual(v1.jobs.map((j) => j.name), ['bounded', 'oneshot'])
+  assert.equal(v1.jobs[0].next, at(2026, 11, 25, 13, 0))
+  assert.equal(v1.jobs[0].runs.length, 5)
+  assert.equal(v1.jobs[1].next, at(2026, 11, 25, 12, 1))
+
+  // Mid-way through bounded cron (14:30): one-shot has expired and is gone; bounded has 3 runs left
+  const mid = at(2026, 11, 25, 14, 30)
+  const v2 = await scheduleView(home, { span: 12 * 3600000, now: mid })
+  assert.deepEqual(v2.jobs.map((j) => j.name), ['bounded'])
+  assert.equal(v2.jobs[0].next, at(2026, 11, 25, 15, 0))
+  assert.equal(v2.jobs[0].runs.length, 3)
+
+  // After all 5 iterations (17:05): bounded cron has expired and does NOT wrap to Nov 25, 2027
+  const after = at(2026, 11, 25, 17, 5)
+  const v3 = await scheduleView(home, { span: 12 * 3600000, now: after })
+  assert.equal(v3.jobs.length, 0)
+  assert.deepEqual(schedulesBySession(await readJobs(home), after), {})
+})
+
+test('owner: ownerInfo and GET /api/schedule resolve live Antigravity sessions instead of (session gone) (#35)', async () => {
+  const agyId = 'cccccccc-0000-4000-8000-000000000099'
+  const ctx = {
+    records: [],
+    deleted: new Set(),
+    antigravity: [{ sessionId: agyId, title: 'Live Agy Task', cwd: '/tmp/repo', lastActivityAt: Date.now(), runtime: 'antigravity' }],
+    state: { overlays: {}, parked: {}, done: {} },
+    roles: { [agyId]: { sessionId: agyId, role: 'worker', parent: CLI } },
+  }
+  assert.deepEqual(ownerInfo({ session: agyId, app: '' }, ctx), {
+    session: agyId,
+    app: '',
+    name: 'Live Agy Task',
+    role: 'worker',
+    gone: false,
+  })
+  assert.equal(ownerInfo({ session: agyId, app: '' }, { ...ctx, antigravity: [] }).gone, true)
+
+  // End-to-end GET /api/schedule with temp HOME containing ~/.gemini/antigravity/brain/<agyId>
+  const tempRoot = await tmp()
+  const home = path.join(tempRoot, 'zarvis-home')
+  const brainDir = path.join(tempRoot, '.gemini', 'antigravity', 'brain', agyId, '.system_generated', 'logs')
+  await fsp.mkdir(brainDir, { recursive: true })
+  await fsp.writeFile(path.join(brainDir, 'transcript.jsonl'), JSON.stringify({ type: 'USER_INPUT', content: 'Fix schedule owner' }) + '\n')
+  await addJob(home, { name: 'agy-job', cron: '0 * * * *', owner: { session: agyId, app: '' } })
+
+  const port = 20000 + Math.floor(Math.random() * 20000)
+  const p = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
+    env: { ...process.env, HOME: tempRoot, ZARVIS_HOME: home, ZARVIS_PORT: String(port), ZARVIS_DESKTOP_SESSIONS: path.join(tempRoot, 'desktop'), ZARVIS_DRY_OPEN: '1' },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  try {
+    await new Promise((res, rej) => { p.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res()); p.on('exit', () => rej(new Error('server exited'))) })
+    const d = await (await fetch(`http://127.0.0.1:${port}/api/schedule`)).json()
+    assert.equal(d.jobs.length, 1)
+    assert.equal(d.jobs[0].owner.gone, false)
+    assert.equal(d.jobs[0].owner.name, 'Fix schedule owner')
+  } finally {
+    p.kill()
+    await new Promise((r) => p.on('exit', r))
+  }
+})

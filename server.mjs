@@ -13,7 +13,7 @@ import { readJobs } from './lib/schedule.mjs'
 import { scheduleView } from './lib/schedule-view.mjs'
 import { renderRoster, visibleInterfaces } from './lib/roster.mjs'
 import { promptsOf } from './lib/prompts.mjs'
-import { scanDesktopRecords, gitBranchOf, findTranscript } from './lib/sessions.mjs'
+import { scanDesktopRecords, scanAntigravitySessions, gitBranchOf, findTranscript } from './lib/sessions.mjs'
 import { newSessionLink, deepLinkFor, splitWorktree, projectNameOf, initiativeOf, DEFAULT_MAX_AGE_MS, DEFAULT_WORKING_MAX_AGE_MS } from './lib/queue.mjs'
 import { collectRows, cwdsOf, enrichAgyMeta, nameFn, withHolderLinks, agyParentProject } from './lib/lookup.mjs'
 import { contextOf, contextWindow, workerWarnTokens, applyWorkerWarn } from './lib/context.mjs'
@@ -538,8 +538,8 @@ const server = http.createServer(async (req, res) => {
       })
     }
     if (req.method === 'GET' && url.pathname === '/api/schedule') {
-      const [{ records, deleted }, state] = await Promise.all([scanDesktopRecords(), readState()])
-      const ctx = { records, deleted, state, roles: await roleRegistry(state) }
+      const [{ records, deleted }, antigravity, state] = await Promise.all([scanDesktopRecords(), scanAntigravitySessions(), readState()])
+      const ctx = { records, deleted, antigravity, state, roles: await roleRegistry(state) }
       return send(res, 200, await scheduleView(ZARVIS_HOME, { span: Number(url.searchParams.get('span')), light: url.searchParams.get('light') === '1', ctx }))
     }
     if (req.method === 'POST' && url.pathname === '/api/open-link') {
