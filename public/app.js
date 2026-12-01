@@ -100,12 +100,43 @@ function fmt(ms) {
 // Managers stay in the main checkout and write no code, so their branch/worktree is never shown.
 const showsWhere = (r) => r.role !== 'manager'
 
-/** `⛓ LABEL` on the session that holds a checkout; `⛓ LABEL ⇄` on one sharing it. Dim when the claim is stale. */
+/**
+ * The shortest trailing path of each root that tells it apart from the others, e.g.
+ * `sewer-nfl-4`, `wt-dataversions/sewer-nfl-4`, `sewer-nfl-4-dataversions`.
+ */
+function distinctTails(roots) {
+  const parts = roots.map((r) => String(r).split('/').filter(Boolean))
+  return parts.map((p, i) => {
+    for (let n = 1; n <= p.length; n++) {
+      const tail = p.slice(-n).join('/')
+      if (parts.every((q, j) => j === i || q.slice(-n).join('/') !== tail)) return tail
+    }
+    return p.join('/')
+  })
+}
+
+/**
+ * `⛓ LABEL` on the session that holds a checkout; `⛓ LABEL ⇄` on one sharing it. Dim when the claim is stale.
+ * When one session has several claims with the same label (one branch checked out in several folders),
+ * each chip also names its folder, so they don't read as duplicates.
+ */
 function claimTag(r) {
   const held = claims.filter((c) => c.holder.sessionId === r.sessionId)
   const shared = claims.filter((c) => c.shared.some((s) => s.sessionId === r.sessionId))
-  return [...held.map((c) => [c, false]), ...shared.map((c) => [c, true])]
-    .map(([c, sh]) => `<span class="clm${sh ? ' sh' : ''}${c.live ? '' : ' off'}" title="${esc(sh ? `shares ${c.root} with ${c.holder.name}` : `holds ${c.root}${c.shared.length ? ` · shared with ${c.shared.map((s) => s.name).join(', ')}` : ''}${c.live ? '' : ' · stale'}`)}">⛓ ${esc(c.label)}${sh ? ' ⇄' : c.shared.length ? ' +' + c.shared.length : ''}</span>`)
+  const all = [...held.map((c) => [c, false]), ...shared.map((c) => [c, true])]
+  const byLabel = new Map()
+  for (const [c] of all) byLabel.set(c.label, [...(byLabel.get(c.label) || []), c.root])
+  const tails = new Map()
+  for (const roots of byLabel.values()) {
+    if (roots.length < 2) continue
+    distinctTails(roots).forEach((t, i) => tails.set(roots[i], t))
+  }
+  return all
+    .map(([c, sh]) => {
+      const where = tails.has(c.root) ? `<span class="clm-where">${esc(tails.get(c.root))} · </span>` : ''
+      const title = sh ? `shares ${c.root} with ${c.holder.name}` : `holds ${c.root}${c.shared.length ? ` · shared with ${c.shared.map((s) => s.name).join(', ')}` : ''}${c.live ? '' : ' · stale'}`
+      return `<span class="clm${sh ? ' sh' : ''}${c.live ? '' : ' off'}" title="${esc(title)}">⛓ ${where}${esc(c.label)}${sh ? ' ⇄' : c.shared.length ? ' +' + c.shared.length : ''}</span>`
+    })
     .join('')
 }
 
