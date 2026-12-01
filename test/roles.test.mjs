@@ -49,6 +49,10 @@ test('a manager with a blocked worker rolls up as waiting_on_child, never as nee
   assert.deepEqual(out.map((r) => [r.sessionId, r.state]), [[id(3), 'blocked'], [id(2), 'waiting_on_child']])
   assert.equal(out[1].blockedChildren[0].sessionId, id(3))
   assert.equal(out[0].role, 'worker')
+  // A worker row names the manager it reports to; the manager row names none.
+  assert.equal(out[0].managerId, id(2))
+  assert.equal(out[0].managerName, 'S2')
+  assert.equal(out[1].managerId, undefined)
 })
 
 test('registry: setRole stores a worker parent, clears on empty, rejects bad roles', async () => {

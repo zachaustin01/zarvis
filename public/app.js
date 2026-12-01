@@ -134,8 +134,8 @@ function claimTag(r) {
   return all
     .map(([c, sh]) => {
       const where = tails.has(c.root) ? `<span class="clm-where">${esc(tails.get(c.root))} · </span>` : ''
-      const title = sh ? `shares ${c.root} with ${c.holder.name}` : `holds ${c.root}${c.shared.length ? ` · shared with ${c.shared.map((s) => s.name).join(', ')}` : ''}${c.live ? '' : ' · stale'}`
-      return `<span class="clm${sh ? ' sh' : ''}${c.live ? '' : ' off'}" title="${esc(title)}">⛓ ${where}${esc(c.label)}${sh ? ' ⇄' : c.shared.length ? ' +' + c.shared.length : ''}</span>`
+      const title = sh ? `shares ${c.root} with ${c.holder.name}` : `holds ${c.root}${c.shared.length ? ` · shared with ${c.shared.map((s) => s.name).join(', ')}` : ''}${c.gone ? ' · folder no longer exists' : c.live ? '' : ' · stale'}`
+      return `<span class="clm${sh ? ' sh' : ''}${c.live ? '' : ' off'}${c.gone ? ' gone' : ''}" title="${esc(title)}">⛓ ${where}${esc(c.label)}${sh ? ' ⇄' : c.shared.length ? ' +' + c.shared.length : ''}</span>`
     })
     .join('')
 }
@@ -189,7 +189,7 @@ function claimsSection() {
           `<div class="r1"><span class="clm${c.live ? '' : ' off'}" title="${esc(c.label)}">⛓ ${esc(c.label)}</span>` +
           `${c.shared.length ? `<span class="ap">+${c.shared.length}</span>` : ''}` +
           `${gitChips(c.git, { showClean: true })}` +
-          `<span class="wt">${c.live ? 'live' : c.stale ? 'stale' : 'dead'} · ${esc(ago(c.holder.lastWrite))}</span></div>` +
+          `<span class="wt">${c.gone ? 'folder gone' : c.live ? 'live' : c.stale ? 'stale' : 'dead'} · ${esc(ago(c.holder.lastWrite))}</span></div>` +
           `<div class="ck-nm nm" title="${esc(c.holder.name)}">${esc(c.holder.name)}</div>` +
           (isSel ? `<div class="prompt mono">${esc(pathInfo)}</div><span class="go">ENTER ↵ SESSION</span>` : '') +
           `</div>`
@@ -214,14 +214,23 @@ function crumbBase(r) {
 
 const heading = (text) => `<div class="hd sec">${text}</div>`
 const SECTION = { working: 'Working', idle: 'Idle', ready_for_review: 'Ready for review', blocked: 'Needs you', parked_blocked: 'Blocked, parked', waiting_on_child: 'Waiting on a worker', unknown: 'No signal' }
-const hasReport = (r) => r.state === 'idle' && !r.parked && Boolean(r.report?.done)
+const hasReadyPr = (r) => (Array.isArray(r.pr) ? r.pr : []).some((p) => p.status === 'ready_to_merge')
+const hasReport = (r) => r.state === 'idle' && !r.parked && (Boolean(r.report?.done) || hasReadyPr(r))
 // Parked-but-blocked sessions are still shown, but apart from "Needs you" so that section and the badge agree.
-// Idle sessions carrying a structured report surface in "Ready for review" without an overdue fuse.
+// Idle sessions carrying a structured report, or a PR that is ready to merge, surface in "Ready for review"
+// without an overdue fuse.
 const sectionOf = (r) => (r.state === 'blocked' && r.parked ? 'parked_blocked' : hasReport(r) ? 'ready_for_review' : r.state)
 const SECTION_RANK = { blocked: 0, parked_blocked: 1, waiting_on_child: 2, ready_for_review: 3, working: 4, idle: 5, unknown: 6 }
 
 function warn(r) {
   return r.warnings?.length ? ` <span class="warn" title="${esc(r.warnings.join('; '))}">▲</span>` : ''
+}
+
+/** `↳ Manager` on a worker card, naming the manager it reports to. */
+function mgrTag(r) {
+  if (r.role !== 'worker' || !r.managerId) return ''
+  const name = r.managerName || r.managerId.slice(0, 8)
+  return `<span class="mgr" title="reports to ${esc(name)}">↳ ${esc(name)}</span>`
 }
 
 /** Hollow dot, reason and wake marker for a parked session; empty for any other. */
@@ -282,7 +291,7 @@ function bgTag(r) {
   const n = r.tasks?.count || 0
   if (!n) return ''
   const open = openBg.has(r.sessionId)
-  return `<span class="bg${open ? ' open' : ''}" title="${open ? 'Hide' : 'Show'} the ${n} background task${n > 1 ? 's' : ''}"><i></i>${esc(bgName(r.tasks.items[0]))}${n > 1 ? ` +${n - 1}` : ''}<b>${open ? '▾' : '▸'}</b></span>`
+  return `<span class="bg${open ? ' open' : ''}" title="${esc(bgName(r.tasks.items[0]))} · ${open ? 'hide' : 'show'} the ${n} background task${n > 1 ? 's' : ''}"><i></i>${esc(bgName(r.tasks.items[0]))}${n > 1 ? ` +${n - 1}` : ''}<b>${open ? '▾' : '▸'}</b></span>`
 }
 
 const safeFile = (u) => (/^file:\/\/\/[^\s?#]+$/.test(String(u ?? '')) && String(u).length <= 300 ? String(u) : '') // a file link is never an href: a click asks the server to open it
@@ -557,12 +566,12 @@ function rowHtml(r, now) {
       ? `<input id="renIn" value="${esc(r.name)}" maxlength="120">`
       : `<span class="nm">${esc(r.name)}</span>` + (r.overlay ? `<span class="ap">app: ${esc(r.title)}</span>` : '')
   // The section heading already says Working / Idle: drop that line unless it says more (report, background tasks, no app link).
-  const quiet = r.link && !r.parked && !r.report?.done && (working || (idle && !r.tasks?.count))
+  const quiet = r.link && !r.parked && !r.report?.done && !hasReadyPr(r) && (working || (idle && !r.tasks?.count))
   const cmd = r.command || r.tool ? `<div class="cmd mono"><span class="tool">${esc(r.kind === 'question' ? 'asks' : r.tool)}</span>${esc(r.command)}</div>` : ''
   return (
     `<div class="q${r.parked ? ' pkd' : ''}${r.state === 'unknown' ? ' ns' : ''}${working || r.state === 'waiting_on_child' ? ' wk' : ''}${idle ? ' wk id' : ''}${quiet ? ' quiet' : ''}${od ? ' od' : ''}${r.sessionId === sel ? ' sel' : ''}${fresh.has(r.sessionId) ? ' arrive' : ''}" data-id="${esc(r.sessionId)}"${nd(r)}${canBeOverdue(r) ? '' : ' data-nood="1"'}>` +
-    `<div class="r1"><span class="ri" title="${esc(r.role || '')}">${ICON[r.role] || ''}</span><span class="role ${esc(r.role || '')}">${esc(r.role || '')}</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${lifeTag(r)}${name}${warn(r)}${repTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}<span class="wt num" data-since="${r.since}">${fmt(now - r.since)}</span></div>` +
-    `<div class="prompt">${r.state === 'waiting_on_child' ? esc(r.prompt) + ' · Enter jumps to it' : working ? 'Working…' : idle ? (r.report?.done ? esc(r.report.done) + (r.tasks?.count ? ` · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : '') : r.tasks?.count ? `Idle · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : 'Idle — waiting for your next prompt') : esc(r.prompt)}${r.link ? '' : ' <span class="ap">(terminal session: cannot open from here)</span>'}</div>` +
+    `<div class="r1"><span class="ri" title="${esc(r.role || '')}">${ICON[r.role] || ''}</span><span class="role ${esc(r.role || '')}">${esc(r.role || '')}</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${lifeTag(r)}${mgrTag(r)}${name}${warn(r)}${repTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}<span class="wt num" data-since="${r.since}" title="${esc(`${STATE_LABEL[r.state] || r.state} since ${new Date(r.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`)}">${fmt(now - r.since)}</span></div>` +
+    `<div class="prompt">${r.state === 'waiting_on_child' ? esc(r.prompt) + ' · Enter jumps to it' : working ? 'Working…' : idle ? (r.report?.done ? esc(r.report.done) + (r.tasks?.count ? ` · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : '') : r.tasks?.count ? `Idle · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : hasReadyPr(r) ? 'PR ready to merge — waiting for your review' : 'Idle — waiting for your next prompt') : esc(r.prompt)}${r.link ? '' : ' <span class="ap">(terminal session: cannot open from here)</span>'}</div>` +
     cmd +
     linksHtml(r) +
     bgList(r, now) +
@@ -1222,6 +1231,7 @@ function renderInner() {
   side.innerHTML = iface.length ? heading('Interface') + iface.map((r) => ringHtml(r, now)).join('') : ''
   let last = ''
   list.innerHTML =
+    sharedWarnHtml(rest) +
     rest
       .map((r) => {
         const head = sectionOf(r) !== last ? heading(SECTION[sectionOf(r)]) : ''
@@ -1230,6 +1240,22 @@ function renderInner() {
       })
       .join('') || (iface.length ? '<div class="empty">Nothing else waiting on you.</div>' : '')
   restoreRename(renameSnap)
+}
+
+/**
+ * One line per checkout that several visible sessions are writing in, above the queue, instead of only the
+ * small `⇄` chip on each card. Live claims on folders that still exist only.
+ */
+function sharedWarnHtml(rows) {
+  const visible = new Set(rows.map((r) => r.sessionId))
+  const tilde = (p) => p.replace(/^\/(Users|home)\/[^/]+/, '~')
+  return claims
+    .filter((c) => c.live && !c.gone && c.shared.length && [c.holder, ...c.shared].some((s) => visible.has(s.sessionId)))
+    .map((c) => {
+      const names = [c.holder, ...c.shared].map((s) => s.name || s.sessionId.slice(0, 8))
+      return `<div class="shwarn" title="${esc(c.root)}">⇄ <b>${esc(tilde(c.root))}</b> is shared by ${names.length} sessions: ${esc(names.join(', '))}. Whole-tree git there asks first.</div>`
+    })
+    .join('')
 }
 
 // ---- Pagination: nothing scrolls. The list is laid out in full, measured, cut into pages that fit the window, and all but the current page is hidden. ----
@@ -1334,8 +1360,28 @@ addEventListener('resize', () => {
   }, 120)
 })
 
+/**
+ * Section order first (Needs you, Ready for review, ...). Within a section a manager and its workers stay
+ * together, in the order the server put the group's first member; otherwise the server's order is kept.
+ */
+function groupByManager(q) {
+  const groupOf = (r) => r.managerId || (r.role === 'manager' ? r.sessionId : `solo:${r.sessionId}`)
+  const firstAt = new Map()
+  q.forEach((r, i) => {
+    const k = `${sectionOf(r)}|${groupOf(r)}`
+    if (!firstAt.has(k)) firstAt.set(k, i)
+  })
+  const at = new Map(q.map((r, i) => [r, i]))
+  const key = (r) => [SECTION_RANK[sectionOf(r)] ?? 9, firstAt.get(`${sectionOf(r)}|${groupOf(r)}`), r.role === 'manager' ? 0 : 1, at.get(r)]
+  return [...q].sort((a, b) => {
+    const ka = key(a), kb = key(b)
+    for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i]
+    return 0
+  })
+}
+
 function setQueue(q) {
-  queue = [...q].sort((a, b) => (SECTION_RANK[sectionOf(a)] ?? 9) - (SECTION_RANK[sectionOf(b)] ?? 9)) // stable: the server's order within a section
+  queue = groupByManager(q)
   // New arrivals draw the eye once; the very first load is not an arrival.
   fresh = new Set(first ? [] : q.filter((r) => !seen.has(r.sessionId)).map((r) => r.sessionId))
   seen = new Set(q.map((r) => r.sessionId))
