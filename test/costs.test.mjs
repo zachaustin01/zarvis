@@ -1042,3 +1042,28 @@ test('antigravity: a subagent conversation (root_cascade_id != its id) rolls int
   assert.deepEqual(row.models.map((m) => baseModelId(m.model)).sort(), ['gemini-4-hydrogen', 'gemini-pro-orchestrator'])
   assert.equal(c.totals.unpricedTokens, 0)
 })
+
+test('pricing: gemini-flash-worker-agy (Orchestrator worker turns) prices exactly at Hydrogen, beside planner turns in one session (#40)', async () => {
+  const { familyOf, modelLabel } = await import('../public/costs.js')
+  for (const model of ['gemini-flash-worker-agy', 'gemini-flash-worker']) {
+    const hit = priceFor(model, DEFAULT_PRICES)
+    assert.equal(hit.match, 'exact', model)
+    assert.equal(hit.key, model)
+    assert.deepEqual([hit.price.input, hit.price.cacheRead, hit.price.output], [0.75, 0.075, 3.75])
+    assert.deepEqual(hit.price, DEFAULT_PRICES['gemini-4-hydrogen'])
+    assert.equal(providerOf(model), 'gcp')
+    assert.equal(familyOf(model), 'hydrogen')
+    assert.equal(modelLabel(model), 'hydrogen (orchestrator)')
+  }
+
+  const usage = [{ sessionId: id(8), cwd: '/work/orch', entries: [[NOW, 'gemini-pro-orchestrator', 100_000, 10_000, 0, 0, 0], [NOW, 'gemini-flash-worker-agy', 1_000_000, 100_000, 0, 0, 0]] }]
+  const c = buildCosts(usage, new Map([[id(8), { name: 'orch', role: 'worker', runtime: 'antigravity' }]]), { prices: DEFAULT_PRICES, range: 'today', now: NOW })
+  assert.equal(c.totals.unpricedTokens, 0)
+  assert.deepEqual(c.unpriced, [])
+  const row = c.projects[0].top[0]
+  const by = Object.fromEntries(row.models.map((m) => [m.model, m.cost]))
+  assert.ok(Math.abs(by['gemini-pro-orchestrator'] - (0.1 * 2.5 + 0.01 * 15)) < 1e-9)
+  assert.ok(Math.abs(by['gemini-flash-worker-agy'] - (1 * 0.75 + 0.1 * 3.75)) < 1e-9)
+  // Only the planner is an upper-bound estimate; the worker is priced exactly.
+  assert.deepEqual(c.estimates.map((e) => e.model), ['gemini-pro-orchestrator'])
+})

@@ -46,6 +46,7 @@ export function familyOf(model) {
   const m = /claude-(fable|mythos|opus|sonnet|haiku)/.exec(s)
   if (m) return m[1]
   if (s.includes('orchestrator')) return 'orchestrator'
+  if (/^gemini-flash-worker(?:-agy)?$/.test(s)) return 'hydrogen' // Orchestrator worker turns run on Gemini 4 Hydrogen
   const g = /gemini-(?:\d+(?:\.\d+)?-)?(argon|carbon|hydrogen|neon|ultra|pro|flash-lite|flash)/.exec(s)
   if (g) return g[1]
   if (s.startsWith('gpt-')) return 'other'
@@ -58,6 +59,7 @@ export function modelLabel(model) {
   const s = String(model ?? '').toLowerCase()
   if (s === 'gemini-unknown' || s === 'unknown-gemini') return 'unknown Gemini model'
   if (s.includes('orchestrator')) return 'orchestrator'
+  if (/^gemini-flash-worker(?:-agy)?$/.test(s)) return 'hydrogen (orchestrator)'
   const m = /^claude-(fable|mythos|opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(s)
   if (m) return `${m[1]} ${m[2]}${m[3] ? `.${m[3]}` : ''}`
   const g = /^gemini-(\d+(?:\.\d+)?)-(argon|carbon|hydrogen|neon|ultra|pro|flash-lite|flash)(?:-(?:low|medium|high|xhigh|extra-low))?$/.exec(s)
