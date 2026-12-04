@@ -943,3 +943,102 @@ test('buildCosts & lookup: sibling git worktrees roll up to <repo>, stationary s
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('pricing: gemini-pro-orchestrator is an exact match at the Carbon/Argon rate (and >200k tier), flagged as an upper-bound estimate', () => {
+  const hit = priceFor('gemini-pro-orchestrator', DEFAULT_PRICES)
+  assert.equal(hit.match, 'exact')
+  assert.equal(hit.key, 'gemini-pro-orchestrator')
+  assert.deepEqual(hit.price, DEFAULT_PRICES['gemini-4-carbon'])
+  assert.equal(tierFor(hit.price, 250_000).output, 22.5)
+
+  const ts = at(20)
+  const usage = [{ sessionId: id(7), cwd: '/work/orch', entries: [[ts, 'gemini-pro-orchestrator', 100_000, 10_000, 0, 0, 0]] }]
+  const sess = new Map([[id(7), { name: 'orch', role: 'worker', runtime: 'antigravity' }]])
+  const c = buildCosts(usage, sess, { prices: DEFAULT_PRICES, range: 'today', now: NOW })
+  assert.equal(c.totals.unpricedTokens, 0)
+  assert.ok(Math.abs(c.totals.cost - (0.1 * 2.5 + 0.01 * 15)) < 1e-9)
+  assert.deepEqual(c.estimates.map((e) => e.model), ['gemini-pro-orchestrator'])
+  assert.match(formatReport({ ...c, pricing: { providers: PROVIDER_PRICING } }), /Upper-bound estimate: gemini-pro-orchestrator/)
+})
+
+test('buildCosts: each session row in top[] carries its own models breakdown summing to the row', () => {
+  const usage = [
+    { sessionId: id(1), cwd: '/work/alpha', entries: [[NOW, 'claude-sonnet-5-5', 1000, 100, 0, 0, 0], [NOW, 'claude-opus-5-5', 2000, 200, 0, 0, 0], [NOW, 'mystery-model', 50, 5, 0, 0, 0]] },
+    { sessionId: id(2), cwd: '/work/alpha', entries: [[NOW, 'claude-sonnet-5-5', 10, 1, 0, 0, 0]] },
+  ]
+  const c = buildCosts(usage, {}, { prices: DEFAULT_PRICES, range: 'today', now: NOW })
+  for (const rows of [c.projects, c.managers]) {
+    for (const g of rows) {
+      for (const s of g.top) {
+        assert.ok(Array.isArray(s.models) && s.models.length)
+        assert.equal(s.models.reduce((a, m) => a + m.totalTokens, 0), s.totalTokens)
+        assert.ok(Math.abs(s.models.reduce((a, m) => a + m.cost, 0) - s.cost) < 1e-12)
+      }
+    }
+  }
+  const s1 = c.projects[0].top.find((s) => s.sessionId === id(1))
+  assert.deepEqual(s1.models.map((m) => m.model).sort(), ['claude-opus-5-5', 'claude-sonnet-5-5', 'mystery-model'])
+  assert.equal(s1.models.find((m) => m.model === 'mystery-model').priced, false)
+  // The group-level breakdown is unchanged: one entry per model across its sessions.
+  assert.equal(c.projects[0].models.find((m) => m.model === 'claude-sonnet-5-5').totalTokens, 1100 + 11)
+})
+
+test('antigravity: extractRootCascadeId reads the gen_metadata map entry, and ignores look-alikes', async () => {
+  const { extractRootCascadeId } = await import('../lib/sessions.mjs')
+  const root = '064d8e52-e9fc-4834-92bc-1673f23be422'
+  const entry = Buffer.concat([Buffer.from([0x0a, 0x0f]), Buffer.from('root_cascade_id'), Buffer.from([0x12, 0x24]), Buffer.from(root)])
+  const buf = Buffer.concat([Buffer.from([0x08, 0x01, 0xa2, 0x01, entry.length]), entry, Buffer.from([0xaa, 0x01, 0x03]), Buffer.from('Gem')])
+  assert.equal(extractRootCascadeId(buf), root)
+  assert.equal(extractRootCascadeId(Buffer.from('root_cascade_id not a map entry')), null)
+  assert.equal(extractRootCascadeId(null), null)
+})
+
+test('antigravity: a subagent conversation (root_cascade_id != its id) rolls into its root session, counted once', async (t) => {
+  let DatabaseSync
+  try {
+    ;({ DatabaseSync } = await import('node:sqlite'))
+  } catch {
+    return t.skip('node:sqlite unavailable')
+  }
+  const home = tmp()
+  const brain = path.join(home, 'brain')
+  const convs = path.join(home, 'conversations')
+  fs.mkdirSync(convs, { recursive: true })
+  const ROOT_ID = 'aaaaaaaa-1111-4111-8111-111111111111'
+  const CHILD = 'bbbbbbbb-2222-4222-8222-222222222222'
+  const genMeta = (sid, rootId, model) => {
+    const parts = [Buffer.from([0x9a, 0x01, model.length]), Buffer.from(model)]
+    if (rootId) {
+      const entry = Buffer.concat([Buffer.from([0x0a, 0x0f]), Buffer.from('root_cascade_id'), Buffer.from([0x12, rootId.length]), Buffer.from(rootId)])
+      parts.push(Buffer.from([0xa2, 0x01, entry.length]), entry)
+    }
+    const db = new DatabaseSync(path.join(convs, `${sid}.db`))
+    db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)')
+    db.prepare('INSERT INTO gen_metadata (idx, data) VALUES (0, ?)').run(Buffer.concat(parts))
+    db.close()
+  }
+  const step = (i, input, output, model) => JSON.stringify({ step_index: i, type: 'PLANNER_RESPONSE', input_tokens: input, output_tokens: output, created_at: new Date(NOW).toISOString(), ...(model ? { model } : {}) })
+  const writeT = (sid, lines) => {
+    const f = path.join(brain, sid, '.system_generated', 'logs', 'transcript.jsonl')
+    fs.mkdirSync(path.dirname(f), { recursive: true })
+    fs.writeFileSync(f, lines.join('\n') + '\n')
+  }
+  genMeta(ROOT_ID, ROOT_ID, 'gemini-pro-orchestrator') // a root names itself: not a child
+  genMeta(CHILD, ROOT_ID, 'gemini-4-hydrogen')
+  writeT(ROOT_ID, [step(0, 1000, 100, 'gemini-pro-orchestrator'), step(1, 2000, 200, 'gemini-pro-orchestrator')])
+  writeT(CHILD, [step(0, 500, 50), step(1, 700, 70)]) // same step indexes as the root: must not collide
+
+  const s = createUsageScanner({ root: path.join(home, 'no-claude'), agyRoots: [brain] })
+  await s.refresh()
+  await s.refresh() // a rescan must not double-count
+  const snap = s.snapshot()
+  assert.deepEqual(snap.map((x) => x.sessionId), [ROOT_ID], 'the child is not a session of its own')
+  assert.equal(sum(snap, ROOT_ID), 1100 + 2200 + 550 + 770)
+  assert.deepEqual([...new Set(snap[0].entries.map((e) => baseModelId(e[E.model])))].sort(), ['gemini-4-hydrogen', 'gemini-pro-orchestrator'])
+
+  const c = buildCosts(snap, new Map([[ROOT_ID, { name: 'agy-root', role: 'worker', runtime: 'antigravity' }]]), { prices: DEFAULT_PRICES, range: 'today', now: NOW })
+  const row = c.projects[0].top[0]
+  assert.equal(row.sessionId, ROOT_ID)
+  assert.deepEqual(row.models.map((m) => baseModelId(m.model)).sort(), ['gemini-4-hydrogen', 'gemini-pro-orchestrator'])
+  assert.equal(c.totals.unpricedTokens, 0)
+})
