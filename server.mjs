@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Zarvis: read-only attention queue over Claude Code desktop sessions. Zero dependencies.
 import http from 'node:http'
+import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
@@ -116,7 +117,8 @@ async function allRows(snapshot) {
       const git = r.role !== 'manager' ? gitFor(r.cwd, state) : null
       const pr = prSummariesForLinks(links[r.sessionId] || [], scmCache)
       const wakeReady = r.wakeReady || isWakeReady(r.parked, now, pr)
-      return { ...r, ...(ctx ? { ctx } : {}), links: links[r.sessionId] || [], pr, wakeReady, report: reports[r.sessionId] || null, ...(git ? { git } : {}) }
+      const branch = liveBranch(git) || r.branch
+      return { ...r, branch, ...(ctx ? { ctx } : {}), links: links[r.sessionId] || [], pr, wakeReady, report: reports[r.sessionId] || null, ...(git ? { git } : {}) }
     }),
   )
 }
@@ -171,9 +173,9 @@ async function currentTree(snapshot) {
   const view = (n) => {
     const row = rowOf.get(n.sessionId)
     const overlay = state.overlays[n.sessionId]?.name || ''
-    const branch = row?.branch || branchOf.get(n.sessionId) || ''
     const worktree = row?.worktree || recOf.get(n.sessionId)?.worktreeName || splitWorktree(n.cwd).worktree
     const git = n.role !== 'manager' ? (row?.git ?? gitFor(n.cwd, state)) : null
+    const branch = liveBranch(git) || row?.branch || branchOf.get(n.sessionId) || ''
     const pr = prSummariesForLinks(links[n.sessionId] || [], scmCache)
     return {
       sessionId: n.sessionId,
@@ -248,6 +250,9 @@ async function currentTree(snapshot) {
 
 // --- git workspace telemetry: cached read-only probes refreshed asynchronously off the 1s tick() loop ---
 const gitFor = (cwd, state) => (cwd && isGitStatusEnabled(state) ? gitSummary(cachedWorkspace(cwd)) : null)
+/** The branch the checkout is on now, from live git telemetry; '' when unknown or detached. Wins over the
+ * branch recorded when the session started (desktop record or first transcript line), which goes stale. */
+const liveBranch = (git) => (git?.branch && !git.branch.startsWith('detached@') ? git.branch : '')
 const claimLastWrite = new Map() // root -> lastWrite seen, to invalidate cached git status when a claim advances
 
 async function refreshGitTelemetry() {
@@ -296,8 +301,12 @@ async function currentClaims(snapshot) {
   const views = entries
     .map((e) => {
       const v = claimView(e, now, claimProbes, names)
+      if (!fs.existsSync(v.root)) return { ...v, gone: true, live: false }
       const git = gitFor(v.root, state)
-      return git ? { ...v, git } : v
+      if (!git) return v
+      // A branch-labelled claim keeps the branch it was taken on until its holder writes again; show the current one.
+      const cur = liveBranch(git)
+      return cur && cur !== v.branch ? { ...v, git, branch: cur, ...(v.labelKind === 'branch' ? { label: cur } : {}) } : { ...v, git }
     })
     .sort((a, b) => b.holder.lastWrite - a.holder.lastWrite)
   return withHolderLinks(views, records, deleted)

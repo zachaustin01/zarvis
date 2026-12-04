@@ -33,7 +33,10 @@
   from a closing `Done:` / `Verified:` / ... block when at least `Done:` and one other field appear) surface in
   a dedicated **Ready for review** queue section with the one-line `Done:` summary and click-to-expand details,
   without triggering the overdue red fuse. Starting a new turn (`UserPromptSubmit` / `pre_invocation`) clears
-  any stale report from the prior turn, and `SessionEnd` cleans up the report file.
+  any stale report from the prior turn, and `SessionEnd` cleans up the report file. An idle session with a
+  linked PR/MR that is ready to merge also goes under **Ready for review**, with "PR ready to merge — waiting
+  for your review". Within each section a manager and its workers stay together, and worker cards show
+  `↳ <manager>`. A checkout shared by several sessions gets one warning line above the queue.
 - Only sessions with their own marker appear (leaf-only); a parent waiting on a child never does.
 - **Worktrees and scratch sessions**: `splitWorktree()` and `projectPathOf()` roll `.claude/worktrees/<name>`,
   sibling `<repo>-worktrees/<name>` directories, and linked git worktrees (`.git` `gitdir: …/<repo>/.git/worktrees/<name>`)
