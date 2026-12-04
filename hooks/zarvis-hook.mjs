@@ -46,6 +46,7 @@ import {
   clearMarker,
   readStdinJson,
   stripLeadingSystemReminders,
+  stripLeadingPasteWrapper,
   parseRoleTag,
   claimFirstPrompt,
   writeRoleTag,
@@ -254,10 +255,12 @@ export function buildWorking(payload, prev, now = Date.now(), state = 'working')
  * start of the user's own text counts (leading whitespace allowed), as `rolePrompt` generates it; a
  * brief or conversation that merely mentions the tag mid-text must not register a role. Leading
  * `<system-reminder>` blocks are skipped first: the desktop app puts one before the user's text in a
- * session started without a project folder. The caller also checks that this is the session's first prompt.
+ * session started without a project folder. A leading `<pasted_content id="...">` wrapper is skipped too:
+ * the desktop app adds it when the whole first message was pasted. The caller also checks that this is
+ * the session's first prompt.
  */
 export function buildRoleTag(payload, now = Date.now()) {
-  const prompt = stripLeadingSystemReminders(payload.prompt)
+  const prompt = stripLeadingPasteWrapper(stripLeadingSystemReminders(payload.prompt))
   return parseRoleTag(prompt, payload.session_id, now)
 }
 

@@ -80,6 +80,12 @@ test('buildRoleTag only matches a tag at the start of the prompt', () => {
   assert.equal(tag('Build the skill that handles [zarvis: role=interface] tags'), null)
   assert.equal(tag('hello\n[zarvis: role=worker]'), null)
   assert.equal(tag(`[zarvis: role=worker parent=${PARENT}]`).parent, PARENT)
+  // The desktop app wraps a fully pasted first message in <pasted_content id="...">.
+  const pasted = tag(`\n\n<pasted_content id="9925">\n[zarvis: role=worker parent=${PARENT}] Use the zarvis-worker skill\n</pasted_content id="9925">\n`)
+  assert.equal(pasted.role, 'worker')
+  assert.equal(pasted.parent, PARENT)
+  assert.equal(tag('<pasted_content id="1">\nsome log mentioning [zarvis: role=worker]\n</pasted_content id="1">'), null)
+  assert.equal(tag('please read this\n<pasted_content id="1">\n[zarvis: role=worker]\n</pasted_content id="1">'), null)
   for (const [role, parent] of [['interface', ''], ['manager', ''], ['worker', PARENT]]) {
     const t = tag(rolePrompt(role, parent))
     assert.equal(t.role, role)

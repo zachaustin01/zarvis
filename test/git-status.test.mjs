@@ -118,6 +118,14 @@ test('createGitInspector caches by mtime, supports linked worktrees, and detects
   assert.equal(calls, 2)
   assert.equal(r3.untracked, 1)
   assert.equal(r3.dirty, true)
+
+  // A leftover REBASE_HEAD (git often leaves it after a finished rebase) is not a rebase in progress
+  fs.writeFileSync(path.join(repo, '.git', 'REBASE_HEAD'), 'deadbeef\n')
+  inspector.invalidate(repo)
+  assert.equal((await inspector.inspect(repo)).op, '')
+  fs.mkdirSync(path.join(repo, '.git', 'rebase-merge'))
+  inspector.invalidate(repo)
+  assert.equal((await inspector.inspect(repo)).op, 'rebase')
 })
 
 test('renderRoster and claims CLI surface git telemetry', async (t) => {
