@@ -58,10 +58,23 @@ npm run park -- park <workerSessionId> --by <workerSessionId> --reason "user mer
 npm run park -- done <workerSessionId> --by <workerSessionId>
 ```
 
+**Subagents of a non-manager parent.** Antigravity tags every plain `invoke_subagent` child (a one-off
+skill run, a swarm member) as a worker of whoever spawned it, even when that parent is a worker or an
+unclassified session, and a one-shot child never runs again to park itself. So a worker or unclassified
+session may also park, unpark, mark done or `done-children` its own **direct** child workers, once they are
+finished: a busy (blocked or working) child is refused even with `--force`. It can never act on anyone
+else's workers or on its own manager.
+
+```bash
+npm run park -- done <subagentId> --by <parentSessionId>
+npm run park -- done-children --by <parentSessionId>
+```
+
 It writes the same `parked` and `done` entries as the UI (plus `parkedBy`), straight to `~/.zarvis/state.json`,
 so it works with the server stopped and a running server picks it up within a second. Both Claude Code
 desktop records and Antigravity sessions are recognized; ids may be CLI/Antigravity session ids or the
-app's `local_…` ids. Guardrails: `--by` is required and must be a manager (or a worker acting on itself);
+app's `local_…` ids. Guardrails: `--by` is required and must be a manager (or a worker acting on itself, or a worker or
+unclassified parent acting on its own finished subagents);
 for a manager the target must be a worker of that manager according to Zarvis's classification, or the
 manager itself (never the interface or another manager); a session that is blocked or working per its
 hook markers is refused unless acting on itself or passing `--force` (`done-children` likewise refuses if
