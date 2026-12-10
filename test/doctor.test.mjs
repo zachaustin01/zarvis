@@ -83,6 +83,26 @@ function findCheck(report, id) {
   return null
 }
 
+test('doctor checks the plugin form when skills were installed with --mode plugin (#43)', async (t) => {
+  const { root, opts } = await makeTempEnv(t)
+  const pluginRoot = path.join(root, 'zarvis-plugin')
+  // Move the Claude skills into the plugin layout
+  for (const name of SKILLS) {
+    await fsp.mkdir(path.join(pluginRoot, 'zarvis', 'skills', name), { recursive: true })
+    await fsp.rename(path.join(opts.claudeSkillsDir, name, 'SKILL.md'), path.join(pluginRoot, 'zarvis', 'skills', name, 'SKILL.md'))
+  }
+  const unset = await runDoctorChecks({ ...opts, pluginDir: pluginRoot, env: {} })
+  assert.equal(findCheck(unset, 'claude-skills').status, 'ok')
+  assert.match(findCheck(unset, 'claude-skills').label, /plugin mode/)
+  assert.equal(findCheck(unset, 'claude-plugin').status, 'warn')
+  assert.match(findCheck(unset, 'claude-plugin').fix, /CLAUDE_CODE_PLUGIN_DIRS/)
+
+  const set = await runDoctorChecks({ ...opts, pluginDir: pluginRoot, env: { CLAUDE_CODE_PLUGIN_DIRS: pluginRoot } })
+  assert.equal(findCheck(set, 'claude-plugin').status, 'ok')
+  // Default (loose) installs never show the plugin check
+  assert.equal(findCheck(await runDoctorChecks({ ...(await makeTempEnv(t)).opts, env: {} }), 'claude-plugin'), null)
+})
+
 test('doctor reports healthy environment with exitCode 0', async (t) => {
   const { opts } = await makeTempEnv(t)
   const report = await runDoctorChecks(opts)

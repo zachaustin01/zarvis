@@ -49,7 +49,8 @@ While running, Zarvis **never writes to Claude's files**. Its writes are all und
 
 The one exception is `npm run setup`, run by you: it adds the hooks to `~/.claude/settings.json`
 and `~/.gemini/config/hooks.json`, and installs the `zarvis-interface`, `zarvis-manager` and `zarvis-worker`
-skills into `~/.claude/skills/` and `~/.gemini/config/skills/`.
+skills into `~/.claude/skills/` and `~/.gemini/config/skills/` (or, with `--mode plugin`, as one plugin
+under `~/.zarvis/plugin/`; see [Plugin install mode](#plugin-install-mode)).
 
 ## Setup details
 
@@ -60,7 +61,35 @@ the queue is always empty.
 - Previous settings/hooks files are backed up first, and invalid JSON is never written.
 - Re-running `npm run setup` is safe, including after moving the clone or updating Zarvis.
 - `--dry-run` prints the result without writing; `--settings <file>` and `--antigravity-hooks <file>` target custom config files.
-- `npm run uninstall-hook` removes the hooks and skills again from both platforms.
+- `npm run uninstall-hook` removes the hooks and skills again from both platforms (whichever skill form was installed).
+
+### Plugin install mode
+
+Claude Code loads each folder in `~/.claude/skills/` as a `<name>@skills-dir` plugin, but switches that scan
+**off** when managed settings define a marketplace allowlist (`strictKnownMarketplaces`) that lacks the
+`{ "source": "skills-dir" }` entry. The failure is silent: hooks keep working, so Zarvis looks alive, but no session
+can load its role skill. On such an install, package the skills as one plugin instead:
+
+```bash
+npm run setup -- --mode plugin
+```
+
+This writes `~/.zarvis/plugin/zarvis/` (a `.claude-plugin/plugin.json` and the three skills) and removes Zarvis's
+loose copies from `~/.claude/skills/`. Setup does **not** change `CLAUDE_CODE_PLUGIN_DIRS` on its own. It prints
+the line to add, or `--write-env` adds `~/.zarvis/plugin` to the `env` block of `~/.claude/settings.json` (backed up
+first). For one session only, use `claude --plugin-dir ~/.zarvis/plugin`. The plugin reports as `zarvis@inline`, and
+its skills also answer to `zarvis:zarvis-worker` and the like. Their triggers live in the descriptions, so role tags work either way.
+
+| Mode | What it installs |
+|------|------------------|
+| `--mode skills` (default) | Loose skill folders in `~/.claude/skills/`, unchanged from before |
+| `--mode plugin` | One plugin in `~/.zarvis/plugin/` (or `--plugin-dir <dir>`) |
+| `--mode auto` | Plugin mode when the `~/.claude/skills/` scan is off, otherwise the default. It decides from `claude plugin details zarvis-interface` and the managed `strictKnownMarketplaces` file. When it cannot tell (for example, a policy delivered remotely or by MDM), it keeps the default and says so. |
+
+Setup prints which mode it chose and why, and re-running in the other mode switches cleanly. Plugin mode is a
+workaround you can apply on your own. If you can reach whoever manages the policy, the smaller fix is adding
+`{ "source": "skills-dir" }` to `strictKnownMarketplaces`: that restores `~/.claude/skills/` for every skill, and the
+default mode then works. `npm run doctor` checks whichever form is installed. Hooks are configured the same way in every mode.
 
 The hook entries, a manual install and a way to try it with a fake payload are in
 [docs/hook.md](docs/hook.md).
