@@ -93,7 +93,7 @@ test('--mode auto picks plugin when the policy blocks skills or settings.json ho
   const unknown = await sandbox()
   await unknown.run(['--mode', 'auto'])
   assert.equal(await exists(unknown.loose('zarvis-worker')), true)
-  assert.match(unknown.logs[0], /could not tell .*rerun with --mode plugin/)
+  assert.match(unknown.logs[0], /could not tell .*run: npm run setup -- --mode plugin --write-env/)
 
   // allowManagedHooksOnly: plugin hooks are skipped too, so no mode helps the hooks; say so loudly
   const managedOnly = await sandbox()
@@ -144,6 +144,112 @@ test('--mode plugin --dry-run writes nothing; a bad --mode is refused (#43)', as
   assert.ok(s.logs.some((l) => l === `Would write ${s.hooksFile}`))
   assert.ok(s.logs.some((l) => l.startsWith(`Would change ${s.settings} env.${PLUGIN_DIRS_ENV}`)))
   await assert.rejects(s.run(['--mode', 'loose']), /--mode must be skills, plugin, auto/)
+})
+
+test('--mode auto picks plugin when settings.json hooks are configured but not firing, with no policy file to say why (#43)', async () => {
+  const silent = async () => ({ silent: true, unmarked: [{ sessionId: 'x' }], claudeLast: 0 })
+  const s = await sandbox()
+  await s.run([]) // hooks in settings.json
+  s.logs.length = 0
+  await s.run(['--mode', 'auto', '--write-env'], { silentHooks: silent })
+  assert.match(s.logs[0], /plugin mode, --mode auto: 1 Claude session\(s\) wrote a transcript .* hooks in settings.json are not running/)
+  assert.ok(await exists(s.hooksFile))
+  assert.equal((await s.json()).hooks, undefined)
+
+  // No Zarvis hooks in settings.json (a fresh install): silence there says nothing about them
+  const fresh = await sandbox()
+  await fresh.run(['--mode', 'auto'], { silentHooks: silent })
+  assert.match(fresh.logs[0], /skills mode, --mode auto could not tell/)
+  // Firing fine: default kept
+  const fine = await sandbox()
+  await fine.run([])
+  await fine.run(['--mode', 'auto'], { silentHooks: async () => ({ silent: false }) })
+  assert.ok(fine.logs.some((l) => /skills mode, --mode auto could not tell/.test(l)))
+})
+
+/** A hand-built plugin root whose skills/zarvis-* are symlinks to `targets(name)`. */
+async function linkedPlugin(root, targets) {
+  await fsp.mkdir(path.join(root, 'zarvis', '.claude-plugin'), { recursive: true })
+  await fsp.writeFile(path.join(root, 'zarvis', '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'zarvis' }))
+  await fsp.mkdir(path.join(root, 'zarvis', 'skills'), { recursive: true })
+  for (const n of NAMES) await fsp.symlink(targets(n), path.join(root, 'zarvis', 'skills', n))
+}
+
+test('setup run from a Claude session never touches the plugin root CLAUDE_CODE_PLUGIN_DIRS names in the real environment (#43)', async () => {
+  const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-outside-'))
+  const targets = path.join(outside, 'targets')
+  for (const n of NAMES) {
+    await fsp.mkdir(path.join(targets, n), { recursive: true })
+    await fsp.writeFile(path.join(targets, n, 'SKILL.md'), `---\nname: ${n}\n---\nmine\n`)
+  }
+  const realRoot = path.join(outside, 'plugins')
+  await linkedPlugin(realRoot, (n) => path.join(targets, n))
+  const snapshot = async () => {
+    const out = []
+    for (const n of NAMES) out.push((await fsp.lstat(path.join(realRoot, 'zarvis', 'skills', n))).isSymbolicLink(), await fsp.readFile(path.join(targets, n, 'SKILL.md'), 'utf8'))
+    out.push((await fsp.readdir(path.join(realRoot, 'zarvis'))).sort().join(','))
+    return out
+  }
+  const before = await snapshot()
+  const prev = process.env[PLUGIN_DIRS_ENV]
+  process.env[PLUGIN_DIRS_ENV] = realRoot // as Claude Code exports it into every shell it runs
+  try {
+    const s = await sandbox()
+    const logs = []
+    for (const args of [[], ['--mode', 'plugin', '--write-env'], ['uninstall']]) {
+      await run([...args, '--settings', s.settings], (l) => logs.push(l), { detect: policy() }) // no env option: the real one is in play
+    }
+    assert.ok(!logs.some((l) => l.includes(outside)), logs.filter((l) => l.includes(outside)).join('\n'))
+    assert.deepEqual(await snapshot(), before, 'nothing outside the test tree was changed')
+  } finally {
+    if (prev === undefined) delete process.env[PLUGIN_DIRS_ENV]
+    else process.env[PLUGIN_DIRS_ENV] = prev
+  }
+})
+
+test('an adopted plugin whose skills are symlinks to Zarvis skills gets real folders; other links are refused (#43)', async () => {
+  const s = await sandbox()
+  await s.run([]) // loose skills in <sandbox>/skills, the link targets
+  const root = path.join(s.dir, 'private-plugins')
+  await linkedPlugin(root, (n) => path.join(s.dir, 'skills', n))
+  const settings = await s.json()
+  await fsp.writeFile(s.settings, JSON.stringify({ ...settings, env: { [PLUGIN_DIRS_ENV]: root } }))
+
+  await s.run(['--mode', 'plugin'])
+  assert.ok(s.logs.some((l) => l === `Using the zarvis plugin already on ${PLUGIN_DIRS_ENV}: ${root}`))
+  for (const n of NAMES) {
+    const dir = path.join(root, 'zarvis', 'skills', n)
+    assert.equal((await fsp.lstat(dir)).isDirectory(), true, `${n} is a real folder now`)
+    assert.equal(await fsp.readFile(path.join(dir, 'SKILL.md'), 'utf8'), render(await fsp.readFile(SRC(n), 'utf8')))
+    assert.equal(await exists(s.loose(n)), false, 'the loose copy it pointed at is gone, the plugin copy is not')
+    assert.ok(s.logs.some((l) => l.startsWith(`Replaced the symlink ${dir} -> `)))
+  }
+  assert.ok(await exists(path.join(root, 'zarvis', 'hooks', 'hooks.json')), 'env names it, so the hooks moved in')
+
+  // A link to something that is not a Zarvis skill is refused, and nothing changes
+  const other = await sandbox()
+  const odd = path.join(other.dir, 'odd')
+  await fsp.mkdir(path.join(odd, 'elsewhere'), { recursive: true })
+  await fsp.writeFile(path.join(odd, 'elsewhere', 'SKILL.md'), '---\nname: something-else\n---\n')
+  const oroot = path.join(other.dir, 'pp')
+  await linkedPlugin(oroot, () => path.join(odd, 'elsewhere'))
+  await assert.rejects(other.run(['--mode', 'plugin', '--plugin-dir', oroot]), /symlink to something other than Zarvis's zarvis-interface skill/)
+  assert.equal(await exists(other.settings), false)
+
+  // A link named by frontmatter is adopted too; uninstall drops only the link, never its target
+  const fm = await sandbox()
+  const fmTargets = path.join(fm.dir, 'renamed')
+  for (const n of NAMES) {
+    await fsp.mkdir(path.join(fmTargets, `copy-${n}`), { recursive: true })
+    await fsp.writeFile(path.join(fmTargets, `copy-${n}`, 'SKILL.md'), `---\nname: ${n}\ndescription: x\n---\n`)
+  }
+  const froot = path.join(fm.dir, 'pp')
+  await linkedPlugin(froot, (n) => path.join(fmTargets, `copy-${n}`))
+  await fm.run(['uninstall', '--plugin-dir', froot])
+  for (const n of NAMES) {
+    assert.equal(await exists(path.join(froot, 'zarvis', 'skills', n)), false)
+    assert.ok(await exists(path.join(fmTargets, `copy-${n}`, 'SKILL.md')), 'target untouched')
+  }
 })
 
 test('detectPolicy / policyEffects read the managed policy like Claude Code does (#43)', async () => {

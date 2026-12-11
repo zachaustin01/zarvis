@@ -45,6 +45,8 @@ import {
   SKILL_MODES, PLUGIN_DIRS_ENV, SENTINEL, pluginPaths, pluginEnvSource, withPluginEnv, withoutPluginEnv,
   detectPolicy, planManifest, planFile, applyFile, pruneEmpty, pluginHooksText, existingPluginRoot,
 } from '../lib/plugin-install.mjs'
+import { claudeHookFiring, CLAUDE_ACTIVE_MS, CLAUDE_SILENT_MS } from '../lib/hook-firing.mjs'
+import { CLI_PROJECTS } from '../lib/sessions.mjs'
 
 const HOOK_PATH = fileURLToPath(new URL('../hooks/zarvis-hook.mjs', import.meta.url))
 const ANTIGRAVITY_HOOK_PATH = fileURLToPath(new URL('../hooks/zarvis-antigravity-hook.mjs', import.meta.url))
@@ -132,6 +134,7 @@ function parseArgs(argv) {
     args.skillsDir ||= path.join(path.dirname(args.settings), 'skills')
     // A custom settings file (a sandbox, a test) keeps the plugin beside it rather than in the real ~/.zarvis.
     const customSettings = path.resolve(args.settings) !== path.resolve(path.join(os.homedir(), '.claude', 'settings.json'))
+    args.customSettings = customSettings
     args.pluginDir ||= customSettings ? path.join(path.dirname(args.settings), 'zarvis-plugin') : path.join(ZARVIS_HOME, 'plugin')
     if (!path.isAbsolute(args.pluginDir)) args.pluginDir = path.resolve(args.pluginDir) // CLAUDE_CODE_PLUGIN_DIRS takes absolute paths only
   }
@@ -177,9 +180,31 @@ const stamp = () => new Date().toISOString().replace(/[:.]/g, '-')
 /**
  * What to do about an installed skill file: { name, dest, action: 'write' | 'remove' | 'none', backup }.
  */
-async function planSkill(mode, skillsDir, { name, source }) {
+/** The `name:` in a SKILL.md's frontmatter, or ''. */
+const frontmatterName = (text) => /^---\r?\n(?:[^\n]*\n)*?name:\s*["']?([^"'\n]+?)["']?\s*\r?\n/.exec(text || '')?.[1] || ''
+
+/**
+ * Where a symlinked skill folder points, when it is one of Zarvis's own (the link's target folder has the skill's
+ * name, or its SKILL.md says `name: <skill>`); null for anything else. Hand-built plugins link skills/zarvis-* to
+ * ~/.claude/skills/zarvis-*, which plugin mode is about to empty, so setup replaces such a link with a real folder.
+ */
+async function zarvisLinkTarget(dir, name) {
+  const target = path.resolve(path.dirname(dir), await fsp.readlink(dir))
+  if (path.basename(target) === name) return target
+  const text = await fsp.readFile(path.join(target, 'SKILL.md'), 'utf8').catch(() => '')
+  return frontmatterName(text) === name ? target : null
+}
+
+async function planSkill(mode, skillsDir, { name, source }, { adoptLinks = false } = {}) {
   const dir = path.join(skillsDir, name)
   const dest = path.join(dir, 'SKILL.md')
+  const dirSt = await fsp.lstat(dir).catch((err) => (err.code === 'ENOENT' ? null : Promise.reject(err)))
+  if (dirSt?.isSymbolicLink() && adoptLinks) {
+    const link = await zarvisLinkTarget(dir, name)
+    if (!link) throw new Error(`${dir} is a symlink to something other than Zarvis's ${name} skill; move it aside by hand, nothing was changed`)
+    const shipped = render(await fsp.readFile(source, 'utf8'))
+    return { name, dir, dest, action: mode === 'install' ? 'write' : 'remove', shipped, backup: false, link }
+  }
   for (const p of [dir, dest]) {
     const st = await fsp.lstat(p).catch((err) => (err.code === 'ENOENT' ? null : Promise.reject(err)))
     if (st && (p === dir ? !st.isDirectory() : !st.isFile())) {
@@ -199,6 +224,9 @@ async function planSkill(mode, skillsDir, { name, source }) {
 }
 
 async function applySkill(plan) {
+  // A link to Zarvis's own skill goes; the folder it points at is left alone.
+  if (plan.link) await fsp.unlink(plan.dir)
+  if (plan.link && plan.action === 'remove') return ''
   let backup = ''
   if (plan.backup) {
     backup = `${plan.dest}.zarvis-backup-${stamp()}`
@@ -216,8 +244,15 @@ async function applySkill(plan) {
   return backup
 }
 
-/** Which Claude Code form to install: { mode: 'skills' | 'plugin', why, warning }. */
-async function chooseSkillMode(args, detect) {
+const PLUGIN_COMMAND = 'npm run setup -- --mode plugin --write-env'
+
+/**
+ * Which Claude Code form to install: { mode: 'skills' | 'plugin', why, warning }.
+ * `--mode auto` reads the file-delivered policy first. A policy delivered remotely or by MDM leaves no file, so when
+ * Zarvis's hooks sit in settings.json it also checks the symptom doctor checks: Claude transcripts moving with no
+ * Claude hook signal means settings.json hooks are not running, and plugin mode is the way to carry them.
+ */
+async function chooseSkillMode(args, detect, silentHooks, settings) {
   if (args.skillMode === 'skills') return { mode: 'skills', why: 'the default (--mode plugin or --mode auto to change)' }
   if (args.skillMode === 'plugin') return { mode: 'plugin', why: 'asked for with --mode plugin' }
   const p = await detect()
@@ -226,8 +261,20 @@ async function chooseSkillMode(args, detect) {
     : ''
   const why = (p.reasons.length ? p.reasons : [p.unknown]).join('; ')
   if (p.skillsDir === false || (p.settingsHooks === false && p.pluginHooks !== false)) return { mode: 'plugin', why: `--mode auto: ${why}`, warning }
+  if (p.pluginHooks !== false && p.settingsHooks !== true && hasHooks(settings, HOOK_PATH)) {
+    const f = await silentHooks().catch(() => ({ silent: false }))
+    if (f.silent) {
+      const mins = Math.round(CLAUDE_ACTIVE_MS / 60_000)
+      const quiet = f.claudeLast ? `${Math.round((Date.now() - f.claudeLast) / 60_000)}m` : `${Math.round(CLAUDE_SILENT_MS / 60_000)}m+`
+      return {
+        mode: 'plugin',
+        why: `--mode auto: ${f.unmarked.length} Claude session(s) wrote a transcript in the last ${mins}m but no Claude hook signal arrived in ${quiet}, so the hooks in settings.json are not running (likely a policy delivered remotely or by MDM)`,
+        warning,
+      }
+    }
+  }
   if (p.skillsDir === true || p.reasons.length) return { mode: 'skills', why: `--mode auto: ${why}`, warning }
-  return { mode: 'skills', why: `--mode auto could not tell (${p.unknown}); kept the default. If role skills do not load or Claude sessions show no signal, rerun with --mode plugin`, warning }
+  return { mode: 'skills', why: `--mode auto could not tell (${p.unknown}); kept the default. If role skills do not load or Claude sessions show no signal, run: ${PLUGIN_COMMAND}`, warning }
 }
 
 const policyHint = () =>
@@ -238,11 +285,18 @@ const showEnv = (v) => JSON.stringify(v ?? null)
 /**
  * @param {string[]} argv
  * @param {(line: string) => void} log
- * @param {{ detect?: typeof detectPolicy, env?: NodeJS.ProcessEnv }} [opts] injectable for tests
+ * @param {{ detect?: typeof detectPolicy, env?: NodeJS.ProcessEnv, silentHooks?: () => Promise<{ silent: boolean }> }} [opts] injectable for tests
  */
-export async function run(argv = process.argv.slice(2), log = console.log, { detect = detectPolicy, env = process.env } = {}) {
+export async function run(argv = process.argv.slice(2), log = console.log, { detect = detectPolicy, env, silentHooks } = {}) {
   const args = parseArgs(argv)
   const install = args.mode === 'install'
+  // The process environment describes the real Claude Code setup (Claude Code exports its settings env block into
+  // every shell it runs, CLAUDE_CODE_PLUGIN_DIRS included). A custom --settings file is a sandbox, so it never sees
+  // that environment unless the caller hands one in: otherwise a test run from a Claude session plans against the
+  // user's real plugin folder.
+  env ??= args.customSettings ? {} : process.env
+  // Likewise the firing check reads the real transcripts and markers, so a sandbox only gets one it is handed.
+  silentHooks ??= args.customSettings ? async () => ({ silent: false }) : () => claudeHookFiring({ projectsDir: CLI_PROJECTS, zarvisHome: ZARVIS_HOME })
 
   // --- 1. Plan Claude Code changes ---
   let claudeNext = null
@@ -268,7 +322,7 @@ export async function run(argv = process.argv.slice(2), log = console.log, { det
     }
     plugin = pluginPaths(args.pluginDir)
     if (install) {
-      skillMode = await chooseSkillMode(args, detect)
+      skillMode = await chooseSkillMode(args, detect, silentHooks, data)
       log(`Claude Code skills: ${skillMode.mode} mode, ${skillMode.why}`)
       if (skillMode.warning) log(skillMode.warning)
     }
@@ -307,7 +361,7 @@ export async function run(argv = process.argv.slice(2), log = console.log, { det
 
     // Install one form of the skills and take out Zarvis's own copy of the other; uninstall takes out both.
     for (const def of SKILLS) claudeSkills.push(await planSkill(pluginMode ? 'uninstall' : args.mode, args.skillsDir, def))
-    for (const def of SKILLS) pluginSkills.push(await planSkill(pluginMode ? 'install' : 'uninstall', plugin.skillsDir, def))
+    for (const def of SKILLS) pluginSkills.push(await planSkill(pluginMode ? 'install' : 'uninstall', plugin.skillsDir, def, { adoptLinks: true }))
     pluginFiles.push(await planManifest(pluginMode, plugin, VERSION))
     pluginFiles.push(await planFile(hooksInPlugin, plugin.hooksFile, pluginHooksText(HOOK_PATH)))
     const primary = !install ? [...claudeSkills, ...pluginSkills] : pluginMode ? pluginSkills : claudeSkills
@@ -347,6 +401,7 @@ export async function run(argv = process.argv.slice(2), log = console.log, { det
     if (envChange) log(`Would change ${args.settings} ${envChange}`)
     if (hooksChange) log(`Would do: ${hooksChange}`)
     for (const skill of [...claudeSkills, ...pluginSkills]) {
+      if (skill.link) log(`Would replace the symlink ${skill.dir} -> ${skill.link}${skill.action === 'write' ? ' with a real folder' : ''}`)
       if (skill.action === 'write') log(`Would ${skill.backup ? 'back up and overwrite' : 'write'} ${skill.dest}`)
       if (skill.action === 'remove') log(`Would ${skill.backup ? 'back up and ' : ''}remove ${skill.dest}`)
     }
@@ -380,7 +435,8 @@ export async function run(argv = process.argv.slice(2), log = console.log, { det
   }
   for (const skill of [...claudeSkills, ...pluginSkills].filter((k) => k.action !== 'none')) {
     const backup = await applySkill(skill)
-    log(`${skill.action === 'write' ? 'Installed' : 'Removed'} the ${skill.name} skill at ${skill.dest}`)
+    if (skill.link) log(`Replaced the symlink ${skill.dir} -> ${skill.link} with ${skill.action === 'write' ? 'a real folder' : 'nothing (the target is left alone)'}`)
+    if (!skill.link || skill.action === 'write') log(`${skill.action === 'write' ? 'Installed' : 'Removed'} the ${skill.name} skill at ${skill.dest}`)
     if (backup) log(`Backup of previous skill: ${backup}`)
   }
   await applyPluginFiles('remove')

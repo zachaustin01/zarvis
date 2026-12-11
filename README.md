@@ -91,7 +91,10 @@ its loose skills from `~/.claude/skills/`. Each signal is written exactly once, 
   because the desktop app may not see it.
 - **For one session,** run `claude --plugin-dir ~/.zarvis/plugin` (skills only, until the hooks move).
 - **If `CLAUDE_CODE_PLUGIN_DIRS` already names a folder holding a zarvis plugin,** setup updates that one in place.
-  A second `zarvis@inline` would conflict.
+  A second `zarvis@inline` would conflict. In a hand-built plugin whose `skills/zarvis-*` are symlinks to Zarvis's own
+  skills (for example to `~/.claude/skills/zarvis-*`), setup replaces each link with a real folder and says so; it
+  refuses links to anything else. A custom `--settings` file never looks at the environment's
+  `CLAUDE_CODE_PLUGIN_DIRS`, so tests and sandboxes can't reach your real plugin.
 - **Skill names.** The plugin reports as `zarvis@inline`, and its skills also answer to `zarvis:zarvis-worker` and
   the like. Their triggers live in the descriptions, so role tags work either way.
 
@@ -99,7 +102,7 @@ its loose skills from `~/.claude/skills/`. Each signal is written exactly once, 
 |------|------------------|
 | `--mode skills` (default) | Loose skills in `~/.claude/skills/` and hooks in `settings.json`, as before |
 | `--mode plugin` | One plugin in `~/.zarvis/plugin/` (or `--plugin-dir <dir>`), carrying the skills and, once the `env` line names it, the hooks |
-| `--mode auto` | Plugin mode when the policy blocks `~/.claude/skills/` or `settings.json` hooks, otherwise the default. Setup reads `strictKnownMarketplaces`, `strictPluginOnlyCustomization` and `allowManagedHooksOnly` from the managed-settings file, plus `claude plugin details zarvis-interface`. When it cannot tell (for example, a policy delivered remotely or by MDM), it keeps the default and says so. |
+| `--mode auto` | Plugin mode when the policy blocks `~/.claude/skills/` or `settings.json` hooks, otherwise the default. Setup reads `strictKnownMarketplaces`, `strictPluginOnlyCustomization` and `allowManagedHooksOnly` from the managed-settings file, plus `claude plugin details zarvis-interface`. With no policy file to go on (for example, a policy delivered remotely or by MDM), it also picks plugin mode when Zarvis's hooks are in `settings.json` but Claude transcripts are moving with no Claude hook signal. Otherwise it keeps the default and prints the exact `--mode plugin --write-env` command. |
 
 Setup prints which mode it chose and why, and re-running in another mode switches cleanly. `npm run uninstall-hook`
 removes every form.
