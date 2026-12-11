@@ -16,15 +16,18 @@
  *   --antigravity-only (only touch Antigravity setup)
  *   --mode skills|plugin|auto (how Claude Code finds the role skills; default skills)
  *       skills: loose folders in ~/.claude/skills/ (the default, unchanged)
- *       plugin: one sideloaded plugin in ~/.zarvis/plugin/zarvis/, for installs whose managed
- *               marketplace allowlist switches the ~/.claude/skills/ scan off (#43)
- *       auto:   check whether that scan is live and pick; keeps `skills` when it cannot tell
- *   --plugin-dir <dir> (plugin root for --mode plugin; default ~/.zarvis/plugin, or beside --settings)
+ *       plugin: one sideloaded plugin in ~/.zarvis/plugin/zarvis/ carrying the skills and the hooks,
+ *               for installs whose managed policy blocks ~/.claude/skills/ or settings.json hooks (#43)
+ *       auto:   read the managed policy and pick; keeps `skills` when it cannot tell
+ *   --plugin-dir <dir> (plugin root for --mode plugin; default: a root CLAUDE_CODE_PLUGIN_DIRS already
+ *               names that holds a zarvis plugin, else ~/.zarvis/plugin, or beside --settings)
  *   --write-env (plugin mode: also add the plugin root to CLAUDE_CODE_PLUGIN_DIRS in the settings
  *               env block, backed up first; without it setup only prints the line to add)
  *
  * Only one form of the Claude Code skills is kept: installing one mode removes Zarvis's own copy of
- * the other. Uninstall removes both (and the CLAUDE_CODE_PLUGIN_DIRS entry, if it names the plugin).
+ * the other. Hooks run from exactly one place: in plugin mode they move into the plugin's
+ * hooks/hooks.json only once the settings env block points CLAUDE_CODE_PLUGIN_DIRS at the plugin
+ * (else they stay in settings.json, so no session is left without them). Uninstall removes every form.
  *
  * Only Zarvis's own entries and files are touched; any other hooks and settings are kept as they
  * are. Anything overwritten (the settings/hooks file, or a differing SKILL.md) is backed up next to
@@ -40,7 +43,7 @@ import { addAntigravityHooks, hasAntigravityHooks, removeAntigravityHooks } from
 import { dqEscape } from '../lib/shell.mjs'
 import {
   SKILL_MODES, PLUGIN_DIRS_ENV, SENTINEL, pluginPaths, pluginEnvSource, withPluginEnv, withoutPluginEnv,
-  detectSkillsDirScan, planManifest, applyManifest, pruneEmpty,
+  detectPolicy, planManifest, planFile, applyFile, pruneEmpty, pluginHooksText, existingPluginRoot,
 } from '../lib/plugin-install.mjs'
 
 const HOOK_PATH = fileURLToPath(new URL('../hooks/zarvis-hook.mjs', import.meta.url))
@@ -80,6 +83,7 @@ function parseArgs(argv) {
     antigravityOnly: false,
     skillMode: 'skills',
     pluginDir: process.env.ZARVIS_PLUGIN_DIR || '',
+    pluginDirExplicit: Boolean(process.env.ZARVIS_PLUGIN_DIR),
     writeEnv: false,
   }
   for (let i = 0; i < argv.length; i++) {
@@ -89,7 +93,10 @@ function parseArgs(argv) {
       const v = a === '--mode' ? argv[++i] || '' : a.slice('--mode='.length)
       if (!SKILL_MODES.includes(v)) throw new Error(`--mode must be ${SKILL_MODES.join(', ')} (got ${v || 'nothing'})`)
       args.skillMode = v
-    } else if (a === '--plugin-dir') args.pluginDir = argv[++i] || ''
+    } else if (a === '--plugin-dir') {
+      args.pluginDir = argv[++i] || ''
+      args.pluginDirExplicit = Boolean(args.pluginDir)
+    }
     else if (a === '--write-env') args.writeEnv = true
     else if (a === '--dry-run') args.dryRun = true
     else if (a === '--settings') args.settings = argv[++i] || ''
@@ -209,25 +216,31 @@ async function applySkill(plan) {
   return backup
 }
 
-/** Which Claude Code skill form to install: { mode: 'skills' | 'plugin', why }. */
+/** Which Claude Code form to install: { mode: 'skills' | 'plugin', why, warning }. */
 async function chooseSkillMode(args, detect) {
   if (args.skillMode === 'skills') return { mode: 'skills', why: 'the default (--mode plugin or --mode auto to change)' }
   if (args.skillMode === 'plugin') return { mode: 'plugin', why: 'asked for with --mode plugin' }
-  const scan = await detect()
-  if (scan.on === false) return { mode: 'plugin', why: `--mode auto: ${scan.why}` }
-  if (scan.on === true) return { mode: 'skills', why: `--mode auto: ${scan.why}` }
-  return { mode: 'skills', why: `--mode auto could not tell (${scan.why}); kept the default. If role skills do not load, rerun with --mode plugin` }
+  const p = await detect()
+  const warning = p.pluginHooks === false
+    ? `Warning: ${p.reasons.find((r) => /plugins alike/.test(r))}. Zarvis hooks cannot run in any install mode; ask whoever manages the policy to allow them, or deliver the hooks as managed hooks.`
+    : ''
+  const why = (p.reasons.length ? p.reasons : [p.unknown]).join('; ')
+  if (p.skillsDir === false || (p.settingsHooks === false && p.pluginHooks !== false)) return { mode: 'plugin', why: `--mode auto: ${why}`, warning }
+  if (p.skillsDir === true || p.reasons.length) return { mode: 'skills', why: `--mode auto: ${why}`, warning }
+  return { mode: 'skills', why: `--mode auto could not tell (${p.unknown}); kept the default. If role skills do not load or Claude sessions show no signal, rerun with --mode plugin`, warning }
 }
 
-const sentinelHint = () =>
-  `If you can reach whoever manages your Claude Code policy, the smaller fix is adding ${SENTINEL} to its strictKnownMarketplaces allowlist: that restores ~/.claude/skills/ for every skill, and the default mode then works.`
+const policyHint = () =>
+  `If you can reach whoever manages your Claude Code policy, the smaller fix may be on their side: adding ${SENTINEL} to strictKnownMarketplaces restores ~/.claude/skills/, and dropping "skills"/"hooks" from strictPluginOnlyCustomization restores ~/.claude/skills/ and settings.json hooks; then the default mode works.`
+
+const showEnv = (v) => JSON.stringify(v ?? null)
 
 /**
  * @param {string[]} argv
  * @param {(line: string) => void} log
- * @param {{ detect?: () => Promise<{ on: boolean | null, why: string }>, env?: NodeJS.ProcessEnv }} [opts] injectable for tests
+ * @param {{ detect?: typeof detectPolicy, env?: NodeJS.ProcessEnv }} [opts] injectable for tests
  */
-export async function run(argv = process.argv.slice(2), log = console.log, { detect = detectSkillsDirScan, env = process.env } = {}) {
+export async function run(argv = process.argv.slice(2), log = console.log, { detect = detectPolicy, env = process.env } = {}) {
   const args = parseArgs(argv)
   const install = args.mode === 'install'
 
@@ -236,44 +249,68 @@ export async function run(argv = process.argv.slice(2), log = console.log, { det
   let claudeExisted = false
   const claudeSkills = []
   const pluginSkills = []
-  let manifest = null
+  const pluginFiles = []
   let plugin = null
   let skillMode = null
   let envChange = ''
-  let hooksChanged = false
+  let hooksChange = ''
+  let hooksInPlugin = false
   if (args.settings) {
     const { data, existed } = await readConfigFile(args.settings)
     claudeExisted = existed
+    if (!args.pluginDirExplicit) {
+      // A zarvis plugin CLAUDE_CODE_PLUGIN_DIRS already loads is updated in place: a second zarvis@inline would conflict.
+      const found = await existingPluginRoot(data, env)
+      if (found && path.resolve(found) !== path.resolve(args.pluginDir)) {
+        args.pluginDir = found
+        log(`Using the zarvis plugin already on ${PLUGIN_DIRS_ENV}: ${found}`)
+      }
+    }
     plugin = pluginPaths(args.pluginDir)
     if (install) {
       skillMode = await chooseSkillMode(args, detect)
       log(`Claude Code skills: ${skillMode.mode} mode, ${skillMode.why}`)
+      if (skillMode.warning) log(skillMode.warning)
     }
-    // Install one form and take out Zarvis's own copy of the other; uninstall takes out both.
-    const loose = install && skillMode.mode === 'skills' ? 'install' : 'uninstall'
-    const packaged = install && skillMode.mode === 'plugin' ? 'install' : 'uninstall'
-    for (const def of SKILLS) claudeSkills.push(await planSkill(loose, args.skillsDir, def))
-    for (const def of SKILLS) pluginSkills.push(await planSkill(packaged, plugin.skillsDir, def))
-    manifest = await planManifest(packaged === 'install', plugin, VERSION)
-    if (install) {
-      if (hasHooks(data, HOOK_PATH)) log(`Zarvis hooks already installed in ${args.settings}`)
-      else claudeNext = addHooks(data, HOOK_PATH)
+    const pluginMode = install && skillMode.mode === 'plugin'
+
+    // CLAUDE_CODE_PLUGIN_DIRS widens what Claude Code loads, so setup adds it only with --write-env (and drops its own on the way out).
+    let next = data
+    if (pluginMode && args.writeEnv && !pluginEnvSource(data, {}, plugin.root)) {
+      next = withPluginEnv(data, plugin.root)
+      envChange = `env.${PLUGIN_DIRS_ENV}: ${showEnv(data.env?.[PLUGIN_DIRS_ENV])} -> ${showEnv(next.env[PLUGIN_DIRS_ENV])}`
+    } else if (!pluginMode && pluginEnvSource(data, {}, plugin.root) === 'settings') {
+      next = withoutPluginEnv(data, plugin.root)
+      envChange = `env.${PLUGIN_DIRS_ENV}: ${showEnv(data.env[PLUGIN_DIRS_ENV])} -> ${showEnv(next.env?.[PLUGIN_DIRS_ENV])}`
+    }
+
+    // Hooks run from one place only. In plugin mode they move into the plugin once the settings env block
+    // points at it (the desktop app reads that; a shell export may not reach it), else they stay put.
+    hooksInPlugin = pluginMode && pluginEnvSource(next, {}, plugin.root) === 'settings'
+    const hadHooks = JSON.stringify(removeHooks(next)) !== JSON.stringify(next)
+    if (!install || hooksInPlugin) {
+      const removed = removeHooks(next)
+      if (hadHooks) {
+        next = removed
+        hooksChange = hooksInPlugin ? `Moved Zarvis hooks from ${args.settings} into ${plugin.hooksFile}` : `Removed Zarvis hooks in ${args.settings}`
+      } else if (!install) log(`No Zarvis hooks in ${args.settings}`)
+    } else if (hasHooks(next, HOOK_PATH)) {
+      log(`Zarvis hooks already installed in ${args.settings}`)
     } else {
-      const removed = removeHooks(data)
-      if (JSON.stringify(removed) === JSON.stringify(data)) log(`No Zarvis hooks in ${args.settings}`)
-      else claudeNext = removed
+      next = addHooks(next, HOOK_PATH)
+      hooksChange = `Installed Zarvis hooks in ${args.settings}`
     }
-    hooksChanged = Boolean(claudeNext)
-    // CLAUDE_CODE_PLUGIN_DIRS widens what Claude Code loads, so setup changes it only with --write-env (or on uninstall).
-    const base = claudeNext || data
-    if (install && skillMode.mode === 'plugin' && args.writeEnv && !pluginEnvSource(base, {}, plugin.root)) {
-      claudeNext = withPluginEnv(base, plugin.root)
-      envChange = `env.${PLUGIN_DIRS_ENV}: ${JSON.stringify(base.env?.[PLUGIN_DIRS_ENV] ?? null)} -> ${JSON.stringify(claudeNext.env[PLUGIN_DIRS_ENV])}`
-    } else if (!(install && skillMode.mode === 'plugin') && pluginEnvSource(base, {}, plugin.root) === 'settings') {
-      claudeNext = withoutPluginEnv(base, plugin.root)
-      envChange = `env.${PLUGIN_DIRS_ENV}: ${JSON.stringify(base.env[PLUGIN_DIRS_ENV])} -> ${JSON.stringify(claudeNext.env?.[PLUGIN_DIRS_ENV] ?? null)}`
+    if (pluginMode && !hooksInPlugin) {
+      log(`Hooks stay in ${args.settings}: they move into the plugin only once ${PLUGIN_DIRS_ENV} in its env block names ${plugin.root} (--write-env), so no session is left without them.`)
     }
-    const primary = !install ? [...claudeSkills, ...pluginSkills] : skillMode.mode === 'plugin' ? pluginSkills : claudeSkills
+    if (next !== data && JSON.stringify(next) !== JSON.stringify(data)) claudeNext = next
+
+    // Install one form of the skills and take out Zarvis's own copy of the other; uninstall takes out both.
+    for (const def of SKILLS) claudeSkills.push(await planSkill(pluginMode ? 'uninstall' : args.mode, args.skillsDir, def))
+    for (const def of SKILLS) pluginSkills.push(await planSkill(pluginMode ? 'install' : 'uninstall', plugin.skillsDir, def))
+    pluginFiles.push(await planManifest(pluginMode, plugin, VERSION))
+    pluginFiles.push(await planFile(hooksInPlugin, plugin.hooksFile, pluginHooksText(HOOK_PATH)))
+    const primary = !install ? [...claudeSkills, ...pluginSkills] : pluginMode ? pluginSkills : claudeSkills
     for (const skill of primary) {
       if (skill.action === 'none' && (install || skill.dir.startsWith(args.skillsDir))) {
         log(install ? `${skill.name} skill already installed at ${skill.dest}` : `No ${skill.name} skill at ${skill.dest}`)
@@ -308,12 +345,12 @@ export async function run(argv = process.argv.slice(2), log = console.log, { det
   if (args.dryRun) {
     if (claudeNext) log(`Would write ${args.settings}:\n${JSON.stringify(claudeNext, null, 2)}`)
     if (envChange) log(`Would change ${args.settings} ${envChange}`)
+    if (hooksChange) log(`Would do: ${hooksChange}`)
     for (const skill of [...claudeSkills, ...pluginSkills]) {
       if (skill.action === 'write') log(`Would ${skill.backup ? 'back up and overwrite' : 'write'} ${skill.dest}`)
       if (skill.action === 'remove') log(`Would ${skill.backup ? 'back up and ' : ''}remove ${skill.dest}`)
     }
-    if (manifest?.action === 'write') log(`Would write ${manifest.file}`)
-    if (manifest?.action === 'remove') log(`Would remove ${manifest.file}`)
+    for (const f of pluginFiles) if (f.action !== 'none') log(`Would ${f.action} ${f.file}`)
     if (agyNext) log(`Would write ${args.antigravityHooks}:\n${JSON.stringify(agyNext, null, 2)}`)
     for (const skill of agySkills) {
       if (skill.action === 'write') log(`Would ${skill.backup ? 'back up and overwrite' : 'write'} ${skill.dest}`)
@@ -325,9 +362,18 @@ export async function run(argv = process.argv.slice(2), log = console.log, { det
   // --- 4. Apply changes ---
   const verb = install ? 'Installed' : 'Removed'
 
+  // Plugin files are written before settings.json changes and removed after it, so a session starting in
+  // between always finds the hooks in at least one place.
+  const applyPluginFiles = async (action) => {
+    for (const f of pluginFiles.filter((x) => x.action === action)) {
+      await applyFile(f)
+      log(`${action === 'write' ? 'Wrote' : 'Removed'} the plugin ${f.file === plugin.hooksFile ? 'hooks' : 'manifest'} ${f.file}`)
+    }
+  }
+  await applyPluginFiles('write')
   if (claudeNext) {
     const backup = await writeConfigFile(args.settings, claudeNext, claudeExisted)
-    if (hooksChanged) log(`${verb} Zarvis hooks in ${args.settings}`)
+    if (hooksChange) log(hooksChange)
     if (envChange) log(`Changed ${args.settings} ${envChange}`)
     if (backup) log(`Backup of previous Claude settings: ${backup}`)
     if (install) log('New Claude Code sessions pick them up; sessions already open need a restart.')
@@ -337,21 +383,19 @@ export async function run(argv = process.argv.slice(2), log = console.log, { det
     log(`${skill.action === 'write' ? 'Installed' : 'Removed'} the ${skill.name} skill at ${skill.dest}`)
     if (backup) log(`Backup of previous skill: ${backup}`)
   }
-  if (manifest && manifest.action !== 'none') {
-    await applyManifest(manifest)
-    log(`${manifest.action === 'write' ? 'Wrote' : 'Removed'} the plugin manifest ${manifest.file}`)
-  }
+  await applyPluginFiles('remove')
   if (plugin && !(install && skillMode.mode === 'plugin')) await pruneEmpty(plugin)
   if (install && skillMode?.mode === 'plugin') {
     const where = pluginEnvSource(claudeNext || (await readConfigFile(args.settings)).data, env, plugin.root)
     if (where) {
-      log(`Claude Code loads the zarvis plugin from ${plugin.root} (${PLUGIN_DIRS_ENV} in the ${where === 'settings' ? `env block of ${args.settings}` : 'environment'}); its skills answer to zarvis:zarvis-worker and the like.`)
-    } else {
-      log(`Point Claude Code at the plugin. Setup did not change ${PLUGIN_DIRS_ENV} (pass --write-env to let it, with a backup):`)
+      log(`Claude Code loads the zarvis plugin from ${plugin.root} (${PLUGIN_DIRS_ENV} in the ${where === 'settings' ? `env block of ${args.settings}` : 'environment'}); its skills answer to zarvis:zarvis-worker and the like${hooksInPlugin ? ', and it carries the hooks' : ''}.`)
+    }
+    if (where !== 'settings') {
+      log(`Point Claude Code at the plugin. Setup did not change ${PLUGIN_DIRS_ENV} (pass --write-env to let it, with a backup; the hooks then move into the plugin too):`)
       log(`  one session:  claude --plugin-dir ${JSON.stringify(plugin.root)}`)
       log(`  persistent:   add to the "env" block of ${args.settings}: ${JSON.stringify({ [PLUGIN_DIRS_ENV]: plugin.root })}`)
     }
-    log(sentinelHint())
+    log(policyHint())
   }
 
   if (agyNext) {
