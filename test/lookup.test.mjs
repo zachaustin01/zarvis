@@ -156,6 +156,22 @@ test('a classified worker with no record and an aged-out marker still resolves w
   assert.deepEqual([e.role, e.managerId, e.managerName], ['worker', id(MGR), 'Hand name'])
 })
 
+test('an aged-out classified Antigravity session takes lastActivityAt, title and cwd from the disk scan (#42)', async () => {
+  const AGED = 9
+  const last = NOW - 3 * 86400_000
+  const w = world({ roles: { ...world().roles, [id(AGED)]: { role: 'worker', parent: id(MGR) } } })
+  const antigravity = [{ sessionId: id(AGED), title: 'Agy task', cwd: '/work/agy', lastActivityAt: last, runtime: 'antigravity' }]
+  const e = by(await buildLookup({ ...w, antigravity }), AGED)
+  assert.ok(e, 'the classified aged-out session is listed')
+  assert.equal(e.lastActivityAt, last, 'real activity time, not 0')
+  assert.equal(e.runtime, 'antigravity')
+  assert.equal(e.title, 'Agy task')
+  assert.equal(e.cwd, '/work/agy')
+  assert.equal(e.role, 'worker')
+  assert.equal(e.managerId, id(MGR))
+  assert.equal((await buildLookup({ ...w, antigravity })).filter((x) => x.sessionId === id(AGED)).length, 1, 'listed once, not again by the disk scan')
+})
+
 test('collectRows and buildLookup preserve runtime, project, branch, and manager for aged-out Antigravity and CLI workers (#9)', async () => {
   const prevAgyHome = process.env.ANTIGRAVITY_HOME
   const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-lookup-agy-'))

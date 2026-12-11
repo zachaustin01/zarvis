@@ -6,6 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { addHooks } from '../lib/hook-config.mjs'
 import { addAntigravityHooks } from '../lib/antigravity-hook-config.mjs'
+import { pluginHooksText, manifestText } from '../lib/plugin-install.mjs'
 import { dqEscape } from '../lib/shell.mjs'
 import { claimId } from '../lib/claims.mjs'
 import { runDoctorChecks, runDoctor, formatDoctorReport } from '../lib/doctor.mjs'
@@ -71,6 +72,8 @@ async function makeTempEnv(t) {
       probeServer: async () => ({ running: true, status: 200, version: '0.1.0' }),
       which: async (cmd) => `/usr/bin/${cmd}`,
       isPidAlive: () => true,
+      readManaged: async () => ({}),
+      env: {},
     },
   }
 }
@@ -82,6 +85,93 @@ function findCheck(report, id) {
   }
   return null
 }
+
+test('doctor checks the plugin form when skills were installed with --mode plugin (#43)', async (t) => {
+  const { root, opts } = await makeTempEnv(t)
+  const pluginRoot = path.join(root, 'zarvis-plugin')
+  // Move the Claude skills into the plugin layout
+  for (const name of SKILLS) {
+    await fsp.mkdir(path.join(pluginRoot, 'zarvis', 'skills', name), { recursive: true })
+    await fsp.rename(path.join(opts.claudeSkillsDir, name, 'SKILL.md'), path.join(pluginRoot, 'zarvis', 'skills', name, 'SKILL.md'))
+  }
+  const unset = await runDoctorChecks({ ...opts, pluginDir: pluginRoot, env: {} })
+  assert.equal(findCheck(unset, 'claude-skills').status, 'ok')
+  assert.match(findCheck(unset, 'claude-skills').label, /plugin mode/)
+  assert.equal(findCheck(unset, 'claude-plugin').status, 'warn')
+  assert.match(findCheck(unset, 'claude-plugin').fix, /CLAUDE_CODE_PLUGIN_DIRS/)
+
+  const set = await runDoctorChecks({ ...opts, pluginDir: pluginRoot, env: { CLAUDE_CODE_PLUGIN_DIRS: pluginRoot } })
+  assert.equal(findCheck(set, 'claude-plugin').status, 'ok')
+  // Default (loose) installs never show the plugin check
+  assert.equal(findCheck(await runDoctorChecks({ ...(await makeTempEnv(t)).opts, env: {} }), 'claude-plugin'), null)
+})
+
+test('doctor checks plugin-carried hooks, flags them in two places, and reads the managed policy (#43)', async (t) => {
+  const { root, opts } = await makeTempEnv(t)
+  const pluginRoot = path.join(root, 'zarvis-plugin')
+  for (const name of SKILLS) {
+    await fsp.mkdir(path.join(pluginRoot, 'zarvis', 'skills', name), { recursive: true })
+    await fsp.rename(path.join(opts.claudeSkillsDir, name, 'SKILL.md'), path.join(pluginRoot, 'zarvis', 'skills', name, 'SKILL.md'))
+  }
+  const hooksFile = path.join(pluginRoot, 'zarvis', 'hooks', 'hooks.json')
+  await fsp.mkdir(path.dirname(hooksFile), { recursive: true })
+  await fsp.writeFile(hooksFile, pluginHooksText(path.join(CLONE_DIR, 'hooks', 'zarvis-hook.mjs')))
+  await fsp.mkdir(path.join(pluginRoot, 'zarvis', '.claude-plugin'), { recursive: true })
+  await fsp.writeFile(path.join(pluginRoot, 'zarvis', '.claude-plugin', 'plugin.json'), manifestText())
+  const env = { CLAUDE_CODE_PLUGIN_DIRS: pluginRoot }
+
+  const both = await runDoctorChecks({ ...opts, env })
+  assert.equal(findCheck(both, 'claude-hooks').status, 'warn')
+  assert.match(findCheck(both, 'claude-hooks').detail, /both .* each signal is written twice/)
+  assert.equal(findCheck(both, 'claude-plugin').status, 'ok', 'found through CLAUDE_CODE_PLUGIN_DIRS, no pluginDir given')
+
+  await fsp.writeFile(opts.claudeSettings, '{}')
+  const moved = await runDoctorChecks({ ...opts, env })
+  assert.equal(findCheck(moved, 'claude-hooks').status, 'ok')
+  assert.match(findCheck(moved, 'claude-hooks').detail, /carried by the zarvis plugin/)
+  assert.match(findCheck(moved, 'claude-plugin').detail, /skills and hooks/)
+
+  // Policy: plugin-only hooks is fine for this install; allowManagedHooksOnly is not fixable by any mode
+  const spoc = await runDoctorChecks({ ...opts, env, readManaged: async () => ({ strictPluginOnlyCustomization: ['skills', 'hooks'] }) })
+  assert.equal(findCheck(spoc, 'claude-policy').status, 'ok')
+  const blocked = await runDoctorChecks({ ...opts, env, readManaged: async () => ({ allowManagedHooksOnly: true }) })
+  assert.equal(findCheck(blocked, 'claude-policy').status, 'fail')
+})
+
+test('doctor warns when a default install sits under a policy that blocks settings.json hooks (#43)', async (t) => {
+  const { opts } = await makeTempEnv(t)
+  const r = await runDoctorChecks({ ...opts, readManaged: async () => ({ strictPluginOnlyCustomization: ['hooks'] }) })
+  assert.equal(findCheck(r, 'claude-policy').status, 'warn')
+  assert.match(findCheck(r, 'claude-policy').detail, /settings.json hooks are blocked/)
+  assert.match(findCheck(r, 'claude-policy').fix, /--mode plugin --write-env/)
+  assert.equal(findCheck((await runDoctorChecks(opts)), 'claude-policy'), null, 'no policy, no check')
+})
+
+test('doctor reports hook activity per runtime and warns when Claude transcripts move with no Claude signal (#43)', async (t) => {
+  const { opts } = await makeTempEnv(t)
+  const now = opts.now
+  const working = path.join(opts.zarvisHome, 'working')
+  await fsp.mkdir(working, { recursive: true })
+  const agyId = 'aaaaaaaa-0000-4000-8000-000000000000'
+  const claudeId = 'cccccccc-0000-4000-8000-000000000000'
+  await fsp.writeFile(path.join(working, `${agyId}.json`), JSON.stringify({ sessionId: agyId, state: 'working', at: now - 1000, seen: now - 1000, runtime: 'antigravity' }))
+  const proj = path.join(opts.cliProjectsDir, '-Users-u-repo')
+  await fsp.mkdir(proj, { recursive: true })
+  const tr = path.join(proj, `${claudeId}.jsonl`)
+  await fsp.writeFile(tr, '{}\n')
+  await fsp.utimes(tr, new Date(now - 60_000), new Date(now - 60_000))
+
+  const silent = await runDoctorChecks(opts)
+  assert.equal(findCheck(silent, 'hook-activity-antigravity').status, 'ok')
+  assert.equal(findCheck(silent, 'hook-activity-claude').status, 'info', 'Antigravity no longer hides a silent Claude')
+  assert.equal(findCheck(silent, 'hook-firing-claude').status, 'warn')
+  assert.match(findCheck(silent, 'hook-firing-claude').detail, /configured but not running/)
+
+  await fsp.writeFile(path.join(working, `${claudeId}.json`), JSON.stringify({ sessionId: claudeId, state: 'working', at: now - 2000, seen: now - 2000 }))
+  const firing = await runDoctorChecks(opts)
+  assert.equal(findCheck(firing, 'hook-activity-claude').status, 'ok')
+  assert.equal(findCheck(firing, 'hook-firing-claude').status, 'ok')
+})
 
 test('doctor reports healthy environment with exitCode 0', async (t) => {
   const { opts } = await makeTempEnv(t)

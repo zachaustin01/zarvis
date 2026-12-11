@@ -49,7 +49,8 @@ While running, Zarvis **never writes to Claude's files**. Its writes are all und
 
 The one exception is `npm run setup`, run by you: it adds the hooks to `~/.claude/settings.json`
 and `~/.gemini/config/hooks.json`, and installs the `zarvis-interface`, `zarvis-manager` and `zarvis-worker`
-skills into `~/.claude/skills/` and `~/.gemini/config/skills/`.
+skills into `~/.claude/skills/` and `~/.gemini/config/skills/` (or, with `--mode plugin`, the skills and
+hooks as one plugin under `~/.zarvis/plugin/`; see [Plugin install mode](#plugin-install-mode)).
 
 ## Setup details
 
@@ -60,7 +61,67 @@ the queue is always empty.
 - Previous settings/hooks files are backed up first, and invalid JSON is never written.
 - Re-running `npm run setup` is safe, including after moving the clone or updating Zarvis.
 - `--dry-run` prints the result without writing; `--settings <file>` and `--antigravity-hooks <file>` target custom config files.
-- `npm run uninstall-hook` removes the hooks and skills again from both platforms.
+- `npm run uninstall-hook` removes the hooks and skills again from both platforms (whichever skill form was installed).
+
+### Plugin install mode
+
+A managed Claude Code policy can silently switch off the places Zarvis installs into:
+
+- **Skills.** `~/.claude/skills/` is not loaded when `strictKnownMarketplaces` lacks the `{ "source": "skills-dir" }`
+  entry, or when `strictPluginOnlyCustomization` covers `skills`. No session can load its role skill.
+- **Hooks.** The hooks in `~/.claude/settings.json` don't run when `strictPluginOnlyCustomization` covers `hooks`.
+  Every Claude session then shows "No signal" in the Queue, while Antigravity keeps reporting.
+
+Plugins still load under `strictPluginOnlyCustomization`, so plugin mode packages the skills **and the hooks** as one
+plugin:
+
+```bash
+npm run setup -- --mode plugin --write-env
+```
+
+This writes `~/.zarvis/plugin/zarvis/`, which holds `.claude-plugin/plugin.json`, the three skills and
+`hooks/hooks.json`. That last file has the same events and modes as the `settings.json` entries, pointing at this
+clone's hook script. It also adds `~/.zarvis/plugin` to `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of
+`~/.claude/settings.json`, backing the file up first. It then removes Zarvis's own hooks from `settings.json` and
+its loose skills from `~/.claude/skills/`. Each signal is written exactly once, and new sessions pick the change up.
+
+- **Without `--write-env`,** setup changes no env setting and only prints the line to add. The hooks then stay in
+  `settings.json`, because a plugin carries them only once Claude Code is pointed at it. They move into the plugin
+  as soon as that `env` line is in place and you re-run setup. A variable set only in your shell doesn't count,
+  because the desktop app may not see it.
+- **For one session,** run `claude --plugin-dir ~/.zarvis/plugin` (skills only, until the hooks move).
+- **If `CLAUDE_CODE_PLUGIN_DIRS` already names a folder holding a zarvis plugin,** setup updates that one in place.
+  A second `zarvis@inline` would conflict. In a hand-built plugin whose `skills/zarvis-*` are symlinks to Zarvis's own
+  skills (for example to `~/.claude/skills/zarvis-*`), setup replaces each link with a real folder and says so; it
+  refuses links to anything else. A custom `--settings` file never looks at the environment's
+  `CLAUDE_CODE_PLUGIN_DIRS`, so tests and sandboxes can't reach your real plugin.
+- **Skill names.** The plugin reports as `zarvis@inline`, and its skills also answer to `zarvis:zarvis-worker` and
+  the like. Their triggers live in the descriptions, so role tags work either way.
+
+| Mode | What it installs |
+|------|------------------|
+| `--mode skills` (default) | Loose skills in `~/.claude/skills/` and hooks in `settings.json`, as before |
+| `--mode plugin` | One plugin in `~/.zarvis/plugin/` (or `--plugin-dir <dir>`), carrying the skills and, once the `env` line names it, the hooks |
+| `--mode auto` | Plugin mode when the policy blocks `~/.claude/skills/` or `settings.json` hooks, otherwise the default. Setup reads `strictKnownMarketplaces`, `strictPluginOnlyCustomization` and `allowManagedHooksOnly` from the managed-settings file, plus `claude plugin details zarvis-interface`. With no policy file to go on (for example, a policy delivered remotely or by MDM), it also picks plugin mode when Zarvis's hooks are in `settings.json` but Claude transcripts are moving with no Claude hook signal. Otherwise it keeps the default and prints the exact `--mode plugin --write-env` command. |
+
+Setup prints which mode it chose and why, and re-running in another mode switches cleanly. `npm run uninstall-hook`
+removes every form.
+
+**Hooks that can't run in any mode.** `allowManagedHooksOnly`, or a managed `disableAllHooks`, skips plugin hooks
+too. Setup and doctor say so. Then only the policy owner can help, by allowing the hooks or delivering them as
+managed hooks.
+
+**The smaller fix.** Plugin mode is a workaround you can apply on your own. If you can reach whoever manages the
+policy, there is a smaller fix on their side:
+
+- Add `{ "source": "skills-dir" }` to `strictKnownMarketplaces`.
+- Drop `skills` and `hooks` from `strictPluginOnlyCustomization`.
+
+The default mode then works.
+
+**Doctor.** `npm run doctor` checks whichever form is installed and reads the managed policy. It reports hook
+activity for Claude Code and Antigravity separately, so one can't hide the other. It also warns when Claude
+transcripts are being written but no Claude hook signal arrives: hooks that are configured but not running.
 
 The hook entries, a manual install and a way to try it with a fake payload are in
 [docs/hook.md](docs/hook.md).

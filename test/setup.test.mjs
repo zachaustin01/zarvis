@@ -107,7 +107,7 @@ test('--dry-run writes nothing', async () => {
   const logs = []
   await run(['--dry-run', '--settings', file], (s) => logs.push(s))
   await assert.rejects(fsp.access(file))
-  assert.match(logs[0], /zarvis-hook\.mjs/)
+  assert.ok(logs.some((l) => /zarvis-hook\.mjs/.test(l)))
 })
 
 const ZARVIS_DIR = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
