@@ -239,3 +239,55 @@ test('pinned roles are interface and manager: a signal-less manager gets a not-r
   const rolled = applyRoles([{ sessionId: id(1), state: 'idle', since: 1 }, { sessionId: id(2), state: 'blocked', since: 1, name: 'W' }], nodes)
   assert.equal(rolled.find((r) => r.sessionId === id(1)).state, 'waiting_on_child')
 })
+
+import { rollUpWorking } from '../lib/queue.mjs'
+
+test('an idle session with live background tasks shows as working, timed from its oldest task', async () => {
+  const tasks = {
+    [A]: [{ id: 't1', kind: 'shell', label: 'inference', startedAt: NOW - 9000, until: 0 }, { id: 't2', kind: 'monitor', label: 'progress', startedAt: NOW - 4000, until: NOW + 60000 }],
+    // only an expired task: not running any more, so the turn's end stands
+    [B]: [{ id: 't3', kind: 'shell', label: 'old', startedAt: NOW - 9000, until: NOW - 1 }],
+  }
+  const q = await buildQueue({ markers: [], working: [wk(A, 2000, 0, 'idle'), wk(B, 1000, 0, 'idle')], tasks, records, now: NOW, deps })
+  const a = q.find((r) => r.sessionId === A)
+  assert.equal(a.state, 'working')
+  assert.equal(a.workingVia, 'tasks')
+  assert.equal(a.tasks.count, 2)
+  assert.equal(a.since, NOW - 9000)
+  assert.equal(a.waitMs, 9000)
+  const b = q.find((r) => r.sessionId === B)
+  assert.equal(b.state, 'idle')
+  assert.equal(b.workingVia, undefined)
+  assert.deepEqual(q.map((r) => r.state), ['working', 'idle'])
+})
+
+test('a blocked marker still wins over background tasks', async () => {
+  const tasks = { [A]: [{ id: 't1', kind: 'shell', label: 'x', startedAt: NOW - 9000, until: 0 }] }
+  const q = await buildQueue({ markers: [mk(A, 500)], working: [wk(A, 2000, 0, 'idle')], tasks, records, now: NOW, deps })
+  assert.deepEqual(q.map((r) => [r.sessionId, r.state]), [[A, 'blocked']])
+})
+
+test('rollUpWorking: an idle or no-signal manager with a working worker shows as working', () => {
+  const rows = [
+    { sessionId: 'm1', role: 'manager', state: 'idle', since: 500, prompt: '' },
+    { sessionId: 'm2', role: 'manager', state: 'unknown', since: 100, prompt: 'No signal' },
+    { sessionId: 'm3', role: 'manager', state: 'waiting_on_child', since: 100, prompt: '1 worker blocked' },
+    { sessionId: 'm4', role: 'manager', state: 'idle', since: 100, prompt: '' },
+    { sessionId: 'w1', role: 'worker', managerId: 'm1', state: 'working', since: 300, name: 'W1' },
+    { sessionId: 'w2', role: 'worker', managerId: 'm1', state: 'working', since: 200, name: 'W2' },
+    { sessionId: 'w3', role: 'worker', managerId: 'm2', state: 'working', since: 400, name: 'W3' },
+    { sessionId: 'w4', role: 'worker', managerId: 'm3', state: 'working', since: 400, name: 'W4' },
+    { sessionId: 'w5', role: 'worker', managerId: 'm4', state: 'idle', since: 400, name: 'W5' },
+  ]
+  const out = new Map(rollUpWorking(rows).map((r) => [r.sessionId, r]))
+  assert.equal(out.get('m1').state, 'working')
+  assert.equal(out.get('m1').workingVia, 'workers')
+  assert.equal(out.get('m1').prompt, '2 workers working')
+  assert.equal(out.get('m1').since, 200)
+  assert.deepEqual(out.get('m1').workingChildren.map((k) => k.sessionId), ['w1', 'w2'])
+  assert.equal(out.get('m2').state, 'working')
+  assert.equal(out.get('m2').prompt, '1 worker working')
+  assert.equal(out.get('m3').state, 'waiting_on_child', 'a blocked worker still wins')
+  assert.equal(out.get('m4').state, 'idle', 'no working worker: stays idle')
+  assert.equal(out.get('w5').state, 'idle')
+})
