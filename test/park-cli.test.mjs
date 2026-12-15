@@ -372,7 +372,8 @@ test('done-children marks a manager\'s open and parked workers done, refuses bus
   // Refuses non-managers, missing --by, or unexpected positional arg
   const base = await harness(makeWorld())
   assert.equal((await base.run(['done-children'])).code, 1)
-  assert.match((await base.run(['done-children', '--by', id(W)])).err[0], /not a manager/)
+  assert.match((await base.run(['done-children', '--by', id(IFACE)])).err[0], /not a manager/)
+  assert.equal((await base.run(['done-children', '--by', id(W)])).out[0], 'no open workers to mark done', 'a worker without subagents has nothing to mark (#42)')
   assert.match((await base.run(['done-children', id(W), '--by', id(MGR)])).err[0], /unexpected argument/)
 
   // Refuses when any child is blocked or working unless --force
@@ -403,6 +404,47 @@ test('done-children marks a manager\'s open and parked workers done, refuses bus
   const empty = await base.run(['done-children', '--by', id(MGR)])
   assert.equal(empty.code, 0)
   assert.equal(empty.out[0], 'no open workers to mark done')
+})
+
+// #42: Antigravity tags a plain invoke_subagent child as a worker of whoever spawned it, manager or not.
+for (const parentRole of ['unclassified', 'worker', 'manager']) {
+  test(`a finished subagent of a ${parentRole} parent can be parked and marked done by that parent (#42)`, async () => {
+    const PARENT = 8, CHILD = 9, SIB = 7
+    const roles = { ...world().roles, [id(CHILD)]: { role: 'worker', parent: id(PARENT) }, [id(SIB)]: { role: 'worker', parent: id(PARENT) } }
+    if (parentRole === 'worker') roles[id(PARENT)] = { role: 'worker', parent: id(MGR) }
+    if (parentRole === 'manager') roles[id(PARENT)] = { role: 'manager' }
+    const sessions = [PARENT, CHILD, SIB].map((n) => ({ sessionId: id(n), title: `A${n}`, cwd: `/agy/${n}`, runtime: 'antigravity' }))
+    const h = await harness(world({ sessions, roles }))
+
+    const r = await h.run(park(CHILD, PARENT))
+    assert.equal(r.code, 0, r.err.join('\n'))
+    assert.equal((await readState(h.stateFile)).parked[id(CHILD)].parkedBy, id(PARENT))
+    assert.equal((await h.run(['unpark', id(CHILD), '--by', id(PARENT)])).code, 0)
+    assert.equal((await h.run(['done', id(CHILD), '--by', id(PARENT)])).code, 0)
+    assert.equal((await readState(h.stateFile)).done[id(CHILD)], true)
+    const kids = await h.run(['done-children', '--by', id(PARENT)])
+    assert.equal(kids.code, 0, kids.err.join('\n'))
+    assert.match(kids.out[0], /marked 1 worker done \(“A7”/)
+
+    // Never someone else's worker, nor its own manager
+    assert.equal((await h.run(park(W, PARENT))).code, 1)
+    if (parentRole === 'worker') assert.equal((await h.run(park(MGR, PARENT))).code, 1)
+  })
+}
+
+test('a non-manager parent may not park or mark done a busy subagent, even with --force (#42)', async () => {
+  const PARENT = 8, CHILD = 9
+  const roles = { ...world().roles, [id(PARENT)]: { role: 'worker', parent: id(MGR) }, [id(CHILD)]: { role: 'worker', parent: id(PARENT) } }
+  const h = await harness(world({ roles, records: [...world().records, rec(PARENT), rec(CHILD)], working: [{ sessionId: id(CHILD), state: 'working', at: NOW - 1000, seen: NOW - 1000 }] }))
+  for (const args of [park(CHILD, PARENT, ['--force']), ['done', id(CHILD), '--by', id(PARENT), '--force'], ['done-children', '--by', id(PARENT), '--force']]) {
+    const r = await h.run(args)
+    assert.equal(r.code, 1, args.join(' '))
+    assert.match(r.err[0], /not a manager, so it may only/)
+  }
+  await assert.rejects(fsp.access(h.stateFile))
+  // A manager still may force its own busy worker
+  const m = await harness(world({ working: [{ sessionId: id(W), state: 'working', at: NOW - 1000, seen: NOW - 1000 }] }))
+  assert.equal((await m.run(park(W, MGR, ['--force']))).code, 0)
 })
 
 test('recognizes Antigravity sessions via world.sessions in runPark and via scanAntigravitySessions in liveDeps (#15)', async () => {

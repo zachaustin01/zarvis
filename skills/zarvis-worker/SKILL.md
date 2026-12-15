@@ -137,4 +137,4 @@ history at the higher cache-write price. Multi-day review or debug workers kept 
 - Push, merge or open a PR unless the brief says to.
 - Start sub-workers or managers.
 - Take over a blocked permission prompt; leave it for the user.
-- Write to `~/.zarvis/` or Claude's own files, except through the claims, event and park CLIs above (self-park or self-done only, after user review).
+- Write to `~/.zarvis/` or Claude's own files, except through the claims, event and park CLIs above (self-park or self-done only, after user review, plus your own finished subagents if you spawned any).
