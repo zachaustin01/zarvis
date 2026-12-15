@@ -45,8 +45,12 @@ test('a fresh hook marker is live with its state; no signal is unknown, never "n
   const w = by(list, W)
   assert.deepEqual([w.running, w.state], ['live', 'working'])
   assert.equal(w.since, NOW - 5000)
+  // MGR has no signal of its own, but its worker W is working: it shows as working, timed from W, and
+  // `running` stays honest about its own (missing) signal.
   const m = by(list, MGR)
-  assert.deepEqual([m.running, m.state, m.since], ['unknown', 'unknown', 0])
+  assert.deepEqual([m.running, m.state, m.since], ['unknown', 'working', NOW - 5000])
+  const p = by(list, PINNED)
+  assert.deepEqual([p.running, p.state, p.since], ['unknown', 'unknown', 0])
 })
 
 test('a stale working marker does not count as live', async () => {
