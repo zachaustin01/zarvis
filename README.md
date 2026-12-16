@@ -32,7 +32,7 @@ that were already open** so they pick up the hook. `npm install` installs nothin
 
 | View | Key | Shows |
 |---|---|---|
-| Queue | `h` | Blocked, working and idle sessions, longest wait first |
+| Queue | `h` | Blocked, working and idle sessions, longest wait first; `l` lays them out as three lanes |
 | Roles | `t` | Interface → project managers → workers, plus checkouts |
 | Parked | `p` | Sessions set aside, with reason, wake date and handoff note |
 | Schedule | `s` | Timeline of upcoming scheduled jobs |
