@@ -984,6 +984,7 @@ function updateDials(now) {
 }
 
 // Project rail: a ring gauge per project (blocked / working / idle / parked), click to filter. Wide windows only (CSS).
+// When they do not all fit, the projects in the filter always keep their gauge, so each one shows lit.
 let railOpen = true
 try { railOpen = localStorage.getItem('zarvis.rail') !== '0' } catch { /* storage blocked */ }
 document.body.classList.toggle('rail-on', railOpen)
@@ -1005,7 +1006,7 @@ function renderRail(force, cap = Infinity) {
   rail.append(hd)
   if (!gauges.length) rail.append(Object.assign(document.createElement('div'), { className: 'rl-empty', textContent: 'No sessions yet' }))
   const room = Math.min(cap, fitCount(innerHeight - 30 - 70 - RAIL_LEGEND_H, 46)) // no scrollbar: the gauges that fit (pressing ones kept), in name order
-  const { shown, more } = railGauges(gauges, room)
+  const { shown, more } = railGauges(gauges, room, cur)
   for (const g of shown) {
     const el = document.createElement('div')
     el.className = `rl-g st-${g.state}${cur.includes(g.project) ? ' on' : ''}`

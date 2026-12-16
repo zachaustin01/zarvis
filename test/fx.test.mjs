@@ -256,6 +256,10 @@ test('railGauges: when the rail is short, pressing projects stay and the rest ke
   const short = railGauges(g, 3) // two gauges plus the "+N more" line
   assert.deepEqual(short.shown.map((x) => x.project), ['c', 'd'])
   assert.equal(short.more, 3)
+  // projects in the filter keep their gauge ahead of pressing ones, so every selected one shows lit
+  const picked = railGauges(g, 4, ['a', 'e']) // three gauges plus the "+N more" line
+  assert.deepEqual(picked.shown.map((x) => x.project), ['a', 'd', 'e'])
+  assert.equal(picked.more, 2)
 })
 
 import { ifaceRing, loopDelay, IFACE_C } from '../public/fx.js'

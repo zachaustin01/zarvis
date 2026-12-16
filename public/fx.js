@@ -257,13 +257,15 @@ export function projectGauges(rows, nodes = []) {
 
 const GAUGE_RANK = { blocked: 0, working: 1, idle: 2, quiet: 3 }
 /**
- * The gauges that fit in `room` rows, most pressing first (a project that needs you is never the one cut), then
- * put back in name order. `more` is how many were left out.
+ * The gauges that fit in `room` rows, then put back in name order. The projects in the filter (`selected`) come
+ * first, so every one you picked stays lit; then the most pressing (a project that needs you is never the one cut).
+ * `more` is how many were left out.
  */
-export function railGauges(gauges, room) {
+export function railGauges(gauges, room, selected = []) {
   if (gauges.length <= room) return { shown: gauges, more: 0 }
   const n = Math.max(1, room - 1) // one row goes to the "+N more" line
-  const keep = new Set([...gauges].sort((a, b) => GAUGE_RANK[a.state] - GAUGE_RANK[b.state] || b.counts.blocked - a.counts.blocked || b.counts.working - a.counts.working).slice(0, n).map((g) => g.project))
+  const sel = (g) => (selected.includes(g.project) ? 0 : 1)
+  const keep = new Set([...gauges].sort((a, b) => sel(a) - sel(b) || GAUGE_RANK[a.state] - GAUGE_RANK[b.state] || b.counts.blocked - a.counts.blocked || b.counts.working - a.counts.working).slice(0, n).map((g) => g.project))
   return { shown: gauges.filter((g) => keep.has(g.project)), more: gauges.length - keep.size }
 }
 
