@@ -41,21 +41,54 @@ export const harnessOf = (r) => (r.runtime === 'antigravity' || (!r.desktopSessi
 
 const isSubagent = (r) => Boolean(r.spawnedFrom)
 
-const shown = (r, project, role, hideSubagents = false, harness = '') =>
-  r.role === 'interface' || ((!project || r.project === project) && (!role || r.role === role) && (!hideSubagents || !isSubagent(r)) && (!harness || harnessOf(r) === harness))
+/**
+ * A project filter as a list of names. The filter is a set of projects ([] = all); a single name or '' is
+ * accepted too (the older one-project filter), so every function below takes either.
+ */
+export const asProjects = (p) => (Array.isArray(p) ? p.filter(Boolean) : p ? [p] : [])
 
-/** Rows in `project` ('' = all), with `role` ('' = any), optionally hiding sub-agents and filtering by `harness`; the interface session is always kept. */
+/** Whether `name` passes the project filter `projects` (an empty filter passes everything). */
+export const inProjects = (projects, name) => {
+  const sel = asProjects(projects)
+  return !sel.length || sel.includes(name)
+}
+
+/** Click a project with Shift / Cmd / Ctrl: add it to the filter, or take it out. Kept in A to Z order. */
+export function toggleProject(projects, name) {
+  const sel = asProjects(projects)
+  return (sel.includes(name) ? sel.filter((p) => p !== name) : [...sel, name]).sort((a, b) => a.localeCompare(b))
+}
+
+/** The stored filter: a JSON list of names, or the plain name an older version stored. Anything else is All. */
+export function parseProjects(v) {
+  if (!v) return []
+  if (v.startsWith('[')) {
+    try {
+      const a = JSON.parse(v)
+      return Array.isArray(a) ? [...new Set(a.filter((x) => typeof x === 'string' && x))] : []
+    } catch {
+      return []
+    }
+  }
+  return [v]
+}
+
+const shown = (r, project, role, hideSubagents = false, harness = '') =>
+  r.role === 'interface' || (inProjects(project, r.project) && (!role || r.role === role) && (!hideSubagents || !isSubagent(r)) && (!harness || harnessOf(r) === harness))
+
+/** Rows in `project` (a list of names, or one; empty = all), with `role` ('' = any), optionally hiding sub-agents and filtering by `harness`; the interface session is always kept. */
 export const filterRows = (rows, project, role = '', hideSubagents = false, harness = '') =>
-  (project || role || hideSubagents || harness ? rows.filter((r) => shown(r, project, role, hideSubagents, harness)) : rows)
+  (asProjects(project).length || role || hideSubagents || harness ? rows.filter((r) => shown(r, project, role, hideSubagents, harness)) : rows)
 
 /** Blocked sessions the filters hide: never hide them silently. */
 export const hiddenBlocked = (rows, project, role = '', hideSubagents = false, harness = '') =>
-  (project || role || hideSubagents || harness ? rows.filter((r) => !shown(r, project, role, hideSubagents, harness) && needsYou(r)).length : 0)
+  (asProjects(project).length || role || hideSubagents || harness ? rows.filter((r) => !shown(r, project, role, hideSubagents, harness) && needsYou(r)).length : 0)
 
-/** The tree restricted to `project`: a manager stays when it or any worker is in it. */
+/** The tree restricted to `project` (a list of names, or one): a manager stays when it or any worker is in it. */
 export function filterTreeByProject(t, project) {
-  if (!project) return t
-  const hit = (n) => n.project === project
+  const sel = asProjects(project)
+  if (!sel.length) return t
+  const hit = (n) => sel.includes(n.project)
   return {
     interface: t.interface,
     managers: t.managers.filter((m) => hit(m) || m.children.some(hit)).map((m) => ({ ...m, children: m.children.filter((c) => hit(c) || hit(m)) })),
@@ -65,10 +98,11 @@ export function filterTreeByProject(t, project) {
   }
 }
 
-/** Next filter value cycling All -> each project -> All. An unknown `current` counts as All. */
+/** Next filter value cycling All -> each project -> All. An unknown `current`, or several projects, counts as All. */
 export function cycleProject(names, current, dir = 1) {
+  const sel = asProjects(current)
   const list = ['', ...names]
-  const i = Math.max(0, list.indexOf(current))
+  const i = Math.max(0, list.indexOf(sel.length === 1 ? sel[0] : ''))
   return list[(i + dir + list.length) % list.length]
 }
 
@@ -101,11 +135,11 @@ export function chipProjects(rows, nodes = []) {
   return projectsOf(rows.filter((r) => !r.parked), [...live]).filter((c) => live.has(c.project))
 }
 
-/** The remembered project if it has a chip, else All. Callers drop a remembered one that fails this. */
-export const resolveProject = (remembered, chips) => (chips.some((c) => c.project === remembered) ? remembered : '')
+/** The remembered projects that have a chip (none left = All). Callers drop remembered ones that fail this. */
+export const resolveProjects = (remembered, chips) => asProjects(remembered).filter((p) => chips.some((c) => c.project === p))
 
 /** Parked (not done) sessions the project filter hides. */
-export const hiddenParked = (nodes, project) => (project ? nodes.filter((n) => n.parked && !n.done && n.role !== 'interface' && n.project !== project).length : 0)
+export const hiddenParked = (nodes, project) => (asProjects(project).length ? nodes.filter((n) => n.parked && !n.done && n.role !== 'interface' && !inProjects(project, n.project)).length : 0)
 
 /** "just now", "5m ago", "2h ago", "3d ago". */
 export function ago(ms, now = Date.now()) {

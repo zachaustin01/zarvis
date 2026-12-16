@@ -3,7 +3,7 @@ import { paginate, clampPage, pageOfIndex, firstRowOn, pageFlags, flagElsewhere,
 import { buildCommands, search as paletteSearch, keepHighlight, stepHighlight } from '/palette.js'
 import { ZOOMS, DEFAULT_ZOOM, zoomOf, stepZoom, trackGeom, posPct, slidePct, slideClock, cullTicks, minGap, nextAfter, countdown, isSoon, axisMarks, lanesPerPage, lanePage, NOW_PCT } from '/schedule.js'
 import { RANGES as COST_RANGES, DEFAULT_RANGE, rangeOf, stepRange, usd, tok, mixSegments, dayBars, dayLabel, share, stepIndex, modelLabel, PROVIDERS as COST_PROVIDERS, DEFAULT_PROVIDER, providerOfChoice, pricingAttribution } from '/costs.js'
-import { nextView, hideParked, ROLE_FILTERS, toggleRole, resolveRole, HARNESS_FILTERS, toggleHarness, resolveHarness, harnessOf, chipProjects, resolveProject, hiddenParked, ago, filterRows, hiddenBlocked, filterTreeByProject, cycleProject, projectHue } from '/projects.js'
+import { nextView, hideParked, ROLE_FILTERS, toggleRole, resolveRole, HARNESS_FILTERS, toggleHarness, resolveHarness, harnessOf, chipProjects, resolveProjects, toggleProject, parseProjects, hiddenParked, ago, filterRows, hiddenBlocked, filterTreeByProject, cycleProject, projectHue } from '/projects.js'
 const $ = (s) => document.querySelector(s)
 const OVERDUE_MS = 5 * 60 * 1000
 let queue = []
@@ -29,14 +29,14 @@ let filter = '' // tree search; a non-empty one also shows done sessions
 let seen = new Set()
 let first = true
 let fresh = new Set()
-let project = '' // project filter; '' = all projects (persisted)
+let projects = [] // project filter: the projects shown; [] = all projects (persisted)
 let showParked = false // Roles page: parked sessions hidden by default (the Parked view, p, lists them); persisted
 let hiddenParkedN = 0 // how many the Roles page is hiding right now
 let claims = [] // checkout claims from the server, newest write first
 let roleFilter = '' // queue role filter: '' | 'manager' | 'worker' (persisted)
 let harnessFilter = '' // queue harness filter: '' | 'claude' | 'antigravity' (persisted)
 let hideSubagents = false // queue sub-agent filter: hide Antigravity swarm/subagent sessions (persisted)
-try { project = localStorage.getItem('zarvis.project') || '' } catch { /* storage blocked */ }
+try { projects = parseProjects(localStorage.getItem('zarvis.project')) } catch { /* storage blocked */ }
 try { showParked = localStorage.getItem('zarvis.showParked') === '1' } catch { /* storage blocked */ }
 try { roleFilter = resolveRole(localStorage.getItem('zarvis.role')) } catch { /* storage blocked */ }
 try { harnessFilter = resolveHarness(localStorage.getItem('zarvis.harness')) } catch { /* storage blocked */ }
@@ -46,11 +46,15 @@ try { agyKeystrokes = localStorage.getItem('zarvis.antigravityKeystrokes') === '
 
 const ICON = { interface: '◆', manager: '▣', worker: '●', unclassified: '?' }
 const STATE_LABEL = { blocked: 'needs you', waiting_on_child: 'waiting on worker', working: 'working', idle: 'idle', unknown: 'no signal' }
-// Project filter. A remembered project with no sessions left counts as All; the interface is never filtered out.
+// Project filter: one or more projects. A remembered project with no sessions left drops out (none left = All); the
+// interface is never filtered out.
 const projectList = () => chipProjects(queue, rawTree ? flatten(rawTree) : [])
-const activeProject = () => resolveProject(project, projectList())
-const visibleQueue = () => filterRows(queue, activeProject(), roleFilter, hideSubagents, harnessFilter)
-const viewTree = () => filterTreeByProject(filterTree(rawTree, filter), activeProject())
+const activeProjects = () => resolveProjects(projects, projectList())
+/** The filter's one project, or '' when it shows all of them or several. */
+const soleProject = () => { const a = activeProjects(); return a.length === 1 ? a[0] : '' }
+const projectsWord = () => (activeProjects().length > 1 ? 'these projects' : 'this project')
+const visibleQueue = () => filterRows(queue, activeProjects(), roleFilter, hideSubagents, harnessFilter)
+const viewTree = () => filterTreeByProject(filterTree(rawTree, filter), activeProjects())
 const ifaceFirst = () => {
   const q = visibleQueue()
   return [...q.filter((r) => r.role === 'interface'), ...q.filter((r) => r.role !== 'interface')]
@@ -63,10 +67,10 @@ function claimProject(root) {
   return (sib ? sib[2] : cl.split(/[\\/]/).pop()) || ''
 }
 function visibleClaims() {
-  const cur = activeProject()
-  if (!cur) return claims
+  const cur = activeProjects()
+  if (!cur.length) return claims
   const byId = new Map((rawTree ? [...flatten(rawTree), ...(rawTree.archived || [])] : []).map((n) => [n.sessionId, n.project]))
-  return claims.filter((c) => byId.get(c.holder.sessionId) === cur || (!byId.has(c.holder.sessionId) && claimProject(c.root) === cur))
+  return claims.filter((c) => cur.includes(byId.has(c.holder.sessionId) ? byId.get(c.holder.sessionId) : claimProject(c.root)))
 }
 const ckItems = () => visibleClaims().map((c) => ({ sessionId: `ck:${c.id}`, ck: c, name: c.holder.name, role: 'checkout' }))
 const items = () => (view === 'tree' ? [...nodes, ...ckItems()] : view === 'parked' ? parkedList : ifaceFirst())
@@ -448,7 +452,7 @@ function renderParkedInner() {
           `<span class="go">ENTER ↵ OPEN · u UNPARK</span></div>`
         )
       })
-      .join('') || `<div class="empty">${activeProject() ? 'Nothing parked in this project.' : 'Nothing parked.'}</div>`
+      .join('') || `<div class="empty">${activeProjects().length ? `Nothing parked in ${projectsWord()}.` : 'Nothing parked.'}</div>`
   if (!parkedList.some((r) => r.sessionId === sel) && parkedList.length) sel = parkedList[0].sessionId
 }
 
@@ -485,11 +489,12 @@ function setView(v) {
 }
 
 let reconciled = false
-/** Once the queue and the tree have both loaded, forget a remembered project that has no chip, so it never wakes up later. */
+/** Once the queue and the tree have both loaded, forget remembered projects that have no chip, so they never wake up later. */
 function reconcileProject() {
   if (reconciled || first || !rawTree) return
   reconciled = true
-  if (project && !resolveProject(project, projectList())) setProject('')
+  const live = activeProjects()
+  if (live.length !== projects.length) setProjects(live)
 }
 
 // The tree is fetched in every view: the chip set needs it (parked sessions), so it cannot depend on the view last opened.
@@ -988,7 +993,7 @@ function renderRail(force, cap = Infinity) {
   if (!railOpen) return
   const nodes = rawTree ? [...flatten(rawTree), ...(rawTree.archived || [])] : []
   const gauges = projectGauges(queue, nodes)
-  const cur = activeProject()
+  const cur = activeProjects()
   const key = JSON.stringify([gauges.map((g) => [g.project, g.counts]), cur])
   if (key === railKey && !force && cap === Infinity) return
   railKey = key
@@ -1003,9 +1008,9 @@ function renderRail(force, cap = Infinity) {
   const { shown, more } = railGauges(gauges, room)
   for (const g of shown) {
     const el = document.createElement('div')
-    el.className = `rl-g st-${g.state}${g.project === cur ? ' on' : ''}`
+    el.className = `rl-g st-${g.state}${cur.includes(g.project) ? ' on' : ''}`
     el.dataset.p = g.project
-    el.title = `${g.project}: ${g.counts.blocked} need you, ${g.counts.working} working, ${g.counts.idle} idle, ${g.counts.parked} parked. Click to filter`
+    el.title = `${g.project}: ${g.counts.blocked} need you, ${g.counts.working} working, ${g.counts.idle} idle, ${g.counts.parked} parked. Click to filter; Shift or ⌘-click adds it to the filter or takes it out`
     const NS = 'http://www.w3.org/2000/svg'
     const svg = document.createElementNS(NS, 'svg')
     svg.setAttribute('viewBox', '0 0 40 40')
@@ -1057,7 +1062,9 @@ function renderRail(force, cap = Infinity) {
 const RAIL_LEGEND_H = 52
 $('#rail').addEventListener('click', (e) => {
   const g = e.target.closest('.rl-g')
-  if (g) setProject(activeProject() === g.dataset.p ? '' : g.dataset.p)
+  if (!g) return
+  if (multiClick(e)) return setProjects(toggleProject(activeProjects(), g.dataset.p))
+  setProject(soleProject() === g.dataset.p ? '' : g.dataset.p)
 })
 function setRail(open) {
   railOpen = open
@@ -1167,19 +1174,24 @@ function setShowParked(on) {
   else render()
 }
 
-function setProject(p) {
-  project = p
-  try { localStorage.setItem('zarvis.project', p) } catch { /* storage blocked */ }
+/** Set the project filter to these projects ([] = all). */
+function setProjects(list) {
+  projects = [...list]
+  try { localStorage.setItem('zarvis.project', JSON.stringify(projects)) } catch { /* storage blocked */ }
   renderRail()
   if (view !== 'queue' && rawTree) applyTree()
   render()
 }
+/** Filter on one project ('' = all). */
+const setProject = (p) => setProjects(p ? [p] : [])
+/** A Shift, Cmd or Ctrl click adds a project to the filter, or takes it out, instead of showing only that one. */
+const multiClick = (e) => e.shiftKey || e.metaKey || e.ctrlKey
 
 /** The project filter bar: All plus one chip per project (needs-you and working counts), shown with 2+ projects. */
 function renderBar() {
   const bar = $('#projbar')
   const list = projectList()
-  const cur = activeProject()
+  const cur = activeProjects()
   if (view === 'schedule' || view === 'costs' || (list.length < 2 && !(view === 'queue' && queue.length) && view !== 'tree')) { bar.hidden = true; bar.innerHTML = ''; return }
   bar.hidden = false
   const counts = (e) => `${e.blocked ? `<b class="nd">${e.blocked}</b>` : ''}${e.working ? `<b class="rn">${e.working}</b>` : ''}`
@@ -1188,16 +1200,16 @@ function renderBar() {
   const hiddenN = view === 'queue' ? hiddenBlocked(queue, cur, roleFilter, hideSubagents, harnessFilter) : view === 'parked' ? hiddenParked(rawTree ? [...flatten(rawTree), ...(rawTree.archived || [])] : [], cur) : 0
   const hiddenWhat = view === 'parked' ? 'parked' : 'blocked'
   const hiddenWhere = view === 'queue' && (roleFilter || hideSubagents || harnessFilter) ? 'outside the filters' : 'in other projects'
-  const hiddenSubagentsN = view === 'queue' && hideSubagents ? queue.filter((r) => r.role !== 'interface' && r.spawnedFrom && (!cur || r.project === cur) && (!roleFilter || r.role === roleFilter) && (!harnessFilter || harnessOf(r) === harnessFilter)).length : 0
+  const hiddenSubagentsN = view === 'queue' && hideSubagents ? queue.filter((r) => r.role !== 'interface' && r.spawnedFrom && (!cur.length || cur.includes(r.project)) && (!roleFilter || r.role === roleFilter) && (!harnessFilter || harnessOf(r) === harnessFilter)).length : 0
   bar.innerHTML =
-    `<span class="chip${cur ? '' : ' on'}" data-p="">All ${counts(all)}</span>` +
-    list.map((e) => `<span class="chip${e.project === cur ? ' on' : ''}" data-p="${esc(e.project)}" style="--ph:${projectHue(e.project)}">${esc(e.project)} ${counts(e)}</span>`).join('') +
+    `<span class="chip${cur.length ? '' : ' on'}" data-p="">All ${counts(all)}</span>` +
+    list.map((e) => `<span class="chip${cur.includes(e.project) ? ' on' : ''}" data-p="${esc(e.project)}" style="--ph:${projectHue(e.project)}" title="Click: only ${esc(e.project)} · Shift or ⌘-click: add it to the filter or take it out">${esc(e.project)} ${counts(e)}</span>`).join('') +
     (hiddenN ? `<span class="chip hid" data-p="" title="Show all projects">${hiddenN} ${hiddenWhat} ${hiddenWhere}</span>` : '') +
     (view === 'queue' ? ROLE_FILTERS.map((r) => `<span class="chip rl${roleFilter === r ? ' on' : ''}" data-r="${r}">${r}s <kbd>${r[0]}</kbd></span>`).join('') : '') +
     (view === 'queue' ? HARNESS_FILTERS.map((h) => `<span class="chip hr${harnessFilter === h ? ' on' : ''}" data-h="${h}" title="h cycles harness">${h}</span>`).join('') : '') +
     (view === 'queue' ? `<span class="chip sa${hideSubagents ? ' on' : ''}" data-sa="1" title="v toggles">hide sub-agents${hiddenSubagentsN ? ` (${hiddenSubagentsN})` : ''} <kbd>v</kbd></span>` : '') +
     (view === 'tree' ? `<span class="chip pv${showParked ? ' on' : ''}" data-v="parked" title="v toggles">parked ${showParked ? 'shown' : filter.trim() ? 'shown (searching)' : `hidden${hiddenParkedN ? ` (${hiddenParkedN})` : ''}`} <kbd>v</kbd></span>` : '') +
-    '<span class="ap g">g pick project · G all</span>'
+    '<span class="ap g">g pick project · ⇧-click adds · G all</span>'
 }
 $('#projbar').addEventListener('click', (e) => {
   const c = e.target.closest('.chip')
@@ -1205,7 +1217,11 @@ $('#projbar').addEventListener('click', (e) => {
   else if (c && c.dataset.sa) setHideSubagents(!hideSubagents)
   else if (c && c.dataset.h) setHarnessFilter(toggleHarness(harnessFilter, c.dataset.h))
   else if (c && c.dataset.r) setRoleFilter(toggleRole(roleFilter, c.dataset.r))
-  else if (c) { if (c.classList.contains('hid')) { if (roleFilter) setRoleFilter(''); if (harnessFilter) setHarnessFilter(''); if (hideSubagents) setHideSubagents(false) } setProject(c.dataset.p) }
+  else if (c) {
+    if (c.classList.contains('hid')) { if (roleFilter) setRoleFilter(''); if (harnessFilter) setHarnessFilter(''); if (hideSubagents) setHideSubagents(false) }
+    if (c.dataset.p && multiClick(e)) setProjects(toggleProject(activeProjects(), c.dataset.p))
+    else setProject(c.dataset.p)
+  }
 })
 
 function render() {
@@ -1227,7 +1243,7 @@ function renderInner() {
   if (!vq.length) {
     side.innerHTML = ''
     document.querySelector('.wrap').classList.remove('has-side')
-    const emptyMsg = !queue.length ? 'Nothing waiting on you.' : activeProject() ? 'Nothing in this project.' : 'Nothing matches the active filters.'
+    const emptyMsg = !queue.length ? 'Nothing waiting on you.' : activeProjects().length ? `Nothing in ${projectsWord()}.` : 'Nothing matches the active filters.'
     list.innerHTML = `<div class="empty">${emptyMsg}</div>`
     return
   }
@@ -1740,8 +1756,8 @@ function toggleSubagentsHidden() {
 /** `0` / `f x`: clear all active queue filters. */
 function clearQueueFilters() {
   if (view !== 'queue') return toast('Queue filters apply to the queue (1 / q)')
-  if (!project && !roleFilter && !harnessFilter && !hideSubagents) return toast('No active queue filters')
-  if (project) setProject('')
+  if (!projects.length && !roleFilter && !harnessFilter && !hideSubagents) return toast('No active queue filters')
+  if (projects.length) setProject('')
   if (roleFilter) setRoleFilter('')
   if (harnessFilter) setHarnessFilter('')
   if (hideSubagents) setHideSubagents(false)
@@ -1754,14 +1770,15 @@ const startFilter = () => {
   toast('Filter: c claude · a antigravity · m managers · w workers · s sub-agents · x clear', 60000)
 }
 
-const stepProject = (d) => setProject(cycleProject(projectList().map((p) => p.project), activeProject(), d))
-// g: the project picker (the palette in # mode, All first). G: All, or straight back to the project you left.
-let lastProject = ''
+const stepProject = (d) => setProject(cycleProject(projectList().map((p) => p.project), activeProjects(), d))
+// g: the project picker (the palette in # mode, All first). G: All, or straight back to the projects you left.
+let lastProjects = []
 const pickProject = () => openPalette('#')
 function toggleAllProjects() {
-  const cur = activeProject()
-  if (cur) { lastProject = cur; return setProject('') }
-  if (lastProject && projectList().some((p) => p.project === lastProject)) return setProject(lastProject)
+  const cur = activeProjects()
+  if (cur.length) { lastProjects = cur; return setProject('') }
+  const back = resolveProjects(lastProjects, projectList())
+  if (back.length) return setProjects(back)
   toast('Showing all projects · g picks one')
 }
 const startRename = () => (selRow() ? ((renaming = sel), render()) : toast('Select a session to rename'))
@@ -1928,8 +1945,8 @@ async function loadCues() {
 const withPrompts = (rows) => rows.map((r) => (promptText[r.sessionId] ? { ...r, prompt: promptText[r.sessionId].prompt, reply: promptText[r.sessionId].reply } : r))
 
 const activePaletteCues = () => {
-  const p = (selRow()?.project || activeProject() || '').toLowerCase()
-  return cuesList.filter((c) => !c.project || !p || c.project.toLowerCase() === p)
+  const ps = (selRow()?.project ? [selRow().project] : activeProjects()).map((p) => p.toLowerCase())
+  return cuesList.filter((c) => !c.project || !ps.length || ps.includes(c.project.toLowerCase()))
 }
 const paletteEntries = () => paletteSearch(palette.q, withPrompts(paletteSessions()), buildCommands(projectList().map((p) => p.project), activePaletteCues()), { stateLabel: (r) => STATE_LABEL[r.state] || r.state, schedules: schedList })
 
@@ -1970,7 +1987,7 @@ function renderPalette(force) {
         if (e.type === 'command' && palette.q.startsWith('#')) {
           const p = e.ref.id === 'project-all' ? null : projectList().find((x) => x.project === e.ref.id.slice(8))
           const counts = p ? [p.blocked ? `<b class="nd">${p.blocked} need</b>` : '', p.working ? `<b class="rn">${p.working} run</b>` : ''].filter(Boolean).join(' · ') : ''
-          const here = (e.ref.id === 'project-all' ? !activeProject() : activeProject() === e.ref.id.slice(8)) ? '<span class="pk2">current</span>' : ''
+          const here = (e.ref.id === 'project-all' ? !activeProjects().length : activeProjects().includes(e.ref.id.slice(8))) ? `<span class="pk2">${activeProjects().length > 1 ? 'selected' : 'current'}</span>` : ''
           return `<div class="pl prj${cur}" role="option" id="pl${i}" data-i="${i}" aria-selected="${!!cur}"><span class="pt">${e.ref.id === 'project-all' ? '◎ all' : '▣ project'}</span><span class="pn">${markName(e.label, e.idx)}</span><span class="ps">${counts}</span>${here}</div>`
         }
         if (e.type === 'command') return `<div class="pl cmd${cur}" role="option" id="pl${i}" data-i="${i}" aria-selected="${!!cur}"><span class="pt">${esc(e.ref.group)}</span><span class="pn">${markName(e.label, e.idx)}</span>${e.ref.key ? `<span class="pk2">${e.ref.key.split(' ').map((k) => `<kbd>${esc(k)}</kbd>`).join(' ')}</span>` : ''}</div>`
@@ -1989,8 +2006,8 @@ function openPalette(prefix = '') {
   $('#ovHelp').classList.remove('on')
   palette = { q: prefix, key: '', idx: 0, sig: '', entries: [], back: document.activeElement }
   $('#palIn').value = prefix
-  if (prefix === '#') { // the project picker starts on the current project
-    const cur = activeProject()
+  if (prefix === '#') { // the project picker starts on the current project (the first, with several)
+    const cur = activeProjects()[0]
     palette.key = cur ? `c:project:${cur}` : 'c:project-all'
   }
   $('#ovPal').classList.add('on')
@@ -2018,16 +2035,27 @@ function jumpToSession(id) {
       if (roleFilter) setRoleFilter('')
       if (!visible() && harnessFilter) setHarnessFilter('')
       if (!visible() && hideSubagents) setHideSubagents(false)
-      if (!visible() && project) setProject('')
+      if (!visible() && projects.length) setProject('')
       if (!visible() && !queue.some((x) => x.sessionId === id)) setView(row?.parked ? 'parked' : 'tree')
     } else {
       if (filter) { filter = ''; $('#flt').value = ''; if (rawTree) applyTree() }
-      if (project) setProject('')
+      if (projects.length) setProject('')
       if (!visible()) setView(row?.parked ? 'parked' : queue.some((x) => x.sessionId === id) ? 'queue' : 'tree')
     }
   }
   sel = id
   render()
+}
+
+/** Shift+Enter or a Shift / Cmd / Ctrl click on a project in the palette adds it to the filter or takes it out, and keeps the palette open to pick more. */
+function togglePaletteProject(i) {
+  const e = palette?.entries[i]
+  if (e?.type !== 'command' || !e.ref.id.startsWith('project:')) return false
+  const name = e.ref.id.slice(8)
+  setProjects(toggleProject(activeProjects(), name))
+  toast(activeProjects().length ? `Projects: ${activeProjects().join(', ')}` : 'Showing all projects')
+  renderPalette(true)
+  return true
 }
 
 function runPalette(i) {
@@ -2064,12 +2092,12 @@ $('#palIn').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { e.preventDefault(); closePalette() }
   else if (e.key === 'ArrowDown' || (e.ctrlKey && (e.key === 'n' || e.key === 'N'))) move(1)
   else if (e.key === 'ArrowUp' || (e.ctrlKey && (e.key === 'p' || e.key === 'P'))) move(-1)
-  else if (e.key === 'Enter') { e.preventDefault(); runPalette(palette.idx) }
+  else if (e.key === 'Enter') { e.preventDefault(); if (!(e.shiftKey && togglePaletteProject(palette.idx))) runPalette(palette.idx) }
   else if (e.key === 'Tab') e.preventDefault() // focus stays in the input
 })
 $('#palIn').addEventListener('blur', () => { if (palette) setTimeout(() => palette && $('#palIn').focus(), 0) }) // trap focus
 $('#palList').addEventListener('mousedown', (e) => e.preventDefault()) // a click must not blur the input
-$('#palList').addEventListener('click', (e) => { const r = e.target.closest('.pl'); if (r) runPalette(Number(r.dataset.i)) })
+$('#palList').addEventListener('click', (e) => { const r = e.target.closest('.pl'); if (r && !(multiClick(e) && togglePaletteProject(Number(r.dataset.i)))) runPalette(Number(r.dataset.i)) })
 $('#palList').addEventListener('mousemove', (e) => {
   const r = e.target.closest('.pl')
   if (!r || !palette || Number(r.dataset.i) === palette.idx) return

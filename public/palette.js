@@ -163,7 +163,7 @@ export const COMMANDS = [
   { id: 'view-prev', group: 'View', label: 'Previous view', key: 'Shift+Tab', words: 'cycle back' },
   { id: 'search', group: 'View', label: 'Search Roles or Parked', key: '/', words: 'find filter' },
   { id: 'project-pick', group: 'Filter', label: 'Pick a project filter', key: 'g', words: 'project filter jump choose' },
-  { id: 'project-toggle', group: 'Filter', label: 'Project: All, or back to the last project', key: 'G', words: 'project filter clear all back' },
+  { id: 'project-toggle', group: 'Filter', label: 'Project: All, or back to the last projects', key: 'G', words: 'project filter clear all back' },
   { id: 'project-next', group: 'Filter', label: 'Next project filter (A to Z)', key: '', words: 'project cycle' },
   { id: 'project-prev', group: 'Filter', label: 'Previous project filter (Z to A)', key: '', words: 'project cycle' },
   { id: 'project-all', group: 'Filter', label: 'Project: All', key: '', words: 'clear every all projects' },

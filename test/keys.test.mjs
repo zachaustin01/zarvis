@@ -36,7 +36,7 @@ test('v toggles hiding sub-agents in the queue: default shown, remembered, block
   const [app, html, readme] = await Promise.all([read('public/app.js'), read('public/index.html'), read('README.md')])
   assert.match(app, /let hideSubagents = false/)
   assert.match(app, /localStorage\.setItem\('zarvis\.hideSubagents'/)
-  assert.match(app, /filterRows\(queue, activeProject\(\), roleFilter, hideSubagents, harnessFilter\)/)
+  assert.match(app, /filterRows\(queue, activeProjects\(\), roleFilter, hideSubagents, harnessFilter\)/)
   assert.match(app, /hiddenBlocked\(queue, cur, roleFilter, hideSubagents, harnessFilter\)/)
   assert.match(app, /e\.key === 'v' && view === 'queue'/)
   assert.match(sheet(html), /<kbd>v<\/kbd><\/span><span class="kd">Visibility toggle — Queue: show\/hide sub-agents/)

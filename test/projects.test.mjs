@@ -48,7 +48,7 @@ test('projectHue is stable and in range', () => {
   assert.ok(projectHue('x') >= 0 && projectHue('x') < 360)
 })
 
-import { liveProjectNames, chipProjects, resolveProject, hiddenParked, ago } from '../public/projects.js'
+import { liveProjectNames, chipProjects, resolveProjects, hiddenParked, ago } from '../public/projects.js'
 
 test('chip set is the same before and after the tree loads, and a stale remembered project stays All', () => {
   const queue = [row('zarvis', 'blocked'), row('ais', 'working'), row('brain', 'working', { role: 'interface' })]
@@ -64,10 +64,10 @@ test('chip set is the same before and after the tree loads, and a stale remember
   assert.deepEqual(before.map((c) => c.project), ['ais', 'zarvis'])
   assert.deepEqual(after.map((c) => c.project), ['ais', 'zarvis'])
   // The repro: 'scratch-notes' remembered, no chip: All before and after the tree is opened.
-  assert.equal(resolveProject('scratch-notes', before), '')
-  assert.equal(resolveProject('scratch-notes', after), '')
-  assert.equal(resolveProject('zarvis', after), 'zarvis')
-  assert.equal(resolveProject('', after), '')
+  assert.deepEqual(resolveProjects('scratch-notes', before), [])
+  assert.deepEqual(resolveProjects('scratch-notes', after), [])
+  assert.deepEqual(resolveProjects('zarvis', after), ['zarvis'])
+  assert.deepEqual(resolveProjects('', after), [])
 })
 
 test('a project with only parked or archived sessions has no chip; a live one keeps it; a remembered filter on it resets', () => {
@@ -82,9 +82,9 @@ test('a project with only parked or archived sessions has no chip; a live one ke
   // an archived or done node never keeps a project alive
   assert.deepEqual(chipProjects([], [row('a', 'idle', { archived: true }), row('b', 'idle', { done: true })]), [])
   // the exact report: scratch was remembered, its only session got parked/archived -> its chip vanishes -> All
-  assert.equal(resolveProject('scratch', chipProjects(queue, parkedOnly)), '')
+  assert.deepEqual(resolveProjects('scratch', chipProjects(queue, parkedOnly)), [])
   // started again (a live row), the chip is back
-  assert.equal(resolveProject('scratch', chipProjects([...queue, row('scratch', 'working')], parkedOnly)), 'scratch')
+  assert.deepEqual(resolveProjects('scratch', chipProjects([...queue, row('scratch', 'working')], parkedOnly)), ['scratch'])
 })
 
 test('liveProjectNames: queue rows that are not parked, plus live tree nodes; never the interface', () => {
@@ -205,4 +205,42 @@ test('the project filter applies to archived parked sessions too', () => {
   const t = { interface: [], managers: [], orphans: [], unclassified: [], archived: [row('a', 'unknown'), row('b', 'unknown')] }
   assert.deepEqual(filterTreeByProject(t, 'b').archived.map((n) => n.project), ['b'])
   assert.equal(filterTreeByProject(t, '').archived.length, 2)
+})
+
+import { asProjects, inProjects, toggleProject, parseProjects } from '../public/projects.js'
+
+test('multi-project filter: rows, tree, hidden counts and cycling take a list of projects', () => {
+  const rs = [row('a', 'blocked'), row('b', 'working'), row('c', 'blocked'), row('x', 'idle', { role: 'interface' })]
+  assert.deepEqual(filterRows(rs, ['a', 'b']).map((r) => r.project), ['a', 'b', 'x'])
+  assert.deepEqual(filterRows(rs, []).map((r) => r.project), ['a', 'b', 'c', 'x'])
+  assert.equal(hiddenBlocked(rs, ['a', 'b']), 1)
+  assert.equal(hiddenBlocked(rs, []), 0)
+  const w = (project) => ({ project, role: 'worker' })
+  const t = { interface: [], managers: [{ project: 'a', children: [w('b'), w('c')] }, { project: 'c', children: [w('c')] }], orphans: [w('a'), w('c')], unclassified: [], archived: [w('b'), w('c')] }
+  const f = filterTreeByProject(t, ['a', 'b'])
+  assert.deepEqual(f.managers.map((m) => [m.project, m.children.map((c) => c.project)]), [['a', ['b', 'c']]])
+  assert.deepEqual(f.orphans.map((n) => n.project), ['a'])
+  assert.deepEqual(f.archived.map((n) => n.project), ['b'])
+  const parked = [{ project: 'a', parked: {} }, { project: 'b', parked: {} }, { project: 'c', parked: {} }]
+  assert.equal(hiddenParked(parked, ['a', 'b']), 1)
+  // several selected cycles as if All; one selected cycles from it
+  assert.equal(cycleProject(['a', 'b', 'c'], ['a', 'b']), 'a')
+  assert.equal(cycleProject(['a', 'b', 'c'], ['b']), 'c')
+})
+
+test('multi-project filter helpers: normalise, toggle, parse the stored value, resolve stale names', () => {
+  assert.deepEqual(asProjects(''), [])
+  assert.deepEqual(asProjects('a'), ['a'])
+  assert.deepEqual(asProjects(['a', '', 'b']), ['a', 'b'])
+  assert.ok(inProjects([], 'z') && inProjects(['z'], 'z') && !inProjects(['a'], 'z'))
+  assert.deepEqual(toggleProject([], 'b'), ['b'])
+  assert.deepEqual(toggleProject(['b'], 'a'), ['a', 'b'])
+  assert.deepEqual(toggleProject(['a', 'b'], 'a'), ['b'])
+  assert.deepEqual(toggleProject('b', 'b'), [])
+  assert.deepEqual(parseProjects(null), [])
+  assert.deepEqual(parseProjects('zarvis'), ['zarvis']) // what the one-project filter stored
+  assert.deepEqual(parseProjects('["a","b","a",3]'), ['a', 'b'])
+  assert.deepEqual(parseProjects('[broken'), [])
+  const chips = [{ project: 'a' }, { project: 'b' }]
+  assert.deepEqual(resolveProjects(['a', 'gone', 'b'], chips), ['a', 'b'])
 })
