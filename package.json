@@ -14,6 +14,7 @@
     "park": "node scripts/park.mjs",
     "role": "node scripts/role.mjs",
     "claims": "node scripts/claims.mjs",
+    "resource": "node scripts/resource.mjs",
     "roster": "node scripts/roster.mjs",
     "event": "node scripts/event.mjs",
     "link": "node scripts/link.mjs",

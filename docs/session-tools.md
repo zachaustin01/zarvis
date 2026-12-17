@@ -1,4 +1,4 @@
-# Session tools: links, schedule, costs, claims, events
+# Session tools: links, schedule, costs, claims, resource locks, events
 
 [← README](../README.md)
 
@@ -180,8 +180,78 @@ real path), written atomically; a new claim is created exclusively, so two sessi
 sharers, last write, live/stale); `GET /api/claims`, `GET /api/queue`, `GET /api/tree`, `npm run claims -- list [--json]`, and `~/.zarvis/roster.md` also surface cached read-only git workspace telemetry (`conflict`/`rebasing` — rebasing only while `rebase-merge/` or `rebase-apply/` exists, not for a leftover `REBASE_HEAD` —, dirty counts, ahead/no-upstream, or `clean`) refreshed every 20s via `git --no-optional-locks status --porcelain=v2 --branch` (off with `ZARVIS_GIT_STATUS=0` or `"gitStatus": false` in `~/.zarvis/state.json`). `npm run park -- done` and `done-children` refuse when a target worker holds a live/recent claim on a dirty worktree unless `--force` is passed; `npm run park -- park` prints a non-fatal stderr warning when a held worktree is dirty or has unpushed commits. The dashboard
 puts a `⛓ LABEL` chip on the holder's rows (`⇄` on a sharer's) and lists checkouts at the top of the Roles view. Checkout cards are selectable like session rows (`j`/`k`, click); `Enter` or a double-click opens the holder in the Claude desktop app, and a holder with no app session (a terminal session) only shows a notice and its card is not marked as openable.
 
+**Shared outside resources** (a deploy environment, a shared service) are not checkouts: see
+[Resource locks](#resource-locks).
+
 **Upgrading.** The guard is two new hook entries (a second `PreToolUse` and `PostToolUse`, each with
 `"timeout": 5`, running beside the existing ones). Re-run `npm run setup` and restart open sessions to pick them up.
+
+## Resource locks
+
+Checkout claims cover files. Sessions also share things outside any checkout: a deploy environment,
+a shared service instance, a test fixture, where whoever writes last wins. A **resource lock** gives
+one session at a time a named key, with a queue behind it, instead of a hand-kept queue in a notes
+file. It is additive: checkout claims work exactly as before.
+
+```bash
+npm run resource -- request <key> --by <sessionId> [--wait [--timeout <sec>]] [--dry-run] [--json]
+npm run resource -- release <key> --by <sessionId> [--dry-run] [--json]   # the holder releases; a waiter leaves the queue
+npm run resource -- status <key> [--by <sessionId>] [--json]               # holder, queue, and your place in it
+npm run resource -- list [--json]
+```
+
+**Keys** are free text, 1 to 100 characters of letters, digits and `. _ : / @ -`, starting with a
+letter or digit, and case-insensitive (stored lower-case): `staging:api`, `qa/db@eu-1`. Nothing about
+the resource itself is assumed.
+
+**Queueing.** `request` on a free key makes you holder. On a held key you get a queue position, not a
+refusal (exit 0; `--json` says `"action": "queued"` and the `position`); asking again keeps your
+place. When the holder releases, the first live session in the queue becomes holder, gets a
+`resource_ready` notification in the dashboard's notification center, and a ticker line. `--wait`
+polls every 2 s until you hold it (exit 3 if `--timeout` runs out first). A holder or waiter whose
+process is gone, or that wrote nothing for 8 hours, is skipped, the same rule as a checkout holder;
+when a holder dies with someone waiting, the head of the queue is notified that it is free and takes
+it on its next `request` (a newcomer queues behind it rather than jumping in).
+
+**Atomic.** Each key is one file, `~/.zarvis/resources/<id>.json` (id = first 16 hex of the sha1 of
+the key), changed only under a per-key lock file created exclusively (`<id>.json.lock`), and written
+by temp file + rename. Two requests at once cannot both win, and no queue entry is lost. The lock is
+held only for a few file operations, never while a check runs; one left behind by a crashed writer is
+broken after 10 s.
+
+**Verification checks.** A project can confirm that the resource really is in the expected state
+rather than trusting the session's word. Checks are configured only in `~/.zarvis/resources.json`,
+never from a file in a repository:
+
+```json
+{
+  "checks": [
+    { "match": "staging:*", "command": ["~/bin/check-staging", "--quiet"], "on": ["claim", "release"], "timeoutSec": 30 }
+  ]
+}
+```
+
+- `match`: a key pattern; `*` matches anything (including `:`). The first matching entry applies.
+- `command`: an argv array; the first word is an absolute path (or starts with `~/`). It runs with no
+  shell, in your home directory, as `command... <claim|release> <key>`, with `ZARVIS_RESOURCE_KEY`,
+  `ZARVIS_RESOURCE_ACTION` and `ZARVIS_RESOURCE_SESSION` set. The key is never interpolated into a
+  shell line.
+- `on`: `claim`, `release` or both (default both). `timeoutSec`: 1 to 600 (default 30); a check that
+  runs over is killed and counts as failed.
+- Exit 0 passes. Anything else fails, and the action is refused with the check's last lines of
+  output: a failed claim check leaves you not holding it (the next waiter is promoted), a failed
+  release check leaves you still holding it. An invalid `resources.json` refuses every request rather
+  than silently skipping a check.
+
+While a claim check runs, the key is reserved for you (holder status `granted`), so nobody else can
+take it in the meantime. A waiter promoted by someone else's release is `granted` too when a claim
+check applies: its notification asks it to run `request` again, which runs the check and confirms it.
+With no check, promotion makes it holder outright.
+
+**Where you see them.** `~/.zarvis/roster.md` has a *Resources* section (key, holder, status, queue in
+order); `GET /api/claims` and `GET /api/queue` (and the live stream) carry `resources` beside `claims`,
+and `GET /api/resources` has them alone. The Roles view lists them under Checkouts, and session rows
+carry `🔒 key` (holder) or `⏳ key #2` (waiting).
 
 ## Pushing events
 

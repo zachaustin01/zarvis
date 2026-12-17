@@ -26,6 +26,7 @@ import { appVersion } from './lib/version.mjs'
 import { roleRegistry } from './lib/registry.mjs'
 import { readState, setOverlay, setRole, parkSession, unparkSession, setDone } from './lib/state.mjs'
 import { readClaims, claimView, realDeps, psLstart } from './lib/claims.mjs'
+import { resourceViews, freeNotifications } from './lib/resources.mjs'
 import { readEvents, appendEvent, buildEvent, scmTransitionEvent } from './lib/events.mjs'
 import { visibleRows, lifecycleOf, hideDone, archivedParked, resumedParks, isWakeReady } from './lib/lifecycle.mjs'
 import { readTags, resolveProject } from './lib/project-tags.mjs'
@@ -312,6 +313,16 @@ async function currentClaims(snapshot) {
   return withHolderLinks(views, records, deleted)
 }
 
+// --- resource locks: read-only here; the resource CLI writes them ---
+/** Every resource someone live holds or waits for, with the app's current names for holder and waiters. */
+async function currentResources(snapshot) {
+  const { records, state } = snapshot ?? (await readDesktopAndState())
+  const names = {}
+  for (const r of records) if (r.cliSessionId && r.title) names[r.cliSessionId] = r.title
+  for (const [id, o] of Object.entries(state.overlays)) if (o?.name) names[id] = o.name
+  return resourceViews(ZARVIS_HOME, Date.now(), claimProbes, names)
+}
+
 const EVENTS_SHOWN = 30 // pushed events sent to the browser (it keeps up to 40 and scrolls through them)
 
 /** The newest pushed events (oldest first), each with the display name of its session when that is known. */
@@ -487,7 +498,7 @@ const ROSTER_FILE = path.join(ZARVIS_HOME, 'roster.md')
 let lastRoster = ''
 async function writeRoster() {
   const snap = await readWorldSnapshot()
-  const text = renderRoster(hideDone(await currentTree(snap)), await currentClaims(snap))
+  const text = renderRoster(hideDone(await currentTree(snap)), await currentClaims(snap), Date.now(), await currentResources(snap))
   if (text === lastRoster) return
   await fsp.mkdir(ZARVIS_HOME, { recursive: true })
   const tmp = `${ROSTER_FILE}.${process.pid}.tmp`
@@ -579,6 +590,7 @@ let lastQueue = []
 let lastAllRows = null
 let lastHook = { status: 'absent', lastAt: 0 }
 let lastClaims = []
+let lastResources = []
 let lastEvents = []
 let lastVersion = ''
 let lastUnreadNotifications = 0
@@ -588,12 +600,13 @@ const payload = () => ({
   queue: lastQueue,
   hook: lastHook,
   claims: lastClaims,
+  resources: lastResources,
   events: lastEvents,
   version: lastVersion,
   unreadNotifications: lastUnreadNotifications,
   newestNotificationId: lastNewestNotificationId,
 })
-const currentSig = () => JSON.stringify([lastQueue.map(({ waitMs, ...r }) => r), lastHook, lastClaims, lastEvents, lastVersion, lastUnreadNotifications, lastNewestNotificationId])
+const currentSig = () => JSON.stringify([lastQueue.map(({ waitMs, ...r }) => r), lastHook, lastClaims, lastResources, lastEvents, lastVersion, lastUnreadNotifications, lastNewestNotificationId])
 function syncNotificationMeta(list) {
   lastUnreadNotifications = unreadCount(list)
   lastNewestNotificationId = list[0]?.id || ''
@@ -619,20 +632,25 @@ async function tick() {
   try {
     const snap = await readWorldSnapshot()
     await unparkResumed(snap).catch((e) => console.error('auto-unpark failed:', e.message))
-    const [rows, version, claims, events, currentNotifs] = await Promise.all([
+    const [rows, version, claims, resources, events, currentNotifs] = await Promise.all([
       allRows(snap),
       appVersion(PUBLIC),
       currentClaims(snap),
+      currentResources(snap),
       currentEvents(snap),
       readNotifications(ZARVIS_HOME),
     ])
     const now = Date.now()
-    const candidates = diffActionableNotifications({
-      prevRows: lastAllRows,
-      nextRows: rows,
-      now,
-      blockedAfterSec: notifyBlockedAfterSec(snap.state),
-    })
+    const candidates = [
+      ...diffActionableNotifications({
+        prevRows: lastAllRows,
+        nextRows: rows,
+        now,
+        blockedAfterSec: notifyBlockedAfterSec(snap.state),
+      }),
+      // A resource whose holder is gone while someone waits: tell the head of the queue it may take it.
+      ...freeNotifications(resources, now),
+    ]
     let notifs = currentNotifs
     if (candidates.length) {
       const res = await appendNotifications(ZARVIS_HOME, candidates, { now }).catch(() => null)
@@ -648,6 +666,7 @@ async function tick() {
     lastVersion = version
     lastHook = hookStatus([...snap.markers, ...snap.working])
     lastClaims = claims
+    lastResources = resources
     lastEvents = events
     syncNotificationMeta(notifs)
     pushIfChanged()
@@ -795,7 +814,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && url.pathname === '/api/costs') return send(res, 200, await costs(normalizeRange(url.searchParams.get('range')), url.searchParams.get('project') || '', normalizeProvider(url.searchParams.get('provider'))))
     if (req.method === 'GET' && url.pathname === '/api/version') return send(res, 200, { version: await appVersion(PUBLIC) })
-    if (req.method === 'GET' && url.pathname === '/api/claims') return send(res, 200, { now: Date.now(), claims: await currentClaims() })
+    if (req.method === 'GET' && url.pathname === '/api/claims') return send(res, 200, { now: Date.now(), claims: await currentClaims(), resources: await currentResources() })
+    if (req.method === 'GET' && url.pathname === '/api/resources') return send(res, 200, { now: Date.now(), resources: await currentResources() })
     if (req.method === 'GET' && url.pathname === '/api/notifications') {
       const notifications = await readNotifications(ZARVIS_HOME)
       syncNotificationMeta(notifications)

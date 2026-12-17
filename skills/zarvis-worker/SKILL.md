@@ -93,6 +93,18 @@ you cannot proceed.
   `checkout`, `reset`, `merge`, `pull`, `rebase`). Zarvis stops and asks the user when it would touch
   another session's work.
 
+## Shared outside resources
+
+A deploy environment, shared service or test fixture that only one session may use at a time is a
+**resource lock**, not a notes file or a message thread. Before using one, take it:
+`node "{{ZARVIS_DIR}}/scripts/resource.mjs" request <key> --by <your session id>` (a key such as
+`staging:api`). If another session holds it you get a queue position; add `--wait` (optionally
+`--timeout <sec>`) to wait for your turn, or check later with `status <key> --by <your session id>`.
+When you reach the front you become holder and get a Zarvis notification; if a check is configured,
+run `request` again to pass it. Release it the moment you are done:
+`node "{{ZARVIS_DIR}}/scripts/resource.mjs" release <key> --by <your session id>`. A refusal names the
+failed check; do not use the resource until a `request` succeeds.
+
 ## Milestones
 
 Log a push or PR to the Zarvis ticker with
@@ -137,4 +149,4 @@ history at the higher cache-write price. Multi-day review or debug workers kept 
 - Push, merge or open a PR unless the brief says to.
 - Start sub-workers or managers.
 - Take over a blocked permission prompt; leave it for the user.
-- Write to `~/.zarvis/` or Claude's own files, except through the claims, event and park CLIs above (self-park or self-done only, after user review, plus your own finished subagents if you spawned any).
+- Write to `~/.zarvis/` or Claude's own files, except through the claims, resource, event and park CLIs above (self-park or self-done only, after user review, plus your own finished subagents if you spawned any).
