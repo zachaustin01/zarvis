@@ -354,3 +354,25 @@ test('notification center: Shift+N, bell button, outside #list, palette command,
   assert.match(palette, /id: 'notifications'/)
   assert.match(readme, /`N` \(Shift\+N\) open\/close the Notification Center/)
 })
+
+test('l switches the queue between three lanes and the single list: remembered, chip, palette, paged per lane, documented', async () => {
+  const [app, html, css, pal, readme] = await Promise.all([read('public/app.js'), read('public/index.html'), read('public/app.css'), read('public/palette.js'), read('README.md')])
+  assert.match(app, /let lanesOn = false/)
+  assert.match(app, /lanesOn = parseLanes\(localStorage\.getItem\('zarvis\.lanes'\)\)/)
+  assert.match(app, /localStorage\.setItem\('zarvis\.lanes'/)
+  assert.match(app, /e\.key === 'l'\) \{ e\.preventDefault\(\); toggleLanesKey\(\) \}/)
+  assert.match(app, /'queue-lanes': toggleLanesKey/)
+  assert.match(pal, /id: 'queue-lanes', group: 'Screen'[^\n]*key: 'l'/)
+  assert.match(app, /data-ln="1"/) // the chip in the filter bar
+  assert.match(app, /else if \(c && c\.dataset\.ln\) toggleLanesKey\(\)/)
+  // Lanes take the same filtered rows as the list, in the same j/k order they are drawn in.
+  assert.match(app, /useLanes\(\) \? splitLanes\(rest, sectionOf\)\.flat\(\) : rest/)
+  assert.match(app, /if \(useLanes\(\)\) list\.innerHTML = sharedWarnHtml\(rest\) \+ lanesHtml\(rest, now\)/)
+  assert.match(app, /if \(view === 'queue' && \$\('#list > \.lanes'\)\) return paginateLanes\(\)/)
+  assert.match(app, /laneElsewhere\(laneInfo\.pages, laneUrgency\(\), page\)/)
+  assert.match(app, /hopLane\(laneInfo\.ids, laneSlices\(laneInfo\.pages, page\), sel, dir\)/)
+  assert.match(css, /\.lanes\{display:grid;grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/)
+  assert.doesNotMatch(css.slice(css.indexOf('Queue lanes (l)')), /animation/)
+  assert.match(sheet(html), /<kbd>l<\/kbd><\/span><span class="kd">Queue lanes/)
+  assert.match(readme, /`l` queue lanes/)
+})

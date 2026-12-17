@@ -4,6 +4,7 @@ import { buildCommands, search as paletteSearch, keepHighlight, stepHighlight } 
 import { ZOOMS, DEFAULT_ZOOM, zoomOf, stepZoom, trackGeom, posPct, slidePct, slideClock, cullTicks, minGap, nextAfter, countdown, isSoon, axisMarks, lanesPerPage, lanePage, NOW_PCT } from '/schedule.js'
 import { RANGES as COST_RANGES, DEFAULT_RANGE, rangeOf, stepRange, usd, tok, mixSegments, dayBars, dayLabel, share, stepIndex, modelLabel, PROVIDERS as COST_PROVIDERS, DEFAULT_PROVIDER, providerOfChoice, pricingAttribution } from '/costs.js'
 import { nextView, hideParked, ROLE_FILTERS, toggleRole, resolveRole, HARNESS_FILTERS, toggleHarness, resolveHarness, harnessOf, chipProjects, resolveProjects, toggleProject, parseProjects, hiddenParked, ago, filterRows, hiddenBlocked, filterTreeByProject, cycleProject, projectHue } from '/projects.js'
+import { LANES, splitLanes, parseLanes, lanesActive, lanePageCount, laneSlices, lanePageFor, laneElsewhere, firstLaneRow, hopLane } from '/lanes.js'
 const $ = (s) => document.querySelector(s)
 const OVERDUE_MS = 5 * 60 * 1000
 let queue = []
@@ -36,11 +37,13 @@ let claims = [] // checkout claims from the server, newest write first
 let roleFilter = '' // queue role filter: '' | 'manager' | 'worker' (persisted)
 let harnessFilter = '' // queue harness filter: '' | 'claude' | 'antigravity' (persisted)
 let hideSubagents = false // queue sub-agent filter: hide Antigravity swarm/subagent sessions (persisted)
+let lanesOn = false // queue layout: three lanes (needs you / working / idle) instead of the single list (persisted; l toggles)
 try { projects = parseProjects(localStorage.getItem('zarvis.project')) } catch { /* storage blocked */ }
 try { showParked = localStorage.getItem('zarvis.showParked') === '1' } catch { /* storage blocked */ }
 try { roleFilter = resolveRole(localStorage.getItem('zarvis.role')) } catch { /* storage blocked */ }
 try { harnessFilter = resolveHarness(localStorage.getItem('zarvis.harness')) } catch { /* storage blocked */ }
 try { hideSubagents = localStorage.getItem('zarvis.hideSubagents') === '1' } catch { /* storage blocked */ }
+try { lanesOn = parseLanes(localStorage.getItem('zarvis.lanes')) } catch { /* storage blocked */ }
 let agyKeystrokes = false
 try { agyKeystrokes = localStorage.getItem('zarvis.antigravityKeystrokes') === '1' } catch { /* storage blocked */ }
 
@@ -55,9 +58,23 @@ const soleProject = () => { const a = activeProjects(); return a.length === 1 ? 
 const projectsWord = () => (activeProjects().length > 1 ? 'these projects' : 'this project')
 const visibleQueue = () => filterRows(queue, activeProjects(), roleFilter, hideSubagents, harnessFilter)
 const viewTree = () => filterTreeByProject(filterTree(rawTree, filter), activeProjects())
+/**
+ * Whether the queue is drawn as three lanes right now: chosen with `l`, and the window has room for them beside the
+ * rail and the interface panel. A narrow window falls back to the single list.
+ */
+const useLanes = () =>
+  lanesActive({
+    on: lanesOn,
+    view,
+    width: innerWidth,
+    rail: railOpen && innerWidth >= 1100 ? 176 : 0,
+    side: visibleQueue().some((r) => r.role === 'interface') ? 320 : 0,
+  })
+/** The queue in j/k order: interface sessions first, then the list (or lane by lane, left to right). */
 const ifaceFirst = () => {
   const q = visibleQueue()
-  return [...q.filter((r) => r.role === 'interface'), ...q.filter((r) => r.role !== 'interface')]
+  const rest = q.filter((r) => r.role !== 'interface')
+  return [...q.filter((r) => r.role === 'interface'), ...(useLanes() ? splitLanes(rest, sectionOf).flat() : rest)]
 }
 // The Roles view's checkout cards are selectable like session rows (id `ck:<claim id>`); Enter opens the holder.
 function claimProject(root) {
@@ -1073,6 +1090,7 @@ function setRail(open) {
   document.body.classList.toggle('rail-on', open)
   railKey = ''
   renderRail()
+  if (view === 'queue' && lanesOn) render() // the rail's room decides whether the lanes fit
 }
 
 /** The header arc reactor: only touches the DOM when what it shows changes. */
@@ -1190,6 +1208,7 @@ const multiClick = (e) => e.shiftKey || e.metaKey || e.ctrlKey
 
 /** The project filter bar: All plus one chip per project (needs-you and working counts), shown with 2+ projects. */
 function renderBar() {
+  document.body.classList.toggle('lanes-on', view === 'queue' && useLanes()) // widens the page for the lanes; every view draws the bar first
   const bar = $('#projbar')
   const list = projectList()
   const cur = activeProjects()
@@ -1209,12 +1228,14 @@ function renderBar() {
     (view === 'queue' ? ROLE_FILTERS.map((r) => `<span class="chip rl${roleFilter === r ? ' on' : ''}" data-r="${r}">${r}s <kbd>${r[0]}</kbd></span>`).join('') : '') +
     (view === 'queue' ? HARNESS_FILTERS.map((h) => `<span class="chip hr${harnessFilter === h ? ' on' : ''}" data-h="${h}" title="h cycles harness">${h}</span>`).join('') : '') +
     (view === 'queue' ? `<span class="chip sa${hideSubagents ? ' on' : ''}" data-sa="1" title="v toggles">hide sub-agents${hiddenSubagentsN ? ` (${hiddenSubagentsN})` : ''} <kbd>v</kbd></span>` : '') +
+    (view === 'queue' ? `<span class="chip ln${lanesOn ? ' on' : ''}" data-ln="1" title="l switches between three lanes and the single list${lanesOn && !useLanes() ? ' · the window is too narrow for lanes, so the list shows' : ''}">lanes${lanesOn && !useLanes() ? ' (too narrow)' : ''} <kbd>l</kbd></span>` : '') +
     (view === 'tree' ? `<span class="chip pv${showParked ? ' on' : ''}" data-v="parked" title="v toggles">parked ${showParked ? 'shown' : filter.trim() ? 'shown (searching)' : `hidden${hiddenParkedN ? ` (${hiddenParkedN})` : ''}`} <kbd>v</kbd></span>` : '') +
     '<span class="ap g">g pick project · ⇧-click adds · G all</span>'
 }
 $('#projbar').addEventListener('click', (e) => {
   const c = e.target.closest('.chip')
   if (c && c.dataset.v) setShowParked(!showParked)
+  else if (c && c.dataset.ln) toggleLanesKey()
   else if (c && c.dataset.sa) setHideSubagents(!hideSubagents)
   else if (c && c.dataset.h) setHarnessFilter(toggleHarness(harnessFilter, c.dataset.h))
   else if (c && c.dataset.r) setRoleFilter(toggleRole(roleFilter, c.dataset.r))
@@ -1254,17 +1275,42 @@ function renderInner() {
   const rest = vq.filter((r) => r.role !== 'interface')
   document.querySelector('.wrap').classList.toggle('has-side', iface.length > 0)
   side.innerHTML = iface.length ? heading('Interface') + iface.map((r) => ringHtml(r, now)).join('') : ''
-  let last = ''
-  list.innerHTML =
-    sharedWarnHtml(rest) +
-    rest
-      .map((r) => {
-        const head = sectionOf(r) !== last ? heading(SECTION[sectionOf(r)]) : ''
-        last = sectionOf(r)
-        return head + rowHtml(r, now)
-      })
-      .join('') || (iface.length ? '<div class="empty">Nothing else waiting on you.</div>' : '')
+  if (useLanes()) list.innerHTML = sharedWarnHtml(rest) + lanesHtml(rest, now)
+  else list.innerHTML = sharedWarnHtml(rest) + sectioned(rest, now) || (iface.length ? '<div class="empty">Nothing else waiting on you.</div>' : '')
   restoreRename(renameSnap)
+}
+
+/** Queue rows under a section heading each time the section changes; `heads: false` leaves the headings out. */
+function sectioned(rows, now, heads = true) {
+  let last = ''
+  return rows
+    .map((r) => {
+      const head = heads && sectionOf(r) !== last ? heading(SECTION[sectionOf(r)]) : ''
+      last = sectionOf(r)
+      return head + rowHtml(r, now)
+    })
+    .join('')
+}
+
+/**
+ * The three-lane queue: Needs you / ready for review, Working, Idle / no signal, side by side. Each lane is paged on
+ * its own by paginateLanes; a lane names its sections only when it holds more than one of them.
+ */
+function lanesHtml(rest, now) {
+  const split = splitLanes(rest, sectionOf)
+  return (
+    '<div class="lanes">' +
+    LANES.map((l, i) => {
+      const rows = split[i]
+      const several = new Set(rows.map(sectionOf)).size > 1
+      return (
+        `<section class="lane lane-${l.id}" data-lane="${i}" aria-label="${esc(l.title)}">` +
+        `<div class="hd lane-hd"><span>${esc(l.title)}</span><b class="lane-n num">${rows.length}</b><span class="lane-pg mono"></span></div>` +
+        `<div class="lane-body">${rows.length ? sectioned(rows, now, several) : '<div class="empty lane-empty">Nothing here.</div>'}</div></section>`
+      )
+    }).join('') +
+    '</div>'
+  )
 }
 
 /**
@@ -1291,8 +1337,12 @@ let lastSelSeen = null
 let lastFlipAt = 0
 let anchorId = '' // the first row on the current page: a re-measure (resize, rows appearing) keeps showing it
 
+let laneInfo = null // the lanes' own paging while the queue shows lanes: { pages, heads, ids, kids } per lane; null in the single list
+
 function paginateList() {
   if (view === 'schedule' || view === 'costs') return
+  laneInfo = null
+  if (view === 'queue' && $('#list > .lanes')) return paginateLanes()
   const list = $('#list')
   const kids = [...list.children]
   for (const k of kids) k.hidden = false // measure everything
@@ -1318,6 +1368,44 @@ function paginateList() {
   renderPager()
 }
 
+/**
+ * The lanes page side by side under one pager: each lane is cut into pages that fit below its own heading, page N shows
+ * every lane's page N, and a lane with fewer pages keeps showing its last one (so Needs you stays in view while a long
+ * Working lane is turned). The page follows a changed selection only when that row is not already on screen.
+ */
+function paginateLanes() {
+  const bodies = [...document.querySelectorAll('#list .lane-body')]
+  const kids = bodies.map((b) => [...b.children])
+  for (const k of kids.flat()) k.hidden = false // measure everything
+  const heads = kids.map((ks) => ks.map((k) => k.classList.contains('hd')))
+  const ids = kids.map((ks) => ks.map((k) => k.dataset?.id || ''))
+  const pages = bodies.map((b, li) => {
+    const ks = kids[li]
+    const rects = ks.map((k) => k.getBoundingClientRect())
+    const avail = innerHeight - b.getBoundingClientRect().top - PAGER_RESERVE
+    const heights = rects.map((r, i) => (i < ks.length - 1 ? rects[i + 1].top : r.bottom + 8) - r.top)
+    return paginate(heights, heads[li], avail)
+  })
+  laneInfo = { pages, heads, ids, kids }
+  const follow = renaming || sel
+  const changed = renaming ? true : sel !== lastSelSeen
+  lastSelSeen = sel
+  const lane = follow ? ids.findIndex((l) => l.includes(follow)) : -1
+  if (changed && lane >= 0) page = lanePageFor(pages, lane, ids[lane].indexOf(follow), page)
+  page = clampPage(page, lanePageCount(pages))
+  anchorId = ''
+  const shown = laneSlices(pages, page)
+  kids.forEach((ks, li) => ks.forEach((k, i) => { k.hidden = i < shown[li][0] || i >= shown[li][1] }))
+  bodies.forEach((b, li) => {
+    const n = pages[li].length
+    b.parentElement.querySelector('.lane-pg').textContent = n > 1 ? `${Math.min(page, n - 1) + 1}/${n}` : ''
+  })
+  renderPager()
+}
+
+/** Each lane's rows' own urgency ('' | 'amber' | 'red'), re-read like pageUrgency. */
+const laneUrgency = () => laneInfo.kids.map((ks) => ks.map((k) => (k.classList.contains('od') ? 'red' : k.dataset?.nd ? 'amber' : '')))
+
 /** Per-page urgency from the rows' own state (overdue is toggled by the 1s tick, so this is re-read, not stored). */
 function pageUrgency() {
   const { pages, kids } = pageInfo
@@ -1328,8 +1416,8 @@ function renderPager() {
   if (view === 'schedule') return renderSchedPager()
   if (view === 'costs') return renderCostPager()
   const el = $('#pager')
-  const n = pageInfo.pages.length
-  const urgent = n > 1 ? flagElsewhere(pageUrgency(), page) : ''
+  const n = laneInfo ? lanePageCount(laneInfo.pages) : pageInfo.pages.length
+  const urgent = n > 1 ? (laneInfo ? laneElsewhere(laneInfo.pages, laneUrgency(), page) : flagElsewhere(pageUrgency(), page)) : ''
   const key = `${page}/${n}/${urgent}`
   if (el.dataset.key === key) return
   el.dataset.key = key
@@ -1345,12 +1433,17 @@ function renderPager() {
 function flipPage(dir) {
   if (view === 'schedule') return flipSched(dir)
   if (view === 'costs') return flipCosts(dir)
-  const n = pageInfo.pages.length
+  const n = laneInfo ? lanePageCount(laneInfo.pages) : pageInfo.pages.length
   const to = clampPage(page + dir, n)
   if (to === page) return
   page = to
-  const i = firstRowOn(pageInfo.pages, pageInfo.heads, to)
-  if (i >= 0 && pageInfo.ids[i]) { sel = pageInfo.ids[i]; anchorId = sel }
+  if (laneInfo) {
+    const id = firstLaneRow(laneInfo.pages, laneInfo.ids, to, Math.max(0, laneInfo.ids.findIndex((l) => l.includes(sel))))
+    if (id) sel = id
+  } else {
+    const i = firstRowOn(pageInfo.pages, pageInfo.heads, to)
+    if (i >= 0 && pageInfo.ids[i]) { sel = pageInfo.ids[i]; anchorId = sel }
+  }
   lastFlipAt = Date.now()
   render()
 }
@@ -1754,6 +1847,19 @@ function toggleSubagentsHidden() {
   toast(hideSubagents ? 'Queue: sub-agents hidden · v again shows them' : 'Queue: sub-agents shown')
 }
 
+/** `l` (or the lanes chip / `queue-lanes`): the queue as three lanes or as the single list; remembered. */
+function setLanes(on) {
+  lanesOn = on
+  try { localStorage.setItem('zarvis.lanes', on ? '1' : '0') } catch { /* storage blocked */ }
+  lastSelSeen = null // the new layout opens on the page that holds the selection
+  render()
+}
+function toggleLanesKey() {
+  if (view !== 'queue') return toast('Lanes apply to the queue (1 / q)')
+  setLanes(!lanesOn)
+  toast(!lanesOn ? 'Queue: single list · l for lanes' : useLanes() ? 'Queue: three lanes · l for the single list' : 'Queue: lanes on, but the window is too narrow · widen it, or l for the list')
+}
+
 /** `0` / `f x`: clear all active queue filters. */
 function clearQueueFilters() {
   if (view !== 'queue') return toast('Queue filters apply to the queue (1 / q)')
@@ -1810,6 +1916,12 @@ let lastSideSel = null
 let lastListSel = null
 function hopColumn(dir) {
   if (view !== 'queue' && view !== 'tree') return
+  // In lanes, ← / → step lane to lane; ← from the first lane goes on to the interface panel below.
+  if (view === 'queue' && laneInfo && laneInfo.ids.some((l) => l.includes(sel))) {
+    const to = hopLane(laneInfo.ids, laneSlices(laneInfo.pages, page), sel, dir)
+    if (!to) return
+    if (to.id) { sel = to.id; return render() }
+  }
   const sideItems = view === 'tree' ? ckItems() : visibleQueue().filter((r) => r.role === 'interface')
   const listItems = view === 'tree' ? nodes : visibleQueue().filter((r) => r.role !== 'interface')
   if (dir < 0 && sideItems.length) {
@@ -1865,6 +1977,7 @@ const RUN = {
   'harness-antigravity': () => toggleHarnessChoice('antigravity'),
   'harness-cycle': cycleHarnessKey,
   'toggle-subagents': toggleSubagentsHidden,
+  'queue-lanes': toggleLanesKey,
   'clear-filters': clearQueueFilters,
   'toggle-parked': toggleParkedShown,
   open: openSel,
@@ -2231,6 +2344,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === '=' || e.key === '+') zoomSched(-1)
   else if (e.key === '/' && view !== 'queue') { e.preventDefault(); $('#flt').focus() }
   else if (e.key === 'b') { e.preventDefault(); setRail(!railOpen) }
+  else if (e.key === 'l') { e.preventDefault(); toggleLanesKey() }
   else if (e.key === 'e') { e.preventDefault(); setTicker(!tickerOpen) }
   else if (e.key === 'E') { e.preventDefault(); setList(!listOpen) }
   else if (e.key === 'N') { e.preventDefault(); setNotifDrawer(!notifOpen) }
