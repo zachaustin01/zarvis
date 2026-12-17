@@ -243,6 +243,19 @@ never from a file in a repository:
   release check leaves you still holding it. An invalid `resources.json` refuses every request rather
   than silently skipping a check.
 
+**Declaring resources.** A key exists only while someone holds it or waits for it. To have a resource
+listed even when it is free (so everyone can see it exists, and see it unowned), declare it in the same
+file. Each entry is a key or `{ "key", "note" }`; a declared resource needs no check:
+
+```json
+{
+  "resources": ["staging:api", { "key": "qa:db", "note": "shared QA database" }],
+  "checks": []
+}
+```
+
+Declared resources nobody holds show as free (`🔓`, "unowned") in the dashboard, `list` and the roster.
+
 While a claim check runs, the key is reserved for you (holder status `granted`), so nobody else can
 take it in the meantime. A waiter promoted by someone else's release is `granted` too when a claim
 check applies: its notification asks it to run `request` again, which runs the check and confirms it.
@@ -250,7 +263,7 @@ With no check, promotion makes it holder outright.
 
 **Where you see them.** `~/.zarvis/roster.md` has a *Resources* section (key, holder, status, queue in
 order); `GET /api/claims` and `GET /api/queue` (and the live stream) carry `resources` beside `claims`,
-and `GET /api/resources` has them alone. The Roles view lists them under Checkouts, and session rows
+and `GET /api/resources` has them alone. The Roles view lists them under Checkouts, the Queue view under the interface ring, and session rows
 carry `🔒 key` (holder) or `⏳ key #2` (waiting).
 
 ## Pushing events

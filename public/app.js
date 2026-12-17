@@ -95,7 +95,8 @@ function visibleResources() {
   const cur = activeProjects()
   if (!cur.length) return resources
   const byId = new Map((rawTree ? [...flatten(rawTree), ...(rawTree.archived || [])] : []).map((n) => [n.sessionId, n.project]))
-  return resources.filter((r) => [r.holder, ...r.queue].some((e) => e && cur.includes(byId.get(e.sessionId))))
+  // A declared resource nobody holds or waits for belongs to no project: always shown.
+  return resources.filter((r) => (!r.holder && !r.queue.length) || [r.holder, ...r.queue].some((e) => e && cur.includes(byId.get(e.sessionId))))
 }
 const ckItems = () => visibleClaims().map((c) => ({ sessionId: `ck:${c.id}`, ck: c, name: c.holder.name, role: 'checkout' }))
 const items = () => (view === 'tree' ? [...nodes, ...ckItems()] : view === 'parked' ? parkedList : ifaceFirst())
@@ -257,16 +258,18 @@ function resourcesSection(reserve = 260) {
     slice
       .map((x) => {
         const h = x.holder
+        const idle = !h && !x.queue.length // declared in resources.json, nobody holds or waits for it
         const state = !h ? 'free' : x.free ? 'holder gone' : h.status === 'granted' ? 'granted' : 'held'
-        const who = h ? h.name : 'nobody'
+        const who = h ? h.name : idle ? 'unowned' : 'nobody'
         const q = x.queue.map((e) => `${e.position}. ${e.name}`).join(' · ')
         const chk = x.lastCheck && !x.lastCheck.ok ? `last ${x.lastCheck.action} check failed: ${x.lastCheck.message}` : ''
         return (
-          `<div class="rs${h && h.live ? '' : ' off'}" title="${esc([`resource ${x.key}`, h ? `holder: ${h.name}${h.status === 'granted' ? ' (granted, check pending)' : ''}` : '', q ? `queue: ${q}` : '', chk].filter(Boolean).join('\n'))}">` +
-          `<div class="r1"><span class="rsl${h && h.live ? '' : ' off'}">🔒 ${esc(x.key)}</span>` +
+          `<div class="rs${idle ? ' idle' : h && h.live ? '' : ' off'}" title="${esc([`resource ${x.key}`, x.note, h ? `holder: ${h.name}${h.status === 'granted' ? ' (granted, check pending)' : ''}` : idle ? `free: npm run resource -- request ${x.key} --by <session>` : '', q ? `queue: ${q}` : '', chk].filter(Boolean).join('\n'))}">` +
+          `<div class="r1"><span class="rsl${idle ? ' fr' : h && h.live ? '' : ' off'}">${idle ? '🔓' : '🔒'} ${esc(x.key)}</span>` +
           `${x.queue.length ? `<span class="ap">${x.queue.length} waiting</span>` : ''}` +
           `<span class="wt">${esc(state)}${h ? ` · ${esc(ago(h.since))}` : ''}</span></div>` +
           `<div class="ck-nm nm">${esc(who)}</div>` +
+          (x.note ? `<div class="rs-q">${esc(x.note)}</div>` : '') +
           (q ? `<div class="rs-q mono">⏳ ${esc(q)}</div>` : '') +
           (chk ? `<div class="rs-q mono rs-bad">${esc(chk)}</div>` : '') +
           `</div>`

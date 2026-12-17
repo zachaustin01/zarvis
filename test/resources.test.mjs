@@ -21,6 +21,7 @@ import {
   freeNotifications,
   readyNotification,
   readChecks,
+  readDeclared,
   checkFor,
   keyMatches,
   runCheck,
@@ -447,6 +448,35 @@ test('CLI: request --wait polls until the holder releases; --timeout gives up wi
 })
 
 // --- views, roster, server ---
+
+test('declared resources: listed as free and unowned when nobody holds them; bad entries skipped; a broken file declares none', async () => {
+  const w = world()
+  const put = (v) => fs.writeFileSync(path.join(w.home, 'resources.json'), typeof v === 'string' ? v : JSON.stringify(v))
+  assert.deepEqual(readDeclared(w.home), [])
+  put({ resources: ['Staging:API', { key: 'qa:db', note: 'shared QA database' }, 'bad key', 42, { note: 'no key' }, 'staging:api'] })
+  assert.deepEqual(readDeclared(w.home), [{ key: 'staging:api', note: '' }, { key: 'qa:db', note: 'shared QA database' }])
+  assert.deepEqual(readChecks(w.home), [], 'declaring resources needs no checks')
+
+  let views = resourceViews(w.home, NOW, w.deps)
+  assert.deepEqual(views.map((v) => [v.key, v.holder, v.queue.length, v.declared]), [['qa:db', null, 0, true], ['staging:api', null, 0, true]])
+  assert.equal(views[0].note, 'shared QA database')
+  assert.deepEqual(freeNotifications(views, NOW), [], 'an unowned resource notifies nobody')
+
+  await requestResource('qa:db', A, w.ctx(A))
+  views = resourceViews(w.home, NOW, w.deps)
+  assert.deepEqual(views.map((v) => [v.key, v.holder?.sessionId || null]), [['qa:db', A], ['staging:api', null]], 'held first, then the free ones')
+  assert.equal(views[0].note, 'shared QA database')
+
+  const out = []
+  await runResource(['list'], { home: w.home, env: NOHOME, probes: w.deps, log: (t) => out.push(t), err: () => {} })
+  assert.match(out.join('\n'), /^staging:api {2}free$/m)
+  const text = renderRoster({ interface: [], managers: [], orphans: [], unclassified: [] }, [], NOW, views)
+  assert.match(text, /- `staging:api` — free/)
+  assert.match(text, /- `qa:db` \(shared QA database\) — held by/)
+
+  put('{nope')
+  assert.deepEqual(readDeclared(w.home), [])
+})
 
 test('resourceViews: live queue only, positions renumbered, unheld-and-unwaited resources hidden', async () => {
   const w = world()
