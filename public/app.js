@@ -247,10 +247,10 @@ function crumbs(r) {
 }
 
 /** The Roles view's Resources section: each held or queued resource key, its holder and the queue in order. */
-function resourcesSection() {
+function resourcesSection(reserve = 260) {
   const list = visibleResources()
   if (!list.length) return ''
-  const cap = fitCount(Math.max(120, innerHeight - 260), 64)
+  const cap = fitCount(Math.max(120, innerHeight - reserve), 64)
   const slice = list.slice(0, cap)
   return (
     heading(list.length > slice.length ? `Resources · ${slice.length}/${list.length}` : 'Resources') +
@@ -1315,8 +1315,8 @@ function renderInner() {
   const side = $('#side')
   const renameSnap = snapRename()
   if (!vq.length) {
-    side.innerHTML = ''
-    document.querySelector('.wrap').classList.remove('has-side')
+    side.innerHTML = resourcesSection()
+    document.querySelector('.wrap').classList.toggle('has-side', Boolean(side.innerHTML))
     const emptyMsg = !queue.length ? 'Nothing waiting on you.' : activeProjects().length ? `Nothing in ${projectsWord()}.` : 'Nothing matches the active filters.'
     list.innerHTML = `<div class="empty">${emptyMsg}</div>`
     return
@@ -1325,8 +1325,10 @@ function renderInner() {
   const now = Date.now()
   const iface = vq.filter((r) => r.role === 'interface')
   const rest = vq.filter((r) => r.role !== 'interface')
-  document.querySelector('.wrap').classList.toggle('has-side', iface.length > 0)
-  side.innerHTML = iface.length ? heading('Interface') + iface.map((r) => ringHtml(r, now)).join('') : ''
+  // The left column: the interface ring, then any held or queued resource locks under it (the ring takes ~240px).
+  const res = resourcesSection(iface.length ? 500 : 260)
+  document.querySelector('.wrap').classList.toggle('has-side', iface.length > 0 || Boolean(res))
+  side.innerHTML = (iface.length ? heading('Interface') + iface.map((r) => ringHtml(r, now)).join('') : '') + res
   if (useLanes()) list.innerHTML = sharedWarnHtml(rest) + lanesHtml(rest, now)
   else list.innerHTML = sharedWarnHtml(rest) + sectioned(rest, now) || (iface.length ? '<div class="empty">Nothing else waiting on you.</div>' : '')
   restoreRename(renameSnap)
