@@ -1,11 +1,26 @@
 # Zarvis
 
-A local, **read-only attention queue** for Claude Code desktop sessions. It shows which sessions are
-blocked on a permission prompt (longest wait first), then which are working, then which are idle.
-Press **Enter** to open one in the Claude desktop app. There is no approve/deny here.
+**Multi-agent orchestration for AI coding agents.** Zarvis organizes Claude Code and Antigravity sessions into
+managers and workers, keeps them out of each other's way, and shows you which ones need an answer. It is a local
+dashboard plus a set of command-line tools the agents use themselves.
 
-- **Zero npm dependencies.** Needs only Node >= 22.13.
-- **Local only.** Binds to 127.0.0.1, rejects foreign Host/Origin headers, sends nothing anywhere.
+It coordinates existing coding agents; it is not an LLM agent framework and calls no models itself.
+
+- **Hierarchy.** One interface session routes work to project managers, and each manager delegates to its own
+  workers. A [skill per role](docs/roles-and-roster.md) says what that agent may do and how it reports back.
+- **Attention queue.** Sessions blocked on a permission prompt come first, longest wait first. **Enter** opens one
+  in the Claude desktop app, where you answer it. Zarvis never approves or denies a prompt.
+- **Checkout claims.** If a second live session tries to write to a checkout another one holds, it has to
+  [ask you first](docs/session-tools.md#checkout-claims).
+- **Resource locks.** Deploy environments, shared services and fixtures get a
+  [named lock with a queue](docs/session-tools.md#resource-locks).
+- **Parking and reports.** Set a session aside with a reason, wake date and handoff note; workers finish with a
+  structured report.
+- **Cost tracking.** Token usage and an [API-equivalent estimate](docs/session-tools.md#costs) per project or manager.
+
+**Zero npm dependencies:** needs only Node >= 22.13. **Local only:** binds to 127.0.0.1 and rejects foreign
+Host/Origin headers. The only outside lookups it makes itself are read-only PR and CI status checks, which you can
+[turn off](#configuration).
 
 > **Unofficial.** Zarvis is a personal tool, not affiliated with or endorsed by Anthropic. It reads the
 > Claude desktop app's local session records and uses its `claude://` links, none of which are a
