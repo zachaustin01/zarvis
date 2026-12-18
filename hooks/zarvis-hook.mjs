@@ -48,6 +48,8 @@ import {
   stripLeadingSystemReminders,
   stripLeadingPasteWrapper,
   stripScheduledTaskWrapper,
+  parseScheduledTask,
+  writeScheduledRun,
   parseRoleTag,
   claimFirstPrompt,
   writeRoleTag,
@@ -409,6 +411,9 @@ async function main() {
       const first = await claimFirstPrompt(rolesDir, id)
       const tag = first ? buildRoleTag(payload) : null
       await writeRoleTag(rolesDir, id, tag)
+      // A scheduled task's run is recorded with its task name, tag or no tag: the roster groups runs by
+      // task and attaches them to their project's live manager (lib/roles.mjs).
+      if (first && !agentId) await writeScheduledRun(path.join(home, 'runs'), id, parseScheduledTask(payload.prompt))
     } else if (!agentId && spawnsWorker(payload)) {
       await writeRoleTag(rolesDir, id, { sessionId: id, role: 'manager', parent: '', at: Date.now() })
     }

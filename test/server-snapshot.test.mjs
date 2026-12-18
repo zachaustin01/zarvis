@@ -94,7 +94,7 @@ test('server.mjs: tick() uses a single readWorldSnapshot() and archivedParked ha
   assert.match(src, /runtime:\s*n\.runtime\s*\|\|\s*'claude'/)
   assert.match(src, /n\.runtime === 'antigravity'\s*\?\s*`antigravity:\/\/conversation\/\$\{n\.sessionId\}`\s*:\s*deepLinkFor\(n\.desktopSessionId\)/)
   assert.match(src, /const agyMeta = enrichAgyMeta\(\{ records, roles, sessions: queue, cwds: allCwds \}\)/)
-  assert.match(src, /classify\(\{ records, roles, cwds: allCwds, sessions: queue, agyMeta \}\)/)
+  assert.match(src, /classify\(\{ records, roles, cwds: allCwds, sessions: queue, agyMeta, projectOf: projectResolver\(projectTags\) \}\)/)
 })
 
 test('server: /api/tree enriches aged-out Antigravity role-only workers with title and antigravity runtime', async () => {
