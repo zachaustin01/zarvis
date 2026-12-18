@@ -175,6 +175,7 @@ export const COMMANDS = [
   { id: 'toggle-subagents', group: 'Filter', label: 'Queue: show or hide sub-agents', key: 'v', words: 'subagent swarm antigravity hide filter' },
   { id: 'clear-filters', group: 'Filter', label: 'Queue: clear all filters', key: '0', words: 'reset all project role harness subagent' },
   { id: 'toggle-parked', group: 'Filter', label: 'Roles: show or hide parked', key: 'v' },
+  { id: 'toggle-done', group: 'Filter', label: 'Roles: show or hide done (last 7 days)', key: 'D', words: 'finished completed' },
   { id: 'open', group: 'Session', label: 'Open selected in Claude', key: 'Enter' },
   { id: 'interface', group: 'Session', label: 'Jump to the interface session', key: 'i' },
   { id: 'rename', group: 'Session', label: 'Rename selected', key: 'r' },

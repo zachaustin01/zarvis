@@ -71,11 +71,24 @@ test('v toggles parked sessions on the Roles page: default hidden, remembered, s
   const [app, html, readme] = await Promise.all([read('public/app.js'), read('public/index.html'), read('README.md')])
   assert.match(app, /let showParked = false/)
   assert.match(app, /localStorage\.setItem\('zarvis\.showParked'/)
-  assert.match(app, /view === 'tree' && !showParked && !filter\.trim\(\)/) // a search shows parked too
+  assert.match(app, /const searching = Boolean\(filter\.trim\(\)\)/)
+  assert.match(app, /view === 'tree' && !showParked && !searching/) // a search shows parked too
   assert.match(app, /parkedList = \[\.\.\.flatten\(full\)/) // the Parked view never loses them
   assert.match(app, /e\.key === 'v'/)
   assert.match(sheet(html), /<kbd>v<\/kbd><\/span><span class="kd">Visibility toggle[^\n]*Roles: show\/hide parked/)
   assert.match(readme, /Roles: show\/hide parked sessions/)
+})
+
+test('D toggles done sessions on the Roles page: default hidden, remembered, last week only, searched ones still show, documented', async () => {
+  const [app, html, readme, palette] = await Promise.all([read('public/app.js'), read('public/index.html'), read('README.md'), read('public/palette.js')])
+  assert.match(app, /let showDone = false/)
+  assert.match(app, /localStorage\.setItem\('zarvis\.showDone'/)
+  assert.match(app, /searching \? \{ tree: full, hidden: 0 \} : hideDone\(full, \{ show: view === 'tree' && showDone \}\)/)
+  assert.match(app, /e\.key === 'D'\) \{ e\.preventDefault\(\); toggleDoneShown\(\)/)
+  assert.match(app, /'toggle-done': toggleDoneShown/)
+  assert.match(palette, /id: 'toggle-done'[^\n]*key: 'D'/)
+  assert.match(sheet(html), /<kbd>D<\/kbd><\/span><span class="kd">Roles: show\/hide done sessions/)
+  assert.match(readme, /`D` \(Shift\+D\) Roles: show\/hide done sessions/)
 })
 
 test('Tab cycles the views but leaves inputs and the key sheet alone, and is documented', async () => {

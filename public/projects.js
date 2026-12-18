@@ -169,6 +169,28 @@ export function hideParked(t) {
   return { tree: out, hidden: count(t) - count(out) }
 }
 
+/** How far back the Roles page's "done shown" reaches: sessions marked done and last active within this. */
+export const DONE_RECENT_MS = 7 * 24 * 3600 * 1000
+
+/**
+ * The role tree without done sessions, or (show) without only the old ones: a done session last active more
+ * than `recentMs` ago stays hidden either way (a search still finds it). A done manager stays while it has a
+ * worker left. `hidden` counts the recent done sessions left out, which is what showing them would add.
+ */
+export function hideDone(t, { show = false, now = Date.now(), recentMs = DONE_RECENT_MS } = {}) {
+  const recent = (n) => now - (Number(n.lastActivityAt) || 0) <= recentMs
+  const keep = (n) => !n.done || (show && recent(n))
+  const out = {
+    ...t,
+    interface: t.interface.filter(keep),
+    managers: t.managers.map((m) => ({ ...m, children: m.children.filter(keep) })).filter((m) => keep(m) || m.children.length),
+    orphans: t.orphans.filter(keep),
+    unclassified: t.unclassified.filter(keep),
+  }
+  const count = (x) => nodesOf(x).filter((n) => n.done && recent(n)).length
+  return { tree: out, hidden: count(t) - count(out) }
+}
+
 /** The views Tab cycles, in order. */
 export const VIEWS = ['queue', 'tree', 'parked', 'schedule', 'costs']
 

@@ -3,7 +3,7 @@ import { paginate, clampPage, pageOfIndex, firstRowOn, pageFlags, flagElsewhere,
 import { buildCommands, search as paletteSearch, keepHighlight, stepHighlight } from '/palette.js'
 import { ZOOMS, DEFAULT_ZOOM, zoomOf, stepZoom, trackGeom, posPct, slidePct, slideClock, cullTicks, minGap, nextAfter, countdown, isSoon, axisMarks, lanesPerPage, lanePage, NOW_PCT } from '/schedule.js'
 import { RANGES as COST_RANGES, DEFAULT_RANGE, rangeOf, stepRange, usd, tok, mixSegments, dayBars, dayLabel, share, stepIndex, modelLabel, PROVIDERS as COST_PROVIDERS, DEFAULT_PROVIDER, providerOfChoice, pricingAttribution } from '/costs.js'
-import { nextView, hideParked, ROLE_FILTERS, toggleRole, resolveRole, HARNESS_FILTERS, toggleHarness, resolveHarness, harnessOf, chipProjects, resolveProjects, toggleProject, parseProjects, hiddenParked, ago, filterRows, hiddenBlocked, filterTreeByProject, cycleProject, projectHue } from '/projects.js'
+import { nextView, hideParked, hideDone, ROLE_FILTERS, toggleRole, resolveRole, HARNESS_FILTERS, toggleHarness, resolveHarness, harnessOf, chipProjects, resolveProjects, toggleProject, parseProjects, hiddenParked, ago, filterRows, hiddenBlocked, filterTreeByProject, cycleProject, projectHue } from '/projects.js'
 import { LANES, splitLanes, parseLanes, lanesActive, lanePageCount, laneSlices, lanePageFor, laneElsewhere, firstLaneRow, hopLane } from '/lanes.js'
 const $ = (s) => document.querySelector(s)
 const OVERDUE_MS = 5 * 60 * 1000
@@ -32,6 +32,8 @@ let first = true
 let fresh = new Set()
 let projects = [] // project filter: the projects shown; [] = all projects (persisted)
 let showParked = false // Roles page: parked sessions hidden by default (the Parked view, p, lists them); persisted
+let showDone = false // Roles page: done sessions hidden by default; D shows those active in the last week; persisted
+let hiddenDoneN = 0 // recent done sessions the Roles page is hiding right now
 let hiddenParkedN = 0 // how many the Roles page is hiding right now
 let claims = [] // checkout claims from the server, newest write first
 let resources = [] // resource locks (npm run resource): holder and live queue per key, newest activity first
@@ -41,6 +43,7 @@ let hideSubagents = false // queue sub-agent filter: hide Antigravity swarm/suba
 let lanesOn = false // queue layout: three lanes (needs you / working / idle) instead of the single list (persisted; l toggles)
 try { projects = parseProjects(localStorage.getItem('zarvis.project')) } catch { /* storage blocked */ }
 try { showParked = localStorage.getItem('zarvis.showParked') === '1' } catch { /* storage blocked */ }
+try { showDone = localStorage.getItem('zarvis.showDone') === '1' } catch { /* storage blocked */ }
 try { roleFilter = resolveRole(localStorage.getItem('zarvis.role')) } catch { /* storage blocked */ }
 try { harnessFilter = resolveHarness(localStorage.getItem('zarvis.harness')) } catch { /* storage blocked */ }
 try { hideSubagents = localStorage.getItem('zarvis.hideSubagents') === '1' } catch { /* storage blocked */ }
@@ -102,10 +105,10 @@ const ckItems = () => visibleClaims().map((c) => ({ sessionId: `ck:${c.id}`, ck:
 const items = () => (view === 'tree' ? [...nodes, ...ckItems()] : view === 'parked' ? parkedList : ifaceFirst())
 /** The selected session row; undefined on a checkout card, so park / done / rename / classify never act on one. */
 const selRow = () => items().find((x) => x.sessionId === sel && !x.ck)
-/** Done sessions are hidden unless searched; a search matches name, title, project, park reason and handoff note. */
+/** A search matches name, title, project, park reason and handoff note, done sessions included; no search keeps all (applyTree hides done ones). */
 function filterTree(t, q) {
   q = q.trim().toLowerCase()
-  const hit = (n) => (q ? `${n.name} ${n.title} ${n.project} ${n.branch} ${n.parked?.reason || ''} ${n.parked?.handoffNote || ''} ${n.parked?.parkedByName || ''}`.toLowerCase().includes(q) : !n.done)
+  const hit = (n) => (q ? `${n.name} ${n.title} ${n.project} ${n.branch} ${n.parked?.reason || ''} ${n.parked?.handoffNote || ''} ${n.parked?.parkedByName || ''}`.toLowerCase().includes(q) : true)
   const keep = (n) => hit(n) || (n.children || []).some(hit)
   return {
     interface: t.interface.filter(hit),
@@ -531,9 +534,13 @@ function renderParkedInner() {
 /** Re-filter the server's tree for the current search and draw whichever tree-backed view is open. */
 function applyTree() {
   const full = viewTree()
+  // Done sessions stay hidden unless searched, or on Roles with D on (the last week's only).
+  const searching = Boolean(filter.trim())
+  const dn = searching ? { tree: full, hidden: 0 } : hideDone(full, { show: view === 'tree' && showDone })
+  hiddenDoneN = dn.hidden
   // Parked sessions stay visible while searching, and the Parked view always needs them.
-  const hide = view === 'tree' && !showParked && !filter.trim()
-  const shown = hide ? hideParked(full) : { tree: full, hidden: 0 }
+  const hide = view === 'tree' && !showParked && !searching
+  const shown = hide ? hideParked(dn.tree) : { tree: dn.tree, hidden: 0 }
   tree = shown.tree
   hiddenParkedN = shown.hidden
   nodes = flatten(tree)
@@ -1241,6 +1248,13 @@ function setHideSubagents(on) {
   render()
 }
 
+function setShowDone(on) {
+  showDone = on
+  try { localStorage.setItem('zarvis.showDone', on ? '1' : '0') } catch { /* storage blocked */ }
+  if (rawTree) applyTree()
+  else render()
+}
+
 function setShowParked(on) {
   showParked = on
   try { localStorage.setItem('zarvis.showParked', on ? '1' : '0') } catch { /* storage blocked */ }
@@ -1285,11 +1299,13 @@ function renderBar() {
     (view === 'queue' ? `<span class="chip sa${hideSubagents ? ' on' : ''}" data-sa="1" title="v toggles">hide sub-agents${hiddenSubagentsN ? ` (${hiddenSubagentsN})` : ''} <kbd>v</kbd></span>` : '') +
     (view === 'queue' ? `<span class="chip ln${lanesOn ? ' on' : ''}" data-ln="1" title="l switches between three lanes and the single list${lanesOn && !useLanes() ? ' · the window is too narrow for lanes, so the list shows' : ''}">lanes${lanesOn && !useLanes() ? ' (too narrow)' : ''} <kbd>l</kbd></span>` : '') +
     (view === 'tree' ? `<span class="chip pv${showParked ? ' on' : ''}" data-v="parked" title="v toggles">parked ${showParked ? 'shown' : filter.trim() ? 'shown (searching)' : `hidden${hiddenParkedN ? ` (${hiddenParkedN})` : ''}`} <kbd>v</kbd></span>` : '') +
+    (view === 'tree' ? `<span class="chip dv${showDone ? ' on' : ''}" data-dv="1" title="D toggles · shows sessions marked done and active in the last 7 days; / searches older ones">done ${showDone ? (filter.trim() ? 'shown (searching)' : 'shown · last 7d') : filter.trim() ? 'shown (searching)' : `hidden${hiddenDoneN ? ` (${hiddenDoneN})` : ''}`} <kbd>D</kbd></span>` : '') +
     '<span class="ap g">g pick project · ⇧-click adds · G all</span>'
 }
 $('#projbar').addEventListener('click', (e) => {
   const c = e.target.closest('.chip')
   if (c && c.dataset.v) setShowParked(!showParked)
+  if (c && c.dataset.dv) setShowDone(!showDone)
   else if (c && c.dataset.ln) toggleLanesKey()
   else if (c && c.dataset.sa) setHideSubagents(!hideSubagents)
   else if (c && c.dataset.h) setHarnessFilter(toggleHarness(harnessFilter, c.dataset.h))
@@ -1867,6 +1883,12 @@ $('#pickList').addEventListener('click', (e) => {
 })
 $('#pickGo').addEventListener('click', () => pick && commitPick())
 
+function toggleDoneShown() {
+  if (view !== 'tree') return toast('D shows or hides done sessions on the Roles page (t)')
+  setShowDone(!showDone)
+  toast(showDone ? 'Roles: done sessions from the last 7 days shown · d brings one back' : 'Roles: done sessions hidden · / searches them')
+}
+
 function toggleParkedShown() {
   if (view !== 'tree') return toast('v shows or hides parked sessions on the Roles page (t)')
   setShowParked(!showParked)
@@ -2037,6 +2059,7 @@ const RUN = {
   'queue-lanes': toggleLanesKey,
   'clear-filters': clearQueueFilters,
   'toggle-parked': toggleParkedShown,
+  'toggle-done': toggleDoneShown,
   open: openSel,
   interface: jumpToInterface,
   rename: () => (items().length ? startRename() : toast('Nothing to rename')),
@@ -2406,6 +2429,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'E') { e.preventDefault(); setList(!listOpen) }
   else if (e.key === 'N') { e.preventDefault(); setNotifDrawer(!notifOpen) }
   else if (e.key === 'v') { e.preventDefault(); toggleParkedShown() }
+  else if (e.key === 'D') { e.preventDefault(); toggleDoneShown() }
   else if (e.key === 'm' || e.key === 'w') { e.preventDefault(); toggleRoleKey(e.key) }
   else if (e.key === 'h') { e.preventDefault(); cycleHarnessKey() }
   else if (e.key === 'f') { e.preventDefault(); startFilter() }

@@ -187,6 +187,37 @@ test('hideParked drops parked sessions, keeps a manager with an unparked worker,
   assert.equal(hidden, 1 + 2 + 2 + 1) // a's worker, b's two, c and its worker, e
 })
 
+import { hideDone, DONE_RECENT_MS } from '../public/projects.js'
+
+test('hideDone hides done sessions, or with show only the old ones, keeps a done manager with a worker left, and counts the recent ones it hid', () => {
+  const now = 1_000_000_000_000
+  const fresh = now - 3600 * 1000
+  const old = now - DONE_RECENT_MS - 1
+  const n = (project, extra = {}) => ({ project, role: 'worker', lastActivityAt: fresh, ...extra })
+  const t = {
+    interface: [n('i', { role: 'interface' })],
+    managers: [
+      { ...n('a', { role: 'manager' }), children: [n('a', { done: true }), n('a'), n('a', { done: true, lastActivityAt: old })] },
+      { ...n('b', { role: 'manager', done: true }), children: [n('b', { done: true })] }, // done with only done workers
+      { ...n('c', { role: 'manager', done: true, lastActivityAt: old }), children: [n('c')] }, // old done manager, live worker: stays
+    ],
+    orphans: [n('e', { done: true }), n('e', { done: true, lastActivityAt: 0 })], // no activity time counts as old
+    unclassified: [n('f')],
+    archived: [n('g', { parked: { reason: 'x' } })],
+  }
+  const hid = hideDone(t, { now })
+  assert.deepEqual(hid.tree.managers.map((m) => [m.project, m.children.length]), [['a', 1], ['c', 1]])
+  assert.equal(hid.tree.orphans.length, 0)
+  assert.equal(hid.tree.unclassified.length, 1)
+  assert.equal(hid.tree.archived, t.archived) // passed through for the Parked view
+  assert.equal(hid.hidden, 1 + 2 + 1) // a's recent done worker, b and its worker, e's recent one
+  const shown = hideDone(t, { show: true, now })
+  assert.deepEqual(shown.tree.managers.map((m) => [m.project, m.children.length]), [['a', 2], ['b', 1], ['c', 1]])
+  assert.equal(shown.tree.orphans.length, 1)
+  assert.equal(shown.hidden, 0)
+  assert.equal(shown.tree.managers[0].children.some((c) => c.lastActivityAt === old), false) // old done stays hidden
+})
+
 import { nextView, VIEWS } from '../public/projects.js'
 
 test('nextView cycles Queue -> Roles -> Parked -> Schedule -> Costs and loops, both ways', () => {
