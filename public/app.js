@@ -465,6 +465,21 @@ function treeStatus(r) {
 /** Marks a row that needs you, so the pager can flag a page that holds one. */
 const nd = (r) => (r.state === 'blocked' && !r.parked ? ' data-nd="1"' : '')
 
+/** A scheduled task's run: `↻` on the row, and below it the task's name with its earlier runs folded into this card (newest first); a click opens one. */
+function taskTag(r) {
+  return r.task ? `<span class="ap tk-run" title="Run of the scheduled task ${esc(r.task)}">↻</span>` : ''
+}
+const RUNS_SHOWN = 4
+function earlierRunsHtml(r) {
+  if (!r.task) return ''
+  const runs = Array.isArray(r.earlierRuns) ? r.earlierRuns : []
+  const when = (t) => (t ? new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : 'run')
+  const chips = runs.slice(0, RUNS_SHOWN).map((x) => `<button type="button" class="lk ern" data-run="${esc(x.sessionId)}" title="${esc(x.done || x.name)} (open)"><span>${esc(when(x.runAt))}</span><b aria-hidden="true">↗</b></button>`)
+  const more = runs.length > RUNS_SHOWN ? `<span class="ap">+${runs.length - RUNS_SHOWN} more</span>` : ''
+  const count = runs.length ? ` · ${runs.length} earlier run${runs.length > 1 ? 's' : ''}` : ''
+  return `<div class="lks"><span class="ap">↻ scheduled task ${esc(r.task)}${count}</span>${chips.join('')}${more}</div>`
+}
+
 function treeRow(r, depth) {
   const name =
     renaming === r.sessionId
@@ -474,8 +489,8 @@ function treeRow(r, depth) {
   const roll = r.blockedChildren?.length ? ` <span class="ap">${r.blockedChildren.length} blocked</span>` : ''
   return (
     `<div class="q tr s-${r.state}${r.parked ? ' pkd' : ''}${r.done ? ' dn' : ''}${r.sessionId === sel ? ' sel' : ''}"${nd(r)} style="margin-left:${depth * 22}px" data-id="${esc(r.sessionId)}">` +
-    `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span>${lifeTag(r)}${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${name}${warn(r)}${hint}${roll}${repTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}` +
-    `<span class="wt">${esc(treeStatus(r))}</span></div>${linksHtml(r)}${bgList(r)}<span class="go">ENTER ↵ OPEN</span>${r.report?.done ? `<div class="rps">${esc(r.report.done)}</div>` : ''}${repList(r)}${handoffBtnHtml(r)}</div>`
+    `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span>${lifeTag(r)}${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${name}${taskTag(r)}${warn(r)}${hint}${roll}${repTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}` +
+    `<span class="wt">${esc(treeStatus(r))}</span></div>${linksHtml(r)}${earlierRunsHtml(r)}${bgList(r)}<span class="go">ENTER ↵ OPEN</span>${r.report?.done ? `<div class="rps">${esc(r.report.done)}</div>` : ''}${repList(r)}${handoffBtnHtml(r)}</div>`
   )
 }
 
@@ -2469,6 +2484,11 @@ for (const el of [$('#list'), $('#side')]) {
     if (kk) return openManagerCost(kk.dataset.m)
     const ck = e.target.closest('.lkc')
     if (ck) { schSel = ck.dataset.n; schFollow = true; setView('schedule'); return }
+    const er = e.target.closest('.ern')
+    if (er) {
+      post('/api/open', { sessionId: er.dataset.run }).then(({ ok, data }) => toast(ok ? 'Opening the earlier run…' : data.error || 'Could not open that run'))
+      return
+    }
     if (e.target.closest('.lk')) {
       // A web link chip opens its own tab; a file chip asks the server to open the file. Neither is a click on the row.
       const f = e.target.closest('.lkf')

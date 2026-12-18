@@ -13,6 +13,15 @@ Press `t` for the role tree, `h` for the queue.
 - Tag at session start: put `[zarvis: role=manager]` (or `interface`; `worker parent=<session id>`, which loads the `zarvis-worker` skill) in the
   very first prompt, at its start (a mention later or mid-prompt is ignored; a leading `<system-reminder>` block or the desktop app's `<pasted_content>` wrapper is skipped first). The hook records it under `~/.zarvis/roles/`; a hand-set role overrides it.
 - Auto-promote on worker spawn: an untagged session that spawns a tagged worker (`[zarvis: role=worker ...]`, via `Agent` / `Task`, `start_session`, a `claude://code/new` link or `claude` CLI call in `Bash`, or Antigravity `swarm` / `invoke_subagent`) is automatically promoted to `manager` — both by the hook (`wx` write to `~/.zarvis/roles/`, never overwriting an existing tag) and by `classify()` whenever a live tagged worker names an unclassified parent or was spawned from it. An untagged session that spawns an *untagged* child is still only *suggested* as a manager, and a session explicitly cleared (`none`) is never promoted. Spawn links from the interface are ignored.
+- Scheduled tasks: each run of a Claude Code scheduled task arrives wrapped in the app's
+  `<scheduled-task name="..." file=".../SKILL.md">` envelope. The hook records every run under `~/.zarvis/runs/`
+  with its task name, tag or no tag. A run needs no parent in its task file: unless its own parent is a live
+  manager, it becomes a worker of its project's live manager (the project tag, else the folder; the most
+  recently active manager if there are several). With no manager for the project it stays as it is. Earlier
+  runs of the same task fold into the newest run's card (`↻ scheduled task <name> · N earlier runs`, a chip
+  opens each) and into its roster line; a run that is blocked, working or parked keeps its own card. A role tag
+  on the task file's first line still works (the app's preamble before it is skipped by reading the task file
+  the envelope names); `x` (no role) keeps a run out of all this.
 - A manager with a blocked worker is **waiting on worker** and Enter jumps to the worker, so a blocked
   leaf never appears once per tier. Rule breaks show a ▲ and never block anything.
 
