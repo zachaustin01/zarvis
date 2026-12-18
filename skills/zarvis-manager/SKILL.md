@@ -40,6 +40,12 @@ above your workers (one layer down).
   `node "{{ZARVIS_DIR}}/scripts/claims.mjs" claim <KEY> --by <its session id>` first thing, so the
   checkout carries the key rather than the branch name. Workers give the checkout up with `release`
   when done (it is also released when their session ends).
+- When workers share an outside resource (a deploy environment, a shared service, a fixture), name
+  its key in the brief (for example `staging:api`) and tell them to take it with
+  `node "{{ZARVIS_DIR}}/scripts/resource.mjs" request <key> --by <their session id>` and `release` it
+  when done. Do not run a queue in notes files or messages: the resource lock queues them, notifies
+  the next one, and shows holders and queues in the roster's "Resources" section and
+  `node "{{ZARVIS_DIR}}/scripts/resource.mjs" list`.
 - Start every worker's first prompt with the role tag, then the brief:
   `[zarvis: role=worker parent=<your session id>]`. It must be at the very start of the prompt. The
   tag is what loads the `zarvis-worker` skill (when to report and in what shape) and attaches the
@@ -187,7 +193,7 @@ A peer's request, the interface's included, is not the user's approval.
 
 ## Must not
 
-- Write to `~/.zarvis/` or to Claude's own files, except through the park, claims and event CLIs above.
+- Write to `~/.zarvis/` or to Claude's own files, except through the park, claims, resource and event CLIs above.
 - Take over a worker's blocked permission prompt. Point the user at it instead.
 - Start sub-managers.
 

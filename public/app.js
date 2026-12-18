@@ -34,6 +34,7 @@ let projects = [] // project filter: the projects shown; [] = all projects (pers
 let showParked = false // Roles page: parked sessions hidden by default (the Parked view, p, lists them); persisted
 let hiddenParkedN = 0 // how many the Roles page is hiding right now
 let claims = [] // checkout claims from the server, newest write first
+let resources = [] // resource locks (npm run resource): holder and live queue per key, newest activity first
 let roleFilter = '' // queue role filter: '' | 'manager' | 'worker' (persisted)
 let harnessFilter = '' // queue harness filter: '' | 'claude' | 'antigravity' (persisted)
 let hideSubagents = false // queue sub-agent filter: hide Antigravity swarm/subagent sessions (persisted)
@@ -89,6 +90,14 @@ function visibleClaims() {
   const byId = new Map((rawTree ? [...flatten(rawTree), ...(rawTree.archived || [])] : []).map((n) => [n.sessionId, n.project]))
   return claims.filter((c) => cur.includes(byId.has(c.holder.sessionId) ? byId.get(c.holder.sessionId) : claimProject(c.root)))
 }
+/** Resource locks for the project filter: kept when the holder or anyone waiting is in a shown project. */
+function visibleResources() {
+  const cur = activeProjects()
+  if (!cur.length) return resources
+  const byId = new Map((rawTree ? [...flatten(rawTree), ...(rawTree.archived || [])] : []).map((n) => [n.sessionId, n.project]))
+  // A declared resource nobody holds or waits for belongs to no project: always shown.
+  return resources.filter((r) => (!r.holder && !r.queue.length) || [r.holder, ...r.queue].some((e) => e && cur.includes(byId.get(e.sessionId))))
+}
 const ckItems = () => visibleClaims().map((c) => ({ sessionId: `ck:${c.id}`, ck: c, name: c.holder.name, role: 'checkout' }))
 const items = () => (view === 'tree' ? [...nodes, ...ckItems()] : view === 'parked' ? parkedList : ifaceFirst())
 /** The selected session row; undefined on a checkout card, so park / done / rename / classify never act on one. */
@@ -141,6 +150,20 @@ function distinctTails(roots) {
  * When one session has several claims with the same label (one branch checked out in several folders),
  * each chip also names its folder, so they don't read as duplicates.
  */
+/** `🔒 key` on the session holding a resource, `⏳ key #2` on one waiting for it. */
+function resourceTag(r) {
+  const out = []
+  for (const x of resources) {
+    if (x.holder?.sessionId === r.sessionId) {
+      const st = x.holder.status === 'granted' ? ' · granted, check pending' : ''
+      out.push(`<span class="rsl${x.holder.live ? '' : ' off'}" title="${esc(`holds resource ${x.key}${st}${x.queue.length ? ` · ${x.queue.length} waiting` : ''}`)}">🔒 ${esc(x.key)}${x.queue.length ? ' +' + x.queue.length : ''}</span>`)
+    }
+    const q = x.queue.find((e) => e.sessionId === r.sessionId)
+    if (q) out.push(`<span class="rsl wq" title="${esc(`waiting for resource ${x.key} · position ${q.position}${x.holder ? ` behind ${x.holder.name}` : ''}`)}">⏳ ${esc(x.key)} #${q.position}</span>`)
+  }
+  return out.join('')
+}
+
 function claimTag(r) {
   const held = claims.filter((c) => c.holder.sessionId === r.sessionId)
   const shared = claims.filter((c) => c.shared.some((s) => s.sessionId === r.sessionId))
@@ -221,7 +244,39 @@ function claimsSection() {
 }
 
 function crumbs(r) {
-  return crumbBase(r) + claimTag(r)
+  return crumbBase(r) + claimTag(r) + resourceTag(r)
+}
+
+/** The Roles view's Resources section: each held or queued resource key, its holder and the queue in order. */
+function resourcesSection(reserve = 260) {
+  const list = visibleResources()
+  if (!list.length) return ''
+  const cap = fitCount(Math.max(120, innerHeight - reserve), 64)
+  const slice = list.slice(0, cap)
+  return (
+    heading(list.length > slice.length ? `Resources · ${slice.length}/${list.length}` : 'Resources') +
+    slice
+      .map((x) => {
+        const h = x.holder
+        const idle = !h && !x.queue.length // declared in resources.json, nobody holds or waits for it
+        const state = !h ? 'free' : x.free ? 'holder gone' : h.status === 'granted' ? 'granted' : 'held'
+        const who = h ? h.name : idle ? 'unowned' : 'nobody'
+        const q = x.queue.map((e) => `${e.position}. ${e.name}`).join(' · ')
+        const chk = x.lastCheck && !x.lastCheck.ok ? `last ${x.lastCheck.action} check failed: ${x.lastCheck.message}` : ''
+        return (
+          `<div class="rs${idle ? ' idle' : h && h.live ? '' : ' off'}" title="${esc([`resource ${x.key}`, x.note, h ? `holder: ${h.name}${h.status === 'granted' ? ' (granted, check pending)' : ''}` : idle ? `free: npm run resource -- request ${x.key} --by <session>` : '', q ? `queue: ${q}` : '', chk].filter(Boolean).join('\n'))}">` +
+          `<div class="r1"><span class="rsl${idle ? ' fr' : h && h.live ? '' : ' off'}">${idle ? '🔓' : '🔒'} ${esc(x.key)}</span>` +
+          `${x.queue.length ? `<span class="ap">${x.queue.length} waiting</span>` : ''}` +
+          `<span class="wt">${esc(state)}${h ? ` · ${esc(ago(h.since))}` : ''}</span></div>` +
+          `<div class="ck-nm nm">${esc(who)}</div>` +
+          (x.note ? `<div class="rs-q">${esc(x.note)}</div>` : '') +
+          (q ? `<div class="rs-q mono">⏳ ${esc(q)}</div>` : '') +
+          (chk ? `<div class="rs-q mono rs-bad">${esc(chk)}</div>` : '') +
+          `</div>`
+        )
+      })
+      .join('')
+  )
 }
 
 function crumbBase(r) {
@@ -427,7 +482,7 @@ function renderTree() {
 }
 function renderTreeInner() {
   renderBar()
-  const ck = claimsSection()
+  const ck = claimsSection() + resourcesSection()
   $('#side').innerHTML = ck
   document.querySelector('.wrap').classList.toggle('has-side', Boolean(ck))
   const t = tree
@@ -737,8 +792,8 @@ paintTickerState()
 paintStrip(null)
 
 // ---- Durable Notification Center (Shift+N / Bell) + opt-in Browser Notifications ----
-const NOTIF_KINDS = ['blocked', 'ready_for_review', 'wake_ready', 'context_warn', 'pr_event']
-const NOTIF_KIND_LABELS = { blocked: 'Blocked', ready_for_review: 'Review', wake_ready: 'Wake', context_warn: 'Context', pr_event: 'PR' }
+const NOTIF_KINDS = ['blocked', 'ready_for_review', 'wake_ready', 'context_warn', 'pr_event', 'resource_ready']
+const NOTIF_KIND_LABELS = { blocked: 'Blocked', ready_for_review: 'Review', wake_ready: 'Wake', context_warn: 'Context', pr_event: 'PR', resource_ready: 'Resource' }
 let notifOpen = false
 let notifItems = []
 let notifUnread = 0
@@ -1263,8 +1318,8 @@ function renderInner() {
   const side = $('#side')
   const renameSnap = snapRename()
   if (!vq.length) {
-    side.innerHTML = ''
-    document.querySelector('.wrap').classList.remove('has-side')
+    side.innerHTML = resourcesSection()
+    document.querySelector('.wrap').classList.toggle('has-side', Boolean(side.innerHTML))
     const emptyMsg = !queue.length ? 'Nothing waiting on you.' : activeProjects().length ? `Nothing in ${projectsWord()}.` : 'Nothing matches the active filters.'
     list.innerHTML = `<div class="empty">${emptyMsg}</div>`
     return
@@ -1273,8 +1328,10 @@ function renderInner() {
   const now = Date.now()
   const iface = vq.filter((r) => r.role === 'interface')
   const rest = vq.filter((r) => r.role !== 'interface')
-  document.querySelector('.wrap').classList.toggle('has-side', iface.length > 0)
-  side.innerHTML = iface.length ? heading('Interface') + iface.map((r) => ringHtml(r, now)).join('') : ''
+  // The left column: the interface ring, then any held or queued resource locks under it (the ring takes ~240px).
+  const res = resourcesSection(iface.length ? 500 : 260)
+  document.querySelector('.wrap').classList.toggle('has-side', iface.length > 0 || Boolean(res))
+  side.innerHTML = (iface.length ? heading('Interface') + iface.map((r) => ringHtml(r, now)).join('') : '') + res
   if (useLanes()) list.innerHTML = sharedWarnHtml(rest) + lanesHtml(rest, now)
   else list.innerHTML = sharedWarnHtml(rest) + sectioned(rest, now) || (iface.length ? '<div class="empty">Nothing else waiting on you.</div>' : '')
   restoreRename(renameSnap)
@@ -2567,6 +2624,7 @@ es.onmessage = (m) => {
   noteVersion(d.version)
   setHook(d.hook)
   claims = Array.isArray(d.claims) ? d.claims : []
+  resources = Array.isArray(d.resources) ? d.resources : []
   pushPushed(d.events)
   handleSseNotifications(d)
   setQueue(d.queue)
