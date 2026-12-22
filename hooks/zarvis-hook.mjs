@@ -15,7 +15,8 @@
  *   Stop / SessionStart                      -> `idle`   blocked marker off, working marker says idle; but if the turn
  *                                                       ended on a question for the user (see askedQuestion), a blocked
  *                                                       marker with kind "question" is written instead. The idle marker
- *                                                       keeps the turn's wrap_up recap and last text (lib/review.mjs)
+ *                                                       keeps the turn's wrap_up recap and last text (lib/review.mjs),
+ *                                                       and `resultAt`, when that turn finished (see resultStamp)
  *   SessionEnd                               -> `done`   both markers off (and the background-task and link files); an idle
  *                                                       worker keeps its idle marker, report and links (not on /clear)
  *   SubagentStop                             -> `agentstop` blocked marker off if that subagent owned it
@@ -314,6 +315,19 @@ export function buildWorking(payload, prev, now = Date.now(), state = 'working',
 }
 
 /**
+ * Which finished result an idle marker holds (lib/review.mjs, acknowledge). Every Stop is a new one, so it gets a new
+ * `resultAt`. A SessionStart finishes nothing: it keeps the idle marker's stamp, or says `noResult` when there is none
+ * to keep (the app had shut the session down, or it was mid-turn). Exported for tests.
+ */
+export function resultStamp(payload, prev, now = Date.now()) {
+  if (payload.hook_event_name !== 'SessionStart') return { resultAt: now }
+  if (prev?.state !== 'idle') return { noResult: true }
+  if (prev.noResult) return { noResult: true }
+  const at = prev.resultAt || prev.at // a marker an older hook wrote has only its own time
+  return at ? { resultAt: at } : {}
+}
+
+/**
  * The role tag for a UserPromptSubmit payload, or null. Exported for tests. Only a tag at the very
  * start of the user's own text counts (leading whitespace allowed), as `rolePrompt` generates it; a
  * brief or conversation that merely mentions the tag mid-text must not register a role. Leading
@@ -476,6 +490,7 @@ async function main() {
     const prevWork = await readJson(workFile)
     const summary = tail ? turnSummary(tail) : prevWork?.state === 'idle' ? { recap: prevWork.recap || '', lastText: prevWork.lastText || '' } : {}
     const extra = Object.fromEntries(Object.entries(summary).filter(([, v]) => v))
+    Object.assign(extra, resultStamp(payload, prevWork))
     await writeAtomic(workFile, buildWorking(payload, prevWork ? { promptAt: prevWork.promptAt } : null, Date.now(), 'idle', extra))
     await backgroundTasks('idle', payload, home)
     if (payload.hook_event_name !== 'SessionStart') await checkWorkerContextWarn({ sessionId: id, transcriptPath: payload.transcript_path, home })

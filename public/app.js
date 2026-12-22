@@ -25,7 +25,7 @@ let awaitingFilter = false // after `f`: the next key picks a queue filter (c cl
 let sel = null // sessionId of the selected row
 let renaming = null // sessionId being renamed
 let parking = null // the park modal: { sessionId, name } while open
-let undo = null // reverses the last park / unpark / done: { label, run }
+let undo = null // reverses the last park / unpark / done / acknowledge: { label, run }
 let filter = '' // tree search; a non-empty one also shows done sessions
 let seen = new Set()
 let first = true
@@ -296,8 +296,8 @@ const SECTION = { working: 'Working', idle: 'Idle', ready_for_review: 'Ready for
 const hasReadyPr = (r) => (Array.isArray(r.pr) ? r.pr : []).some((p) => p.status === 'ready_to_merge')
 // Parked-but-blocked sessions are still shown, but apart from "Needs you" so that section and the badge agree.
 // "Ready for review" is decided on the server (lib/review.mjs, `readyForReview`): a finished worker, or another session
-// idle with a report or a PR ready to merge. No overdue fuse.
-const sectionOf = (r) => (r.state === 'blocked' && r.parked ? 'parked_blocked' : r.readyForReview ? 'ready_for_review' : r.state)
+// idle with a report or a PR ready to merge. No overdue fuse. An acknowledged one sits as Idle, whatever keeps it busy.
+const sectionOf = (r) => (r.state === 'blocked' && r.parked ? 'parked_blocked' : r.readyForReview ? 'ready_for_review' : r.acknowledged ? 'idle' : r.state)
 const SECTION_RANK = { blocked: 0, parked_blocked: 1, waiting_on_child: 2, ready_for_review: 3, working: 4, idle: 5, unknown: 6 }
 
 function warn(r) {
@@ -351,9 +351,21 @@ function repTag(r) {
   if (!rep?.done) return ''
   const fields = reportFields(rep)
   const open = openRep.has(r.sessionId)
-  const label = REPORT_LABEL[rep.status] || 'ready for review'
+  const label = r.acknowledged && rep.status === 'ready_for_review' ? '✓ acknowledged' : REPORT_LABEL[rep.status] || 'ready for review'
   const arrow = fields.length ? `<b>${open ? '▾' : '▸'}</b>` : ''
   return `<span class="rp rp-${esc(rep.status)}${fields.length ? ' has-det' : ''}${open ? ' open' : ''}" title="${fields.length ? (open ? 'Hide report details' : 'Show report details') : esc(label)}">${esc(label)}${arrow}</span>`
+}
+
+/** The mark on an acknowledged card, unless its report chip already says it. */
+function ackTag(r) {
+  if (!r.acknowledged || (r.report?.done && r.report.status === 'ready_for_review')) return ''
+  return `<span class="rp ak" title="You have seen this result; a new one brings it back to Ready for review">✓ acknowledged</span>`
+}
+
+/** The button on a Ready for review card. */
+function ackBtnHtml(r) {
+  if (!r.readyForReview) return ''
+  return `<button class="ack" type="button" data-id="${esc(r.sessionId)}" title="Acknowledge: I've seen it (y). It sits as Idle until there is a new result">✓ Acknowledge</button>`
 }
 
 /** Expanded structured report details under a card (matching bgList). */
@@ -487,7 +499,7 @@ function treeRow(r, depth) {
   const roll = r.blockedChildren?.length ? ` <span class="ap">${r.blockedChildren.length} blocked</span>` : ''
   return (
     `<div class="q tr s-${r.state}${r.parked ? ' pkd' : ''}${r.done ? ' dn' : ''}${r.sessionId === sel ? ' sel' : ''}"${nd(r)} style="margin-left:${depth * 22}px" data-id="${esc(r.sessionId)}">` +
-    `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span>${lifeTag(r)}${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${name}${taskTag(r)}${warn(r)}${hint}${roll}${repTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}` +
+    `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span>${lifeTag(r)}${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${name}${taskTag(r)}${warn(r)}${hint}${roll}${repTag(r)}${ackTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}` +
     `<span class="wt">${esc(treeStatus(r))}</span></div>${linksHtml(r)}${earlierRunsHtml(r)}${bgList(r)}<span class="go">ENTER ↵ OPEN</span>${r.report?.done ? `<div class="rps">${esc(r.report.done)}</div>` : ''}${repList(r)}${handoffBtnHtml(r)}</div>`
   )
 }
@@ -674,12 +686,13 @@ function rowHtml(r, now) {
   const cmd = r.command || r.tool ? `<div class="cmd mono"><span class="tool">${esc(r.kind === 'question' ? 'asks' : r.tool)}</span>${esc(r.command)}</div>` : ''
   return (
     `<div class="q${r.parked ? ' pkd' : ''}${r.state === 'unknown' ? ' ns' : ''}${working || r.state === 'waiting_on_child' ? ' wk' : ''}${idle ? ' wk id' : ''}${quiet ? ' quiet' : ''}${od ? ' od' : ''}${r.sessionId === sel ? ' sel' : ''}${fresh.has(r.sessionId) ? ' arrive' : ''}" data-id="${esc(r.sessionId)}"${nd(r)}${canBeOverdue(r) ? '' : ' data-nood="1"'}>` +
-    `<div class="r1"><span class="ri" title="${esc(r.role || '')}">${ICON[r.role] || ''}</span><span class="role ${esc(r.role || '')}">${esc(r.role || '')}</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${lifeTag(r)}${mgrTag(r)}${name}${warn(r)}${repTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}<span class="wt num" data-since="${r.since}" title="${esc(`${STATE_LABEL[r.state] || r.state} since ${new Date(r.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`)}">${fmt(now - r.since)}</span></div>` +
-    `<div class="prompt">${r.state === 'waiting_on_child' ? esc(r.prompt) + ' · Enter jumps to it' : working ? workingText(r) : idle ? (r.reviewSummary ? esc(r.reviewSummary) + (r.tasks?.count ? ` · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : '') : r.tasks?.count ? `Idle · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : hasReadyPr(r) ? 'PR ready to merge — waiting for your review' : 'Idle — waiting for your next prompt') : esc(r.prompt)}${r.link ? '' : ' <span class="ap">(terminal session: cannot open from here)</span>'}</div>` +
+    `<div class="r1"><span class="ri" title="${esc(r.role || '')}">${ICON[r.role] || ''}</span><span class="role ${esc(r.role || '')}">${esc(r.role || '')}</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${lifeTag(r)}${mgrTag(r)}${name}${warn(r)}${repTag(r)}${ackTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}<span class="wt num" data-since="${r.since}" title="${esc(`${STATE_LABEL[r.state] || r.state} since ${new Date(r.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`)}">${fmt(now - r.since)}</span></div>` +
+    `<div class="prompt">${r.state === 'waiting_on_child' ? esc(r.prompt) + ' · Enter jumps to it' : working ? workingText(r) : idle ? (r.reviewSummary ? esc(r.reviewSummary) + (r.tasks?.count ? ` · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : '') : r.tasks?.count ? `Idle · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : hasReadyPr(r) ? (r.acknowledged ? 'PR ready to merge' : 'PR ready to merge — waiting for your review') : 'Idle — waiting for your next prompt') : esc(r.prompt)}${r.link ? '' : ' <span class="ap">(terminal session: cannot open from here)</span>'}</div>` +
     cmd +
     linksHtml(r) +
     bgList(r, now) +
     repList(r) +
+    ackBtnHtml(r) +
     handoffBtnHtml(r) +
     fuseHtml(r, now) +
     (fresh.has(r.sessionId) ? '<i class="sweep"></i>' : '') +
@@ -1792,6 +1805,24 @@ function doneSel() {
   lifecycle('/api/done', { sessionId: r.sessionId, done }, done ? `Marked “${r.name}” done` : `Brought back “${r.name}”`, () => post('/api/done', { sessionId: r.sessionId, done: !done }))
 }
 
+/** "I've seen it": a Ready for review card sits as Idle until it has a new result. The selection moves to the next card to review. */
+async function ackSel() {
+  const r = selRow()
+  if (!r) return toast('Nothing to acknowledge')
+  if (r.acknowledged) return toast('Already acknowledged')
+  if (!r.readyForReview) return toast('Only a Ready for review card can be acknowledged')
+  const { sessionId, resultAt, name } = r
+  const ready = items().filter((x) => x.readyForReview)
+  const at = ready.findIndex((x) => x.sessionId === sessionId)
+  const next = at < 0 ? null : ready[at + 1] || ready[at - 1]
+  if (next) sel = next.sessionId
+  await lifecycle('/api/ack', { sessionId, resultAt }, `Acknowledged “${name}”`, async () => {
+    await post('/api/ack', { sessionId, ack: false })
+    sel = sessionId
+    render()
+  })
+}
+
 async function undoLast() {
   if (!undo) return toast('Nothing to undo')
   const { label, run } = undo
@@ -2128,6 +2159,7 @@ const RUN = {
   park: () => (items().length ? parkSel() : toast('Nothing to park')),
   unpark: unparkSel,
   done: () => (items().length ? doneSel() : toast('Nothing to mark done')),
+  ack: () => (items().length ? ackSel() : toast('Nothing to acknowledge')),
   undo: undoLast,
   attach: openPick,
   'handoff-claude': () => { const r = selRow(); return r ? launchHandoff('handoff', r.sessionId, 'claude') : toast('Select a session first') },
@@ -2476,6 +2508,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'P' && items().length) { e.preventDefault(); parkSel() }
   else if (e.key === 'd' && items().length) { e.preventDefault(); doneSel() }
   else if (e.key === 'u') { e.preventDefault(); unparkSel() }
+  else if (e.key === 'y' && (view === 'queue' || view === 'tree' || view === 'parked')) { e.preventDefault(); ackSel() }
   else if (e.key === 'z') { e.preventDefault(); undoLast() }
   else if (e.key === 'p') setView('parked')
   else if (e.key === 's') setView('schedule')
@@ -2527,6 +2560,12 @@ for (const el of [$('#list'), $('#side')]) {
       startHandoff('handoff', ho.dataset.id)
       return
     }
+    const ack = e.target.closest('.ack')
+    if (ack) {
+      e.stopPropagation()
+      sel = ack.dataset.id
+      return void ackSel()
+    }
     const kk = e.target.closest('.lkk')
     if (kk) return openManagerCost(kk.dataset.m)
     const ck = e.target.closest('.lkc')
@@ -2548,7 +2587,7 @@ for (const el of [$('#list'), $('#side')]) {
     if (e.target.closest('.bg')) openBg.has(sel) ? openBg.delete(sel) : openBg.add(sel)
     render()
   })
-  el.addEventListener('dblclick', (e) => { if (e.target.closest('.ho')) return; if (e.target.closest('.q') && !e.target.closest('.lk, .lkm')) openSel() })
+  el.addEventListener('dblclick', (e) => { if (e.target.closest('.ho, .ack')) return; if (e.target.closest('.q') && !e.target.closest('.lk, .lkm')) openSel() })
 }
 // ---- Update app: a banner when the app on disk changed, and a dialog that checks and hard-refreshes ----
 let loadedVersion = ''

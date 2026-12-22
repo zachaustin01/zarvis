@@ -66,6 +66,16 @@
     then shows it as not running. Parking it, marking it done, archiving or deleting it removes it as before.
     Blocked and working entries, managers, the interface and unclassified sessions keep the limits above. An old
     entry coming back into view does not notify.
+  - **Acknowledge** (`y`, the card button or the palette; `POST /api/ack`): "I've seen it". Only a session ready
+    for review can be acknowledged. It is then `acknowledged` instead of `readyForReview` (the same one rule, so the
+    queue, `roster.md`, `npm run roster` and notifications agree) and sits as Idle, still visible and marked. It is
+    stored in `state.json` (`acked`) against one result: the time its turn ended (`resultAt`, stamped on the working
+    marker by every `Stop`), or its report's time if later. Not `promptAt`, which a task-notification turn keeps, and
+    not the card's age, which background tasks move. So any later finished turn or report makes it ready again; for
+    anyone but a worker, so does another PR becoming ready to merge. A `SessionStart` (app restart, resume) finishes
+    nothing and does not bring it back. Acknowledging and undoing it (`z`) notify nothing; a later result follows
+    the notification rule above. Entries older than 30 days are dropped on the next acknowledge or undo, and so are
+    those past the newest 500, but never one younger than 7 days.
 
   Within each section a manager and its workers stay together, and worker cards show `↳ <manager>`. A checkout
   shared by several sessions gets one warning line above the queue.
