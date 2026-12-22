@@ -15,7 +15,7 @@ import { buildQueue } from '../lib/queue.mjs'
 import { readMarkers } from '../lib/markers.mjs'
 import { renderRoster, renderMine, fromTree, fromLookup, managerGroups, workerCounts } from '../lib/roster.mjs'
 import { formatEntry } from '../lib/roster-cli.mjs'
-import { wrapUpRecap, turnSummary, isAutomatedPrompt, buildRoleTag, resultStamp } from '../hooks/zarvis-hook.mjs'
+import { wrapUpRecap, turnSummary, isAutomatedPrompt, buildRoleTag, resultStamp, startsTurn, askedQuestion } from '../hooks/zarvis-hook.mjs'
 
 const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'zarvis-hook.mjs')
 const W = 'aaaaaaaa-1111-4111-8111-000000000001'
@@ -664,3 +664,58 @@ test('acknowledge: undoing on an aged row that was not listed before does not no
   assert.deepEqual(notes([seen]), [])
   assert.deepEqual(notes([]), [])
 })
+
+// --- a message from another session starts a turn (#57) ---
+
+// The shape Claude Code records for a SendMessage from another session.
+const peerRecord = (text) => ({ type: 'user', isMeta: true, origin: { kind: 'peer' }, promptSource: 'system', message: { role: 'user', content: text } })
+const peer = (text) => JSON.stringify(peerRecord(text))
+const PEER_PROMPT = 'Another Claude session sent a message:\n<cross-session-message from="local_x">Now the docs</cross-session-message>'
+const meta = (text) => JSON.stringify({ type: 'user', isMeta: true, message: { role: 'user', content: text } })
+
+test('startsTurn: typed prompts, notifications and peer messages; not other isMeta records or tool results', () => {
+  assert.equal(startsTurn(peerRecord(PEER_PROMPT)), true)
+  assert.equal(startsTurn(JSON.parse(user('hi'))), true)
+  assert.equal(startsTurn({ type: 'user', isMeta: false, origin: { kind: 'task-notification' }, message: { content: '<task-notification></task-notification>' } }), true)
+  assert.equal(startsTurn(JSON.parse(meta('<local-command-caveat>x</local-command-caveat>'))), false)
+  assert.equal(startsTurn({ type: 'user', isMeta: true, origin: { kind: 'channel' }, message: { content: 'x' } }), false)
+  assert.equal(startsTurn(JSON.parse(toolResult('a'))), false)
+  assert.equal(startsTurn(JSON.parse(say('x'))), false)
+})
+
+test('transcript walks stop at a peer message: no older recap, question or text', () => {
+  const first = [user('Do it.'), say('First done.'), wrapUp({ recap: 'First recap', ask: 'Merge it?' }), toolResult('wu1')]
+  const tail = (...more) => [...first, peer(PEER_PROMPT), ...more].join('\n')
+  assert.deepEqual(turnSummary(tail(say('Second done.'))), { recap: '', lastText: 'Second done.' })
+  assert.equal(askedQuestion(tail(say('Second done.'))), null)
+  assert.deepEqual(turnSummary(tail()), { recap: '', lastText: '' })
+  // Another injected record changes nothing.
+  const injected = [...first, meta('<system-reminder>r</system-reminder>')].join('\n')
+  assert.deepEqual(turnSummary(injected), { recap: 'First recap', lastText: 'First done.' })
+  assert.equal(askedQuestion(injected)?.ask, 'Merge it?')
+})
+
+const TABLE = [
+  ['wrap_up recap, then text only: the new text', [wrapUp({ recap: 'First recap' })], [say('Second result.')], { summary: 'Second result.' }],
+  ['wrap_up recap, then a new recap: the new recap', [wrapUp({ recap: 'First recap' })], [wrapUp({ recap: 'Second recap' }, 'wu2'), toolResult('wu2')], { summary: 'Second recap' }],
+  ['wrap_up question, then text only: ready for review, not Needs you', [wrapUp({ recap: 'First recap', ask: 'Merge it?' })], [say('Second result.')], { summary: 'Second result.' }],
+  ['Done: block, then text only: the old report is cleared', [say('Done: First thing\nVerified: tests')], [say('Second result.')], { summary: 'Second result.' }],
+]
+
+for (const [name, firstTurn, secondTurn, want] of TABLE) {
+  test(`hook, peer follow-up: ${name}`, async () => {
+    const h = await hookWorld()
+    h.run('start', { hook_event_name: 'UserPromptSubmit', prompt: 'Do it.' })
+    const one = [user('Do it.'), ...firstTurn]
+    await h.write(one)
+    h.run('idle', { hook_event_name: 'Stop' })
+    h.run('start', { hook_event_name: 'UserPromptSubmit', prompt: PEER_PROMPT })
+    assert.equal(await h.report(), null, 'a message from another session clears the last report')
+    await h.write([...one, toolResult('wu1'), peer(PEER_PROMPT), ...secondTurn])
+    h.run('idle', { hook_event_name: 'Stop' })
+    const r = await h.row()
+    assert.equal(r.state, 'idle')
+    assert.equal(r.readyForReview, true)
+    assert.equal(r.reviewSummary, want.summary)
+  })
+}

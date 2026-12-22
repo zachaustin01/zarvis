@@ -110,11 +110,22 @@ export function pendingTool(tailText) {
 const WRAP_UP = 'mcp__ccd_turn__wrap_up'
 
 /**
+ * Whether a transcript record starts a turn: a user record with text, so not a bare tool_result. The app marks what it
+ * injects `isMeta`, which starts no turn, except a message from another session (`origin.kind: "peer"`): that one gives
+ * this session new work. Task notifications and app events are not `isMeta`, so they count like a typed prompt.
+ */
+export function startsTurn(r) {
+  if (r?.type !== 'user' || (r.isMeta && r.origin?.kind !== 'peer')) return false
+  const content = r.message?.content
+  if (typeof content === 'string') return Boolean(content.trim())
+  return Array.isArray(content) && content.some((p) => p?.type === 'text' && String(p.text ?? '').trim())
+}
+
+/**
  * The question the final turn ended with, or null. Walks the transcript tail backwards to the last
  * tool_use of the turn: it counts only when that is the desktop app's wrap_up with a non-empty `ask`
- * (a recap alone asks nothing) or AskUserQuestion that nothing has answered, and no real user message
- * came after it. A real user message (not a tool_result, not a meta/injected one) ends the search, so
- * an older wrap_up never counts. Subagent (sidechain) records are ignored.
+ * (a recap alone asks nothing) or AskUserQuestion that nothing has answered. A record that starts a
+ * turn (see startsTurn) ends the search, so an older wrap_up or question never counts. Subagent (sidechain) records are ignored.
  */
 export function askedQuestion(tailText) {
   const lines = String(tailText).split('\n')
@@ -128,10 +139,9 @@ export function askedQuestion(tailText) {
     }
     if (!r || typeof r !== 'object' || r.isSidechain) continue
     const content = r.message?.content
-    if (r.type === 'user' && !r.isMeta) {
-      const parts = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []
-      for (const p of parts) if (p?.type === 'tool_result' && p.tool_use_id) answered.add(p.tool_use_id)
-      if (parts.some((p) => p?.type === 'text' && String(p.text ?? '').trim())) return null // the user replied
+    if (r.type === 'user') {
+      if (startsTurn(r)) return null // the user, or another session, replied
+      if (Array.isArray(content)) for (const p of content) if (p?.type === 'tool_result' && p.tool_use_id) answered.add(p.tool_use_id)
       continue
     }
     if (r.type !== 'assistant' || !Array.isArray(content)) continue
@@ -164,9 +174,8 @@ export function lastAssistantText(tailText) {
     }
     if (!r || typeof r !== 'object' || r.isSidechain) continue
     const content = r.message?.content
-    if (r.type === 'user' && !r.isMeta) {
-      const parts = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []
-      if (parts.some((p) => p?.type === 'text' && String(p.text ?? '').trim())) return ''
+    if (r.type === 'user') {
+      if (startsTurn(r)) return ''
       continue
     }
     if (r.type !== 'assistant') continue
@@ -184,7 +193,7 @@ export function lastAssistantText(tailText) {
 }
 
 /**
- * The recap of the desktop app's wrap_up in the current turn, or ''. Walks back to the last real user message
+ * The recap of the desktop app's wrap_up in the current turn, or ''. Walks back to the start of the turn
  * like lastAssistantText; the newest wrap_up of the turn wins. Subagent (sidechain) records are ignored.
  */
 export function wrapUpRecap(tailText) {
@@ -198,9 +207,8 @@ export function wrapUpRecap(tailText) {
     }
     if (!r || typeof r !== 'object' || r.isSidechain) continue
     const content = r.message?.content
-    if (r.type === 'user' && !r.isMeta) {
-      const parts = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []
-      if (parts.some((p) => p?.type === 'text' && String(p.text ?? '').trim())) return ''
+    if (r.type === 'user') {
+      if (startsTurn(r)) return ''
       continue
     }
     if (r.type !== 'assistant' || !Array.isArray(content)) continue
