@@ -31,7 +31,7 @@
  *
  * Only Zarvis's own entries and files are touched; any other hooks and settings are kept as they
  * are. Anything overwritten (the settings/hooks file, or a differing SKILL.md) is backed up next to
- * itself first, and nothing is written if configs are not valid JSON or skill paths are
+ * itself first (same file mode), a symlinked file is written through to its target, and nothing is written if configs are not valid JSON or skill paths are
  * not plain files. Running it again is safe: it leaves exactly one set of hooks and skills.
  */
 import fsp from 'node:fs/promises'
@@ -41,6 +41,7 @@ import { fileURLToPath } from 'node:url'
 import { addHooks, hasHooks, removeHooks } from '../lib/hook-config.mjs'
 import { addAntigravityHooks, hasAntigravityHooks, removeAntigravityHooks } from '../lib/antigravity-hook-config.mjs'
 import { dqEscape } from '../lib/shell.mjs'
+import { writeFileKeeping } from '../lib/write-file.mjs'
 import {
   SKILL_MODES, PLUGIN_DIRS_ENV, SENTINEL, pluginPaths, pluginEnvSource, withPluginEnv, withoutPluginEnv,
   detectPolicy, planManifest, planFile, applyFile, pruneEmpty, pluginHooksText, existingPluginRoot,
@@ -169,9 +170,7 @@ async function writeConfigFile(file, data, existed) {
     backup = `${file}.zarvis-backup-${new Date().toISOString().replace(/[:.]/g, '-')}`
     await fsp.copyFile(file, backup)
   }
-  const tmp = `${file}.${process.pid}.tmp`
-  await fsp.writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`)
-  await fsp.rename(tmp, file)
+  await writeFileKeeping(file, `${JSON.stringify(data, null, 2)}\n`)
   return backup
 }
 
@@ -233,10 +232,7 @@ async function applySkill(plan) {
     await fsp.copyFile(plan.dest, backup)
   }
   if (plan.action === 'write') {
-    await fsp.mkdir(plan.dir, { recursive: true })
-    const tmp = `${plan.dest}.${process.pid}.tmp`
-    await fsp.writeFile(tmp, plan.shipped)
-    await fsp.rename(tmp, plan.dest)
+    await writeFileKeeping(plan.dest, plan.shipped)
   } else {
     await fsp.rm(plan.dest)
     await fsp.rmdir(plan.dir).catch(() => {})
