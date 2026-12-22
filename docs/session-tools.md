@@ -98,7 +98,7 @@ npm run costs -- [--range today|7d|30d|all] [--group project|manager] [--project
 what you are billed, so the view says "API-equivalent estimate" everywhere. A model with no price in the table is
 **unpriced**: its tokens are shown, its cost is left out of the dollars and flagged, never guessed. Not modelled: the Batch API
 discount, fast-mode premiums, the US data-residency multiplier, server-tool fees. Prices live in `lib/pricing.mjs`
-(source: <https://platform.claude.com/docs/en/about-claude/pricing>, checked 2026-10-29); override or add models in
+(source: <https://platform.claude.com/docs/en/about-claude/pricing>, checked 2026-12-22); override or add models in
 `~/.zarvis/pricing.json` (honours `ZARVIS_HOME`), per million tokens:
 
 ```json

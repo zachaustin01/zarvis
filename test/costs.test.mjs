@@ -113,6 +113,15 @@ test('pricing: exact id, date suffix ignored, family prefix flagged, unknown is 
   for (const m of ['gpt-4', 'claude-3-opus-20240229', '', null, 'claude']) assert.equal(priceFor(m), null, String(m))
 })
 
+test('pricing: the 5.6 ids have their own rows instead of falling back to the 5 family', () => {
+  for (const [m, rates] of [['claude-opus-5-6', [4, 5, 8, 0.2, 20]], ['claude-sonnet-5-6', [2, 2.5, 4, 0.1, 10]]]) {
+    const hit = priceFor(m)
+    assert.equal(hit.match, 'exact', m)
+    const r = hit.price
+    assert.deepEqual([r.input, r.cacheWrite5m, r.cacheWrite1h, r.cacheRead, r.output], rates, m)
+  }
+})
+
 test('pricing: cost is tokens x each rate per million, per type; the Haiku 5.5 long-prompt tier applies per request', () => {
   const t = { input: 1_000_000, output: 1_000_000, cacheRead: 1_000_000, cacheWrite5m: 1_000_000, cacheWrite1h: 1_000_000 }
   assert.equal(costOf(t, prices['claude-opus-5-5']), 4 + 20 + 0.2 + 5 + 8)
@@ -311,7 +320,7 @@ test('npm run costs: the same numbers as the model, per project, with honesty li
   assert.match(r.text, /big-thing \(tagged\) — \$12\.00 · 2\.0M tokens · 2 sessions/) // manager + its worker, who follows the tag
   assert.match(r.text, /Unpriced: 777 tokens on claude-mystery-9/)
   assert.match(r.text, /managers \$2\.00, workers \$10\.0/)
-  assert.match(r.text, /platform\.claude\.com\/docs\/en\/about-claude\/pricing \(checked 2026-10-29\)/)
+  assert.match(r.text, /platform\.claude\.com\/docs\/en\/about-claude\/pricing \(checked 2026-12-22\)/)
   const j = JSON.parse((await go('--range', 'all', '--json')).text)
   assert.equal(j.totals.cost, 12)
   assert.equal(j.projects.find((p) => p.project === 'big-thing').sessions, 2)
@@ -335,7 +344,7 @@ test('server: GET /api/costs returns the report for ?range, never touches the re
     assert.equal(j.range, 'today')
     assert.equal(j.totals.cost, 4)
     assert.deepEqual(j.projects.map((x) => x.project), ['alpha']) // derived from the transcript's cwd: no desktop record for it
-    assert.equal(j.pricing.checked, '2026-10-29')
+    assert.equal(j.pricing.checked, '2026-12-22')
     assert.equal(j.scanning, null)
     assert.equal((await (await fetch(`${base}/api/costs?range=bogus`)).json()).range, '7d')
     assert.equal((await (await fetch(`${base}/api/costs?range=all&project=zzz`)).json()).projects.length, 0)
