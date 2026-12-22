@@ -290,10 +290,10 @@ test('pagination: nothing scrolls, lists page by measured height, page keys do n
   assert.doesNotMatch(css, /scrollbar-width/)
   assert.doesNotMatch(app, /scrollIntoView/) // nothing to scroll to
   for (const fn of ['renderTree', 'renderParked', 'render']) assert.match(app, new RegExp(`function ${fn}\\(\\) \\{\\n(  \\w+\\(\\)\\n)+  paginateList\\(\\)`)) // every list view is paged
-  assert.match(app, /paginate\(heights, heads, avail\)/)
+  assert.match(app, /paginate\(heights, heads, avail, extras\)/) // the selection never moves a page break
   assert.match(app, /e\.key === 'PageDown' \|\| e\.key === '\]'/)
   assert.match(app, /e\.key === 'PageUp' \|\| e\.key === '\['/)
-  assert.match(app, /if \(changed && at >= 0\) page = pageOfIndex\(pages, at\)/) // follow a changed selection, never a live push
+  assert.match(app, /if \(at >= 0\) page = pageOfIndex\(pages, at\)/) // the selection is never left off screen
   assert.match(app, /flagElsewhere\(pageUrgency\(\), page\)/)
   assert.match(app, /addEventListener\('wheel'/)
   assert.match(app, /addEventListener\('touchend'/)
@@ -382,8 +382,10 @@ test('l switches the queue between three lanes and the single list: remembered, 
   assert.match(app, /useLanes\(\) \? splitLanes\(rest, sectionOf\)\.flat\(\) : rest/)
   assert.match(app, /if \(useLanes\(\)\) list\.innerHTML = sharedWarnHtml\(rest\) \+ lanesHtml\(rest, now\)/)
   assert.match(app, /if \(view === 'queue' && \$\('#list > \.lanes'\)\) return paginateLanes\(\)/)
-  assert.match(app, /laneElsewhere\(laneInfo\.pages, laneUrgency\(\), page\)/)
-  assert.match(app, /hopLane\(laneInfo\.ids, laneSlices\(laneInfo\.pages, page\), sel, dir\)/)
+  assert.match(app, /laneElsewhere\(laneInfo\.pages, laneUrgency\(\), laneAt\)/)
+  assert.match(app, /followLanes\(pages, ids, laneAt, renaming \|\| sel, laneAnchors\)/)
+  assert.match(app, /data-turn="1"/) // each lane heading has its own arrows
+  assert.match(app, /hopLane\(laneInfo\.ids, laneSlices\(laneInfo\.pages, laneAt\), sel, dir\)/)
   assert.match(css, /\.lanes\{display:grid;grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/)
   assert.doesNotMatch(css.slice(css.indexOf('Queue lanes (l)')), /animation/)
   assert.match(sheet(html), /<kbd>l<\/kbd><\/span><span class="kd">Queue lanes/)

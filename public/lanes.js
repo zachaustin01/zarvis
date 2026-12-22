@@ -41,54 +41,49 @@ export function lanesActive({ on, view, width, rail = 0, side = 0 }) {
   return width - rail - side >= LANES.length * LANE_MIN_W + LANE_GAPS
 }
 
-/** How many pages the lanes take together: the longest lane's count. */
-export const lanePageCount = (lanePages) => Math.max(1, ...lanePages.map((p) => p.length))
+const clampAt = (pages, p) => Math.max(0, Math.min(p || 0, pages.length - 1))
+
+/** The [start, end) each lane shows, `at[lane]` being that lane's page. */
+export const laneSlices = (lanePages, at) => lanePages.map((p, i) => (p.length ? p[clampAt(p, at[i])] : [0, 0]))
 
 /**
- * The [start, end) each lane shows on page `page`. A lane with fewer pages keeps showing its last one, so a lane that
- * fits (usually Needs you) never disappears while the long one is turned.
+ * Each lane's page after a redraw. The selection's lane turns to the selection, so it is never off screen. Another
+ * lane holds its place: the page with the first still-present row of `anchors[lane]` (what it showed last), though a
+ * lane on its first page stays there, where new and longest-waiting rows appear. `ids[lane][i]` is '' for a heading.
  */
-export const laneSlices = (lanePages, page) => lanePages.map((p) => (p.length ? p[Math.min(page, p.length - 1)] : [0, 0]))
+export function followLanes(lanePages, ids, at, sel, anchors = []) {
+  return lanePages.map((pages, lane) => {
+    const pageOf = (id) => {
+      const i = id ? ids[lane].indexOf(id) : -1
+      return i < 0 ? -1 : pages.findIndex(([a, b]) => i >= a && i < b)
+    }
+    let to = pageOf(sel)
+    if (to < 0 && at[lane] > 0) to = (anchors[lane] || []).map(pageOf).find((p) => p >= 0) ?? -1
+    return to < 0 ? clampAt(pages, at[lane]) : to
+  })
+}
 
-/** Which page puts item `index` of lane `lane` on screen: the current one if it already shows, else the lane's own page for it. */
-export function lanePageFor(lanePages, lane, index, current) {
-  const pages = lanePages[lane] || []
-  const [s, e] = laneSlices(lanePages, current)[lane] || [0, 0]
-  if (index >= s && index < e) return current
-  const at = pages.findIndex(([a, b]) => index >= a && index < b)
-  return at < 0 ? current : at
+/**
+ * The lane that ] / [ turn: the selection's, or, when that one fits on a page (or the selection is outside the
+ * lanes), the one with the most pages. -1 when every lane fits.
+ */
+export function turnLane(lanePages, ids, sel) {
+  const own = ids.findIndex((l) => l.includes(sel))
+  if (own >= 0 && lanePages[own].length > 1) return own
+  const counts = lanePages.map((p) => p.length)
+  const most = Math.max(0, ...counts)
+  return most > 1 ? counts.indexOf(most) : -1
 }
 
 const RANK = { '': 0, amber: 1, red: 2 }
 
-/**
- * The most urgent flag among items not on screen at `page`: what the pager has to signal. `flags[lane][i]` is item i's
- * own ('' | 'amber' | 'red'). Unlike flagElsewhere, a lane's last page shown again on later pages is not "elsewhere".
- */
-export function laneElsewhere(lanePages, flags, page) {
-  const shown = laneSlices(lanePages, page)
-  let worst = ''
-  flags.forEach((fl, lane) => {
+/** Per lane, the most urgent flag among its rows off screen. `flags[lane][i]` is row i's own ('' | 'amber' | 'red'). */
+export function laneElsewhere(lanePages, flags, at) {
+  const shown = laneSlices(lanePages, at)
+  return flags.map((fl, lane) => {
     const [s, e] = shown[lane] || [0, 0]
-    fl.forEach((f, i) => { if ((i < s || i >= e) && RANK[f] > RANK[worst]) worst = f })
+    return fl.reduce((worst, f, i) => ((i < s || i >= e) && RANK[f] > RANK[worst] ? f : worst), '')
   })
-  return worst
-}
-
-/**
- * The row to select after turning to `page`: the first row of `prefer` (the selection's lane) on that page when that
- * lane has such a page, else the first row of the first lane that does. `ids[lane][i]` is '' for a heading. '' if none.
- */
-export function firstLaneRow(lanePages, ids, page, prefer = 0) {
-  const order = [prefer, ...LANES.map((_, i) => i).filter((i) => i !== prefer)]
-  for (const lane of order) {
-    const pages = lanePages[lane] || []
-    if (page >= pages.length) continue
-    const [s, e] = pages[page]
-    const id = (ids[lane] || []).slice(s, e).find(Boolean)
-    if (id) return id
-  }
-  return ''
 }
 
 /**

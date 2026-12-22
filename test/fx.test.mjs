@@ -310,7 +310,7 @@ test('pushSample keeps the newest SPARK_MAX; sparkPoints scales to the peak, new
   assert.equal(sparkPoints([0, 2, 1], 64, 18), '1.0,17.0 32.0,1.0 63.0,9.0') // peak at the top, last sample at the right edge
 })
 
-import { paginate, clampPage, pageOfIndex, firstRowOn, pageFlags, flagElsewhere, wheelFlip, pageLabel, fitCount, windowAround } from '../public/fx.js'
+import { paginate, clampPage, pageOfIndex, firstRowOn, pageFlags, flagElsewhere, wheelFlip, wheelGesture, pageLabel, fitCount, windowAround } from '../public/fx.js'
 
 test('paginate: greedy by measured heights, a heading never ends a page, every page has an item', () => {
   assert.deepEqual(paginate([], [], 500), [[0, 0]])
@@ -360,6 +360,41 @@ test('wheelFlip: past the threshold, once per cooldown, vertical or horizontal',
   assert.equal(wheelFlip({ dx: 90, dy: 5, now: 1000 }), 1)
   assert.equal(wheelFlip({ dy: 80, now: 1100, lastFlipAt: 1000 }), 0) // momentum tail of the same swipe
   assert.equal(wheelFlip({ dy: 80, now: 1500, lastFlipAt: 1000 }), 1)
+})
+
+test('paginate: room for whichever item on the page gets selected, so paging never depends on the selection', () => {
+  const h = [100, 100, 100, 100]
+  const none = [false, false, false, false]
+  assert.deepEqual(paginate(h, none, 250, [0, 0, 0, 0]), [[0, 2], [2, 4]])
+  assert.deepEqual(paginate(h, none, 230, [40, 40, 40, 40]), [[0, 1], [1, 2], [2, 3], [3, 4]])
+  assert.deepEqual(paginate(h, none, 240, [40, 0, 0, 0]), [[0, 2], [2, 4]])
+  assert.deepEqual(paginate(h, none, 220, [0, 0, 0, 30]), [[0, 2], [2, 3], [3, 4]])
+})
+
+// Events [t, dy] through wheelGesture: the turns it makes.
+const turns = (events) => {
+  let state = {}
+  return events.flatMap(([t, dy, dx = 0]) => {
+    const r = wheelGesture(state, { dx, dy, t })
+    state = r.state
+    return r.dir ? [r.dir] : []
+  })
+}
+
+test('wheelGesture: one turn per gesture, small deltas add up', () => {
+  const flick = Array.from({ length: 150 }, (_, i) => [i * 16, 300 * 0.97 ** i])
+  assert.deepEqual(turns(flick), [1]) // the momentum tail never turns again
+  assert.deepEqual(turns([[0, 10], [16, 10], [32, 10], [48, 10], [64, 10]]), [1])
+  assert.deepEqual(turns([[0, 10], [500, 10], [1000, 10], [1500, 10]]), []) // separate tiny nudges do not
+  assert.deepEqual(turns([[0, 100], [200, 100], [400, 100]]), [1, 1, 1]) // mouse notches
+  assert.deepEqual(turns([[0, 100], [30, -100]]), [1, -1]) // turning back
+  assert.deepEqual(turns([[0, 5, -90]]), [-1])
+  assert.deepEqual(turns([[0, 0]]), [])
+})
+
+test('wheelGesture: a new flick on top of old momentum turns again', () => {
+  const tail = Array.from({ length: 30 }, (_, i) => [i * 16, 200 * 0.92 ** i])
+  assert.deepEqual(turns([...tail, [480, 120], [496, 140]]), [1, 1])
 })
 
 test('pageLabel, fitCount and windowAround', () => {

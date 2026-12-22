@@ -506,6 +506,8 @@ textarea{overflow:hidden;resize:none}
 .pg-al{display:none}
 .pager.pg-amber,.pager.pg-red{border-top:1px solid currentColor}
 .pager.pg-amber{color:var(--am)}.pager.pg-red{color:var(--rd)}
+.lane-nav.pg-amber .lane-pg{color:var(--am)}.lane-nav.pg-red .lane-pg{color:var(--rd)}
+.lane-nav.pg-amber .lane-pg::before,.lane-nav.pg-red .lane-pg::before{content:"● "}
 .pager.pg-amber .pg-al,.pager.pg-red .pg-al{display:inline;text-transform:uppercase;letter-spacing:.12em}
 .pager.pg-amber #pgTxt,.pager.pg-red #pgTxt{animation:pgpulse 2.4s ease-in-out infinite}
 .pg-hint{color:var(--t3);letter-spacing:.08em}
@@ -732,14 +734,18 @@ body.v-costs .wrap{max-width:1180px}
 .pl.prj .pk2{grid-column:4;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--cy)}
 
 /* Queue lanes (l): Needs you / review, Working, Idle / no signal side by side. Static: lanes and their headings never
-   animate, so a redraw restarts nothing; each lane pages on its own under the one pager. */
+   animate, so a redraw restarts nothing; each lane pages on its own from its heading. */
 body.lanes-on .wrap.has-side,body.lanes-on .wrap{max-width:1880px}
 body.lanes-on .projbar{max-width:1880px}
 .lanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
 .lane{min-width:0}
 .lane-hd{display:flex;align-items:center;gap:8px;letter-spacing:.2em;padding-bottom:6px;border-bottom:1px solid var(--lc,var(--cyd));color:var(--lc,var(--t2))}
 .lane-hd .lane-n{font-weight:600;letter-spacing:.04em;color:var(--t1)}
-.lane-hd .lane-pg{margin-left:auto;letter-spacing:.06em;font-size:11px;color:var(--t2)}
+.lane-nav{margin-left:auto;display:flex;align-items:center;letter-spacing:.06em;font-size:11px;color:var(--t2)}
+.lane-nav[hidden]{display:none}
+.lane-nav [role=button]{cursor:pointer;font-size:16px;line-height:1;padding:0 8px;color:var(--cy);user-select:none}
+.lane-nav [role=button].dim{color:var(--t3);cursor:default}
+.lane-nav [role=button]:hover:not(.dim){color:var(--t1)}
 .lane-attn{--lc:var(--am)}.lane-work{--lc:var(--cy)}.lane-rest{--lc:var(--t3)}
 .lane .hd.sec{margin-top:12px;font-size:11px}.lane .hd.sec:first-child{margin-top:0}
 .lane-empty{padding:18px 4px;font-size:13px}

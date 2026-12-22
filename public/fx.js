@@ -326,7 +326,7 @@ export function sparkPoints(samples, w, h, pad = 1) {
  * first row). Every page holds at least one item, so a row taller than the window still gets a page.
  * Returns [[start, end), …]; an empty list is one empty page.
  */
-export function paginate(heights, heads, avail) {
+export function paginate(heights, heads, avail, extras = []) {
   const n = heights.length
   if (!n) return [[0, 0]]
   const pages = []
@@ -334,7 +334,11 @@ export function paginate(heights, heads, avail) {
   while (s < n) {
     let e = s
     let sum = 0
-    while (e < n && (e === s || sum + heights[e] <= avail)) sum += heights[e++]
+    let grow = 0 // the most any one item on this page adds when selected
+    while (e < n && (e === s || sum + heights[e] + Math.max(grow, extras[e] || 0) <= avail)) {
+      grow = Math.max(grow, extras[e] || 0)
+      sum += heights[e++]
+    }
     if (e < n && e - 1 > s && heads[e - 1]) e-- // a heading is never the last thing on a page
     pages.push([s, e])
     s = e
@@ -371,6 +375,30 @@ export function wheelFlip({ dx = 0, dy = 0, now, lastFlipAt = 0, threshold = 40,
   const d = Math.abs(dy) >= Math.abs(dx) ? dy : dx
   if (Math.abs(d) < threshold) return 0
   return d > 0 ? 1 : -1
+}
+
+/** A quiet gap this long ends a wheel gesture. Momentum events come every 8 to 17 ms. */
+const GESTURE_GAP = 100
+
+/**
+ * Wheel and trackpad to page turns, one per gesture, so a flick's momentum tail never turns a second page. Small
+ * deltas add up to the threshold. A sharp rise well after a turn is a new flick on top of the old momentum.
+ * `state` is the last call's ({} at first); `t` is the event's time in ms. Returns { dir: -1 | 0 | 1, state }.
+ */
+export function wheelGesture(state, { dx = 0, dy = 0, t }, { threshold = 40, cooldown = 380 } = {}) {
+  const d = Math.abs(dy) >= Math.abs(dx) ? dy : dx
+  if (!d) return { dir: 0, state }
+  const { lastT = -Infinity, last = 0, turnedAt = null } = state
+  const flick = turnedAt !== null && t - turnedAt >= cooldown && Math.abs(d) >= threshold && Math.abs(d) > Math.abs(last) * 1.8
+  const fresh = t - lastT > GESTURE_GAP || Math.sign(d) !== Math.sign(last) || flick
+  const sum = (fresh ? 0 : state.sum) + d
+  let turned = fresh ? null : turnedAt
+  let dir = 0
+  if (turned === null && Math.abs(sum) >= threshold) {
+    dir = Math.sign(sum)
+    turned = t
+  }
+  return { dir, state: { lastT: t, last: d, sum, turnedAt: turned } }
 }
 
 /** "PAGE 2/4" */
