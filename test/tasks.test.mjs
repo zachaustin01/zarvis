@@ -6,7 +6,7 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { launchOf, stoppedId, fromStopEntry, reconcile, liveTasks, finishedText, trackTasks, readAllTasks, tasksFile, MAX_TASK_AGE_MS } from '../lib/tasks.mjs'
 import { buildQueue, taskSummary } from '../lib/queue.mjs'
-import { renderRoster } from '../lib/roster.mjs'
+import { renderRoster, renderMine } from '../lib/roster.mjs'
 
 const SID = 'f6cce3a1-cd4c-4de5-bb8d-e7375ea36a85'
 const HOOK = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'hooks', 'zarvis-hook.mjs')
@@ -164,5 +164,6 @@ test('queue rows and the roster carry the task count', async () => {
   assert.equal(plain.state, 'idle', 'no background tasks: the turn end stands')
   assert.equal(taskSummary([{ id: 'x', kind: 'shell', label: '', startedAt: 1, until: 0 }], NOW + MAX_TASK_AGE_MS).count, 0)
   const tree = { interface: [], archived: [], managers: [{ name: 'M', sessionId: 'm1', project: 'p', children: [{ name: 'W', state: 'idle', tasks: { count: 2 }, sessionId: SID, project: 'p', branch: 'b' }] }] }
-  assert.match(renderRoster(tree, [], NOW), /W — idle \(2 background tasks running\)/)
+  assert.match(renderMine(tree, 'm1', { now: NOW }), /W — idle \(2 background tasks running\)/)
+  assert.match(renderRoster(tree, [], NOW), /- M — no signal — 1 working — p\n/, 'background tasks count as working in the index')
 })

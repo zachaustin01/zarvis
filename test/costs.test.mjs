@@ -12,7 +12,7 @@ import { readTags, setTag, clearTag, resolveProject, cleanProject } from '../lib
 import { runCosts, formatReport, parseArgs } from '../lib/costs-cli.mjs'
 import { runProject } from '../lib/project-cli.mjs'
 import { buildLookup } from '../lib/lookup.mjs'
-import { renderRoster } from '../lib/roster.mjs'
+import { renderRoster, renderMine } from '../lib/roster.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'zarvis-costs-'))
@@ -261,10 +261,11 @@ test('lookup carries the effective project and where it came from; worktrees rol
   assert.equal((await buildLookup(world({ projectTags: { [id(2)]: { project: 'mine' } } }))).find((e) => e.sessionId === id(2)).project, 'mine')
 })
 
-test('the roster file marks a tagged project', () => {
+test('the roster index and the manager view mark a tagged project', () => {
   const w = { name: 'W', state: 'idle', project: 'big', projectSource: 'manager', branch: '', sessionId: id(2), tasks: {} }
-  const t = { interface: [], managers: [{ name: 'M', sessionId: id(1), project: 'big', projectSource: 'explicit', state: 'idle', children: [w] }], orphans: [], unclassified: [] }
-  assert.match(renderRoster(t, [], NOW), /project big \(tagged\)/)
+  const t = { interface: [], managers: [{ name: 'M', sessionId: id(1), project: 'big', projectSource: 'explicit', state: 'idle', lastActivityAt: NOW, children: [w] }], orphans: [], unclassified: [] }
+  assert.match(renderMine(t, id(1), { now: NOW }), /- M — idle — big \(tagged\)\n/)
+  assert.match(renderRoster(t, [], NOW), /big \(tagged\)/)
 })
 
 test('npm run project: set by id and by name, a manager\'s workers follow, clear, list, refusals', async () => {

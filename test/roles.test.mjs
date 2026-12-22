@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { classify, childrenOf, NO_ROLE, roleMarker, rolePrompt, isNewSessionRole } from '../lib/roles.mjs'
-import { renderRoster, visibleInterfaces, isGhostInterface } from '../lib/roster.mjs'
+import { renderRoster, renderMine, visibleInterfaces, isGhostInterface } from '../lib/roster.mjs'
 import { applyRoles, newSessionLink } from '../lib/queue.mjs'
 import { setRole, readState } from '../lib/state.mjs'
 import { buildRoleTag, spawnsWorker } from '../hooks/zarvis-hook.mjs'
@@ -96,21 +96,28 @@ test('roleMarker only builds tags for real roles and clean parents', () => {
   assert.equal(roleMarker(''), '')
 })
 
-test('roster lists each manager with its workers and is stable across renders', () => {
+test('roster index counts each manager\'s workers, names blocked ones, and is stable across renders', () => {
+  const NOW = Date.UTC(2026, 11, 1)
   const w = { sessionId: id(3), desktopSessionId: `local_${id(3)}`, name: 'Fix  login', state: 'blocked', project: 'api', branch: 'main' }
-  const tree = { interface: [], managers: [{ sessionId: id(2), name: 'Auth', project: 'api', children: [w] }, { sessionId: id(4), name: 'Empty', project: '', children: [] }], orphans: [], unclassified: [] }
-  const text = renderRoster(tree)
-  assert.match(text, /## Manager: Auth/)
-  assert.match(text, /Fix login — blocked — api › main/)
-  assert.match(text, new RegExp(`session \\\`${id(3)}\\\``))
-  assert.match(text, /workers: none attached/)
-  assert.equal(renderRoster(tree), text)
+  const tree = { interface: [], managers: [{ sessionId: id(2), name: 'Auth', project: 'api', state: 'idle', children: [w] }, { sessionId: id(4), name: 'Empty', project: '', state: 'idle', lastActivityAt: NOW, children: [] }], orphans: [], unclassified: [] }
+  const text = renderRoster(tree, [], NOW)
+  assert.match(text, /- Auth — idle — 1 blocked — api\n/)
+  assert.match(text, new RegExp(`blocked: Fix login \\(\\\`${id(3)}\\\`\\)`))
+  assert.match(text, /- Empty — idle — no workers\n/)
+  assert.equal(renderRoster(tree, [], NOW), text)
   assert.match(renderRoster({ interface: [], managers: [], orphans: [], unclassified: [] }), /No managers yet/)
+  const mine = renderMine(tree, id(2), { now: NOW })
+  assert.match(mine, /Fix login — blocked — api › main/)
+  assert.match(mine, new RegExp(`session \\\`${id(3)}\\\``))
+  assert.match(renderMine(tree, id(4), { now: NOW }), /## Workers\n- none live/)
+  assert.equal(renderMine(tree, id(3), { now: NOW }), '', 'a worker has no manager view')
 })
 
 test('rolePrompt gives every role a pointer line, and others nothing', () => {
-  assert.equal(rolePrompt('interface'), '[zarvis: role=interface] Use the zarvis-interface skill (installed by npm run setup) for your role. The roster is ~/.zarvis/roster.md.')
-  assert.equal(rolePrompt('manager', '', '/r.md'), '[zarvis: role=manager] Your workers are listed in /r.md. Use the zarvis-manager skill (installed by npm run setup) for your role.')
+  assert.equal(rolePrompt('interface'), '[zarvis: role=interface] Use the zarvis-interface skill (installed by npm run setup) for your role. The roster index is ~/.zarvis/roster.md.')
+  assert.equal(rolePrompt('manager', '', '/r.md'), '[zarvis: role=manager] Use the zarvis-manager skill (installed by npm run setup) for your role. Your workers, checkouts and locks: `npm run roster -- mine --by <your session id>`.')
+  assert.equal(rolePrompt('manager', '', '/r.md', 'node "/z/scripts/roster.mjs"'), '[zarvis: role=manager] Use the zarvis-manager skill (installed by npm run setup) for your role. Your workers, checkouts and locks: `node "/z/scripts/roster.mjs" mine --by <your session id>`.')
+  assert.ok(!rolePrompt('manager', '', '/r.md').includes('/r.md'), 'a manager is not sent to the whole roster file')
   assert.equal(rolePrompt('worker', id(2)), `[zarvis: role=worker parent=${id(2)}] Use the zarvis-worker skill (installed by npm run setup) for your role.`)
   assert.equal(rolePrompt('worker'), '[zarvis: role=worker] Use the zarvis-worker skill (installed by npm run setup) for your role.')
   assert.equal(rolePrompt('boss'), '')
@@ -149,18 +156,21 @@ test('setRole stores NO_ROLE with no parent; empty still drops the entry', async
   assert.deepEqual((await readState(file)).roles, {})
 })
 
-test('roster lists parked workers apart, with reason, date, session id and the first line of the note', () => {
+test('roster keeps parked workers out: the index counts them, the manager view counts them and lists wakes', () => {
+  const NOW = Date.UTC(2026, 9, 27)
   const live = { sessionId: id(3), name: 'Live', state: 'idle', project: 'api', branch: 'main' }
   const parked = { sessionId: id(5), desktopSessionId: `local_${id(5)}`, name: 'Old  job', state: 'idle', project: 'api', branch: 'fix/x', parked: { parkedAt: Date.UTC(2026, 9, 26, 12), reason: 'merged in PR 7', wake: { type: 'date', value: '2026-11-01' }, handoffNote: '\nBranch fix/x, PR 7.\nVerified by tests.' } }
-  const tree = { interface: [], managers: [{ sessionId: id(2), name: 'Auth', project: 'api', children: [live, parked] }, { sessionId: id(4), name: 'Done', project: '', children: [{ ...parked, sessionId: id(6) }] }], orphans: [], unclassified: [] }
-  const text = renderRoster(tree)
-  const [auth, other] = text.split('## Manager: ').slice(1)
-  assert.match(auth, /- workers:\n  - Live — idle/)
-  assert.match(auth, /- parked .*:\n  - Old job — parked — merged in PR 7 — 2026-10-26 — wakes 2026-11-01 — api › fix\/x/)
-  assert.match(auth, new RegExp(`session \\\`${id(5)}\\\` · app[^\\n]*\\n    note: Branch fix/x, PR 7\\.\\n`))
-  assert.ok(!/Verified by tests/.test(auth), 'only the first line of the note')
-  assert.match(other, /workers: none live/)
-  assert.ok(!/Old job — idle/.test(text), 'a parked worker is not listed as live')
+  const tree = { interface: [], managers: [{ sessionId: id(2), name: 'Auth', project: 'api', state: 'idle', children: [live, parked] }, { sessionId: id(4), name: 'Done', project: '', state: 'idle', children: [{ ...parked, sessionId: id(6), parked: { ...parked.parked, wake: null } }] }], orphans: [], unclassified: [] }
+  const text = renderRoster(tree, [], NOW)
+  assert.match(text, /- Auth — idle — 1 idle · 1 parked — api\n/)
+  assert.match(text, /- Done — idle — 1 parked\n/)
+  assert.ok(!text.includes('Old job') && !text.includes('merged in PR 7') && !text.includes('Branch fix/x'), 'no parked detail or note in the index')
+  const auth = renderMine(tree, id(2), { now: NOW })
+  assert.match(auth, /## Workers\n {2}- Live — idle/)
+  assert.match(auth, new RegExp(`- parked: 1\\n {2}- Old job — wakes 2026-11-01 — session \\\`${id(5)}\\\``))
+  assert.ok(!/Old job — idle/.test(auth), 'a parked worker is not listed as live')
+  assert.ok(!/Verified by tests|Branch fix/.test(auth), 'no handoff note in the manager view')
+  assert.match(renderMine(tree, id(4), { now: NOW }), /- none live\n- parked: 1\n/)
 })
 
 test('a fresher cwd (from the hook marker) beats the record\'s', () => {
@@ -239,7 +249,7 @@ test('aged-out Antigravity swarm worker with pre-enriched agyMeta retains runtim
     children: [workerNode],
   }
   const tree = { interface: [], managers: [mgrNode], orphans: [], unclassified: [] }
-  const roster = renderRoster(tree)
+  const roster = renderMine(tree, mgrId)
   assert.match(roster, /- @worker-1: optimize database queries for analytics — idle — analytics › develop/)
   assert.equal(workerNode.runtime, 'antigravity')
 })

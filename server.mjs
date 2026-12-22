@@ -29,7 +29,7 @@ import { readState, setOverlay, setRole, parkSession, unparkSession, setDone } f
 import { readClaims, claimView, realDeps, psLstart } from './lib/claims.mjs'
 import { resourceViews, freeNotifications } from './lib/resources.mjs'
 import { readEvents, appendEvent, buildEvent, scmTransitionEvent } from './lib/events.mjs'
-import { visibleRows, lifecycleOf, hideDone, archivedParked, resumedParks, isWakeReady } from './lib/lifecycle.mjs'
+import { visibleRows, lifecycleOf, archivedParked, resumedParks, isWakeReady } from './lib/lifecycle.mjs'
 import { readTags, resolveProject } from './lib/project-tags.mjs'
 import { createUsageScanner } from './lib/usage.mjs'
 import { costsReport } from './lib/costs-cli.mjs'
@@ -503,12 +503,14 @@ function readJson(req) {
   })
 }
 
-// --- the roster file: every manager with its workers, for the managers themselves to read ---
+// --- the roster file: the index of active managers, for the interface (managers run `roster -- mine`) ---
 const ROSTER_FILE = path.join(ZARVIS_HOME, 'roster.md')
+// How a new manager runs the roster CLI for its own view (`mine`): this clone's script, by absolute path.
+const ROSTER_CMD = `node "${path.join(path.dirname(fileURLToPath(import.meta.url)), 'scripts', 'roster.mjs')}"`
 let lastRoster = ''
 async function writeRoster() {
   const snap = await readWorldSnapshot()
-  const text = renderRoster(hideDone(await currentTree(snap)), await currentClaims(snap), Date.now(), await currentResources(snap))
+  const text = renderRoster(await currentTree(snap), await currentClaims(snap), Date.now(), await currentResources(snap))
   if (text === lastRoster) return
   await fsp.mkdir(ZARVIS_HOME, { recursive: true })
   const tmp = `${ROSTER_FILE}.${process.pid}.tmp`
@@ -763,7 +765,7 @@ const server = http.createServer(async (req, res) => {
       const folder = await usableFolder(row?.folder)
       const marker = roleMarker(role, parent)
       // Managers and the interface also get one line saying where to learn the job; only the tag is parsed.
-      const prompt = rolePrompt(role, parent, ROSTER_FILE)
+      const prompt = rolePrompt(role, parent, ROSTER_FILE, ROSTER_CMD)
       const link = newSessionLink(folder, prompt, rt)
       const allowKeystrokes = !KEYSTROKES_FORBIDDEN && (KEYSTROKES_ALLOWED || Boolean(clientKeystrokes))
       const openResult = await openNewSession(link, rt, folder, prompt, allowKeystrokes)
@@ -797,7 +799,7 @@ const server = http.createServer(async (req, res) => {
       let prompt = ''
       if (mode === 'handoff') {
         folder = await resolveHandoffFolder(target, usableFolder)
-        prompt = buildHandoffPrompt(target, { rosterFile: ROSTER_FILE })
+        prompt = buildHandoffPrompt(target, { rosterFile: ROSTER_FILE, rosterCmd: ROSTER_CMD })
       } else if (mode === 'review') {
         const { primaryPr } = prInfoOf(target)
         if (!target.branch && !primaryPr) return send(res, 400, { error: 'session has no branch or linked PR/MR to review' })

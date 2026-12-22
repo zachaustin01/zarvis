@@ -18,8 +18,12 @@ sit above their workers.
 
 Do this once at the start, and again when the user asks. Do not re-read it every turn.
 
-- Read the roster file (default `~/.zarvis/roster.md`, or under `$ZARVIS_HOME`): every manager, its workers and their states (needs you, waiting on
-  worker, working, idle, no signal).
+- Read the roster index (default `~/.zarvis/roster.md`, or under `$ZARVIS_HOME`; with the server stopped,
+  `node "{{ZARVIS_DIR}}/scripts/roster.mjs" index`): one entry per active manager with its state and its workers
+  counted by state (including ready for review), every blocked session by name, then checkouts and resource locks. For one manager's workers
+  run `node "{{ZARVIS_DIR}}/scripts/roster.mjs" mine --by <manager session id>`.
+- A manager quiet for 7 days leaves the index unless it or a worker is blocked or working, holds a checkout or
+  lock, or has a wake set. Nothing is deleted: not in the index does not mean gone, so look it up (below).
 - **Name sessions with the roster lookup, never from raw `~/.zarvis` files.** Do not read
   `roles/`, `state.json` or the `working/` / `blocked/` markers: they hold bare ids, and a marker
   being absent does not mean a session is not running. Instead run, from the Zarvis clone:
@@ -52,9 +56,9 @@ Do this once at the start, and again when the user asks. Do not re-read it every
 - Jobs that run on a schedule are registered with `npm run schedule` (or `node "{{ZARVIS_DIR}}/scripts/schedule.mjs" list`); the Schedule view (`s`) shows their upcoming runs. Pass `--by <your own session id>` when you register one so it shows which session it belongs to (`set <name> --by <id>` ties an existing one).
 - To diagnose Zarvis setup, hook/skill drift, or `~/.zarvis/` state hygiene without reading raw state files, run `npm run doctor -- --json` (or `node "{{ZARVIS_DIR}}/scripts/doctor.mjs" --json`) from the Zarvis clone.
 - Find your own entry under "Interface" in the roster.
-- Parked workers are listed under "Parked" beneath each manager (state `parked`, the reason, the
-  date, the session id and the first line of the handoff note). Look there before assuming a
-  worker is gone. A manager that parked itself has a `parked` line under its own entry. You may ask
+- Parked workers are only counted in the index. Before assuming a worker is gone, look with
+  `roster.mjs list --query "words" --all` (it searches park notes too), `list --manager <id> --all` or `get <id>`.
+  A manager that parked itself shows as `parked`. You may ask
   a manager to park or unpark its workers, or to park itself once its work is finished and you say so;
   you do not park sessions yourself. A new prompt to a parked session unparks it.
 

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { writeReport, readReport, readAllReports, clearReport, parseReport, parseStructuredReport, reportsFile } from '../lib/reports.mjs'
 import { runReport } from '../lib/reports-cli.mjs'
 import { readLinks } from '../lib/links.mjs'
-import { renderRoster } from '../lib/roster.mjs'
+import { renderMine } from '../lib/roster.mjs'
 import { buildLookup } from '../lib/lookup.mjs'
 import { runRoster } from '../lib/roster-cli.mjs'
 import { handleHook as handleAntigravityHook } from '../hooks/zarvis-antigravity-hook.mjs'
@@ -289,7 +289,7 @@ test('roster and lookup surface worker report status and summary', async () => {
     unclassified: [],
     archived: [],
   }
-  const md = renderRoster(tree, [], 1730000000000)
+  const md = renderMine(tree, tree.managers[0].sessionId, { now: 1730000000000 })
   assert.match(md, /Worker Ready — idle \[ready for review: Implemented report store\]/)
   assert.match(md, /Worker Stuck — idle \[stuck: Missing test fixture\]/)
 

@@ -20,7 +20,7 @@ import { WAKE_TYPES, isWakeReady, lifecycleOf } from '../lib/lifecycle.mjs'
 import { cleanPark, parkSession, readState } from '../lib/state.mjs'
 import { runPark } from '../lib/park-cli.mjs'
 import { buildLookup } from '../lib/lookup.mjs'
-import { renderRoster } from '../lib/roster.mjs'
+import { renderMine } from '../lib/roster.mjs'
 
 async function mkHome() {
   return fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-scm-test-'))
@@ -358,7 +358,7 @@ test('lookup and roster include concise PR/MR summaries', async () => {
   assert.equal(workerEntry.pr.length, 1)
   assert.equal(workerEntry.pr[0].status, 'ci_failed')
 
-  const roster = renderRoster({
+  const roster = renderMine({
     interface: [],
     managers: [{
       sessionId: 'm1',
@@ -368,6 +368,6 @@ test('lookup and roster include concise PR/MR summaries', async () => {
     }],
     orphans: [],
     unclassified: [],
-  })
+  }, 'm1')
   assert.match(roster, /PR #10: CI fail \(2\)/)
 })

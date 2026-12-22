@@ -44,7 +44,7 @@ npm run report -- get <session id> [--json]
 npm run report -- clear [--by <session id>]
 ```
 
-`--by` accepts a CLI session id or desktop `local_…` id, falling back to `CLAUDE_CODE_SESSION_ID`. Passing `--link` delegates validation and storage to `npm run link` (`addLink()`). Starting a new turn (`UserPromptSubmit` / `pre_invocation`) clears any stale report from the previous turn, except a turn the app injects (a `<task-notification>` and the like), and `SessionEnd` removes the report file (an idle worker's is kept, so it stays in Ready for review). A report is not what makes a worker ready for review: every idle, unparked worker is (see [Ready for review](behaviour.md#behaviour-notes)). The report gives its card the `Done:` line and the details, and labels it in `roster.md` (`[ready for review: <done>]` / `[checkpoint: <done>]` / `[stuck: <done>]`; a ready worker without one shows `[ready for review: <recap or last text>]`) and in `npm run roster -- get|list --json` (`report`, `readyForReview`, `reviewSummary`).
+`--by` accepts a CLI session id or desktop `local_…` id, falling back to `CLAUDE_CODE_SESSION_ID`. Passing `--link` delegates validation and storage to `npm run link` (`addLink()`). Starting a new turn (`UserPromptSubmit` / `pre_invocation`) clears any stale report from the previous turn, except a turn the app injects (a `<task-notification>` and the like), and `SessionEnd` removes the report file (an idle worker's is kept, so it stays in Ready for review). A report is not what makes a worker ready for review: every idle, unparked worker is (see [Ready for review](behaviour.md#behaviour-notes)). The report gives its card the `Done:` line and the details, and labels it in a manager's `npm run roster -- mine` (`[ready for review: <done>]` / `[checkpoint: <done>]` / `[stuck: <done>]`; a ready worker without one shows `[ready for review: <recap or last text>]`), is counted as ready for review in `roster.md`, and shows in `npm run roster -- get|list --json` (`report`, `readyForReview`, `reviewSummary`).
 
 ## Schedule
 
@@ -176,7 +176,7 @@ npm run claims -- list [--json]
 one line why. Claims live in `~/.zarvis/claims/<id>.json` (id = first 16 hex of the sha1 of the checkout's
 real path), written atomically; a new claim is created exclusively, so two sessions cannot both create it.
 
-**Where you see them.** `~/.zarvis/roster.md` has a *Checkouts* section (root, label, branch, holder,
+**Where you see them.** `~/.zarvis/roster.md` (the 10 most recent, live first) and `npm run roster -- mine` (a manager's own and its project's) have a *Checkouts* section (root, label, branch, holder,
 sharers, last write, live/stale); `GET /api/claims`, `GET /api/queue`, `GET /api/tree`, `npm run claims -- list [--json]`, and `~/.zarvis/roster.md` also surface cached read-only git workspace telemetry (`conflict`/`rebasing` — rebasing only while `rebase-merge/` or `rebase-apply/` exists, not for a leftover `REBASE_HEAD` —, dirty counts, ahead/no-upstream, or `clean`) refreshed every 20s via `git --no-optional-locks status --porcelain=v2 --branch` (off with `ZARVIS_GIT_STATUS=0` or `"gitStatus": false` in `~/.zarvis/state.json`). `npm run park -- done` and `done-children` refuse when a target worker holds a live/recent claim on a dirty worktree unless `--force` is passed; `npm run park -- park` prints a non-fatal stderr warning when a held worktree is dirty or has unpushed commits. The dashboard
 puts a `⛓ LABEL` chip on the holder's rows (`⇄` on a sharer's) and lists checkouts at the top of the Roles view. Checkout cards are selectable like session rows (`j`/`k`, click); `Enter` or a double-click opens the holder in the Claude desktop app, and a holder with no app session (a terminal session) only shows a notice and its card is not marked as openable.
 
@@ -261,7 +261,7 @@ take it in the meantime. A waiter promoted by someone else's release is `granted
 check applies: its notification asks it to run `request` again, which runs the check and confirms it.
 With no check, promotion makes it holder outright.
 
-**Where you see them.** `~/.zarvis/roster.md` has a *Resources* section (key, holder, status, queue in
+**Where you see them.** `~/.zarvis/roster.md` and `npm run roster -- mine` have a *Resources* section (key, holder, status, queue in
 order); `GET /api/claims` and `GET /api/queue` (and the live stream) carry `resources` beside `claims`,
 and `GET /api/resources` has them alone. The Roles view lists them under Checkouts, the Queue view under the interface ring, and session rows
 carry `🔒 key` (holder) or `⏳ key #2` (waiting).
