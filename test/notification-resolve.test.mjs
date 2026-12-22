@@ -3,22 +3,45 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
-import { resolvedBlockedIds } from '../lib/notification-resolve.mjs'
+import { startServer } from './helpers/server.mjs'
+import { resolvedBlockedIds, confirmMisses } from '../lib/notification-resolve.mjs'
 
-const note = (id, sessionId, since, over = {}) => ({ id, kind: 'blocked', read: false, at: 100, dedupeKey: `blocked:${sessionId}:${since}`, ...over })
-const row = (sessionId, state, since, over = {}) => ({ sessionId, state, since, ...over })
+const note = (id, sessionId, at, over = {}) => ({ id, sessionId, kind: 'blocked', read: false, at: 100, title: 's: Needs permission', dedupeKey: `blocked:${sessionId}:${at}`, ...over })
+const question = (id, sessionId, at) => note(id, sessionId, at, { question: true, title: 's: Needs an answer' })
+const row = (sessionId, state, over = {}) => ({ sessionId, state, ...over })
+const marker = (sessionId, at) => ({ sessionId, at })
 
-test('a blocked alert resolves when its session unblocks, ends, or is blocked on something newer', () => {
+test('a blocked alert is over when its marker is gone or replaced, or the session is marked done', () => {
   const notes = [note('working', 'a', 1), note('gone', 'b', 1), note('again', 'c', 1), note('done', 'd', 1), note('still', 'e', 1)]
-  const rows = [row('a', 'working', 5), row('c', 'blocked', 5), row('d', 'blocked', 1, { done: true }), row('e', 'blocked', 1)]
-  assert.deepEqual(resolvedBlockedIds(notes, rows), ['working', 'gone', 'again', 'done'])
+  const rows = [row('a', 'working'), row('c', 'blocked'), row('d', 'blocked', { done: true }), row('e', 'blocked')]
+  const markers = [marker('c', 5), marker('d', 1), marker('e', 1)]
+  assert.deepEqual(resolvedBlockedIds(notes, { rows, markers }), ['working', 'gone', 'again', 'done'])
 })
 
-test('only unread blocked alerts older than the scan are resolved', () => {
+test('a marker still on disk keeps its alert after the row ages out of the queue', () => {
+  const notes = [note('permission', 'a', 1), question('question', 'b', 1)]
+  assert.deepEqual(resolvedBlockedIds(notes, { rows: [], markers: [marker('a', 1), marker('b', 1)] }), [])
+})
+
+test('a question is not over just because its session ended or vanished', () => {
+  const legacy = note('legacy', 'd', 1, { title: 's: Needs an answer' }) // written before `question` was stored
+  const notes = [question('vanished', 'a', 1), question('ended', 'b', 1), question('pinned', 'c', 1), legacy, question('answered', 'e', 1), question('asked-again', 'f', 1)]
+  const rows = [row('b', 'idle', { ended: true }), row('c', 'unknown'), row('e', 'working'), row('f', 'blocked')]
+  assert.deepEqual(resolvedBlockedIds(notes, { rows, markers: [marker('f', 5)] }), ['answered', 'asked-again'])
+})
+
+test('only unread blocked alerts older than the scan are judged', () => {
   const notes = [note('read', 'a', 1, { read: true }), note('other', 'a', 1, { kind: 'pr_event' }), note('newer', 'a', 1, { at: 200 })]
-  assert.deepEqual(resolvedBlockedIds(notes, [], { before: 150 }), [])
+  assert.deepEqual(resolvedBlockedIds(notes, { rows: [], markers: [], before: 150 }), [])
+})
+
+test('an alert has to be missed by two consecutive scans', () => {
+  const first = confirmMisses(new Map(), ['a'], { startedAt: 10, now: 20 })
+  assert.deepEqual(first.confirmed, [])
+  assert.deepEqual(confirmMisses(first.next, ['a'], { startedAt: 15, now: 25 }).confirmed, [], 'a scan that overlapped the first')
+  assert.deepEqual(confirmMisses(first.next, ['a'], { startedAt: 30, now: 40 }).confirmed, ['a'])
+  const seenAgain = confirmMisses(first.next, [], { startedAt: 30, now: 40 })
+  assert.deepEqual(confirmMisses(seenAgain.next, ['a'], { startedAt: 50, now: 60 }).confirmed, [], 'not consecutive')
 })
 
 test('the drawer pages, and marks read only the alerts on the shown page', async () => {
@@ -30,36 +53,42 @@ test('the drawer pages, and marks read only the alerts on the shown page', async
   for (const id of ['notifNewer', 'notifRange', 'notifOlder']) assert.match(html, new RegExp(`id="${id}"`))
 })
 
-test('server: a blocked alert is marked read once the session unblocks', async () => {
+test('Enter on a drawer button presses it, and a resize repaginates the drawer', async () => {
+  const app = await fsp.readFile(new URL('../public/app.js', import.meta.url), 'utf8')
+  const guard = app.indexOf("e.target.closest?.('#notifDrawer button, #notifBtn')) return")
+  assert.ok(guard > 0 && guard < app.indexOf("e.key === 'Enter') { e.preventDefault(); openSel() }"))
+  assert.match(app, /addEventListener\('resize'[\s\S]{0,400}if \(notifOpen\) renderNotifDrawer\(\)/)
+})
+
+test('server: an unblocked permission alert is marked read; aged-out and ended-question alerts stay unread', async () => {
   const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-resolve-'))
-  const [home, userHome, desktop] = await Promise.all([tmp(), tmp(), tmp()])
-  const id = 'aaaaaaaa-1111-4111-8111-00000000000a'
+  const [home, desktop] = await Promise.all([tmp(), tmp()])
+  const [answered, aged, asked] = ['a', 'b', 'c'].map((c) => `${c.repeat(8)}-1111-4111-8111-00000000000a`)
   const org = path.join(desktop, 'acct', 'org')
   await fsp.mkdir(org, { recursive: true })
-  await fsp.writeFile(path.join(org, `local_${id}.json`), JSON.stringify({ sessionId: `local_${id}`, cliSessionId: id, title: 'demo', cwd: userHome, lastActivityAt: Date.now() }))
-  const marker = path.join(home, 'blocked', `${id}.json`)
-  await fsp.mkdir(path.dirname(marker), { recursive: true })
-  await fsp.writeFile(marker, JSON.stringify({ sessionId: id, cwd: userHome, at: Date.now() - 1000, kind: 'question' }))
+  await fsp.mkdir(path.join(home, 'blocked'), { recursive: true })
+  const markerFile = (id) => path.join(home, 'blocked', `${id}.json`)
+  for (const id of [answered, aged, asked]) await fsp.writeFile(path.join(org, `local_${id}.json`), JSON.stringify({ sessionId: `local_${id}`, cliSessionId: id, title: id, cwd: home, lastActivityAt: Date.now() }))
+  const write = (id, at, kind) => fsp.writeFile(markerFile(id), JSON.stringify({ sessionId: id, cwd: home, at, kind }))
+  const now = Date.now()
+  const old = now - 13 * 60 * 60 * 1000 // past the queue's 12 h
+  await write(answered, now - 1000, 'permission')
+  await write(aged, old, 'permission')
+  await write(asked, now - 1000, 'question')
+  await fsp.writeFile(path.join(home, 'notifications.json'), JSON.stringify([{ id: 'aged', at: old, kind: 'blocked', sessionId: aged, title: 's: Needs permission', dedupeKey: `blocked:${aged}:${old}` }]))
 
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const p = spawn(process.execPath, [fileURLToPath(new URL('../server.mjs', import.meta.url))], {
-    env: { ...process.env, HOME: userHome, ZARVIS_HOME: home, ZARVIS_PORT: String(port), ZARVIS_DESKTOP_SESSIONS: desktop, ZARVIS_DRY_OPEN: '1', ZARVIS_COSTS_WARM: '0', ZARVIS_SCM_POLL: '0', ZARVIS_NOTIFY_BLOCKED_AFTER_SEC: '0', ZARVIS_OS_NOTIFICATIONS: '0' },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: desktop, ZARVIS_NOTIFY_BLOCKED_AFTER_SEC: '0' })
   try {
-    await new Promise((res, rej) => {
-      p.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res())
-      p.on('exit', () => rej(new Error('server exited')))
-    })
-    const get = async (route) => (await fetch(`http://127.0.0.1:${port}${route}`)).json()
+    const get = async (route) => (await fetch(server.base + route)).json()
+    const unread = async () => (await get('/api/notifications')).notifications.filter((n) => !n.read).map((n) => n.sessionId).sort()
     await get('/api/queue') // scans
-    assert.equal((await get('/api/notifications')).unreadCount, 1)
-    await fsp.rm(marker)
-    await get('/api/queue')
-    const after = await get('/api/notifications')
-    assert.equal(after.unreadCount, 0)
-    assert.equal(after.notifications.length, 1, 'kept in the list')
+    assert.deepEqual(await unread(), [answered, aged, asked])
+    await Promise.all([fsp.rm(markerFile(answered)), fsp.rm(markerFile(asked))])
+    for (let i = 0; i < 3; i++) await get('/api/queue')
+    assert.deepEqual(await unread(), [aged, asked])
+    assert.equal((await get('/api/notifications')).notifications.length, 3, 'all kept in the list')
   } finally {
-    p.kill()
+    await server.stop()
+    await Promise.all([home, desktop].map((d) => fsp.rm(d, { recursive: true, force: true })))
   }
 })

@@ -46,7 +46,7 @@ import {
   diffActionableNotifications,
   sendOsNotification,
 } from './lib/notifications.mjs'
-import { resolvedBlockedIds } from './lib/notification-resolve.mjs'
+import { resolvedBlockedIds, confirmMisses } from './lib/notification-resolve.mjs'
 
 // 0 asks the OS for a free port (tests do); PORT is then filled in once the server listens.
 let PORT = process.env.ZARVIS_PORT === '0' ? 0 : Number(process.env.ZARVIS_PORT) || 5274
@@ -612,6 +612,7 @@ let lastResources = []
 let lastEvents = []
 let lastVersion = ''
 let lastUnreadNotifications = 0
+let missedBlocks = new Map() // blocked alerts that looked over in the last scan (lib/notification-resolve.mjs)
 let lastNewestNotificationId = ''
 const payload = () => ({
   now: Date.now(),
@@ -681,7 +682,9 @@ async function tick() {
         }
       }
     }
-    const resolved = resolvedBlockedIds(notifs, rows, { before: scanStart })
+    const over = resolvedBlockedIds(notifs, { rows, markers: snap.markers, before: scanStart })
+    const { confirmed: resolved, next } = confirmMisses(missedBlocks, over, { startedAt: scanStart, now: Date.now() })
+    missedBlocks = next
     if (resolved.length) {
       const res = await markNotificationsRead(ZARVIS_HOME, { ids: resolved }).catch(() => null)
       if (res) notifs = res.notifications

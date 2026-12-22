@@ -1660,7 +1660,7 @@ addEventListener('resize', () => {
   clearTimeout(resizeTick)
   resizeTick = setTimeout(() => {
     const room = `${innerWidth}x${innerHeight}`
-    if (room !== lastAvail) { lastAvail = room; render(); renderSchedule(true); renderCosts(true); fitHelp(); renderRail(true); if (palette) renderPalette(true) }
+    if (room !== lastAvail) { lastAvail = room; render(); renderSchedule(true); renderCosts(true); fitHelp(); renderRail(true); if (palette) renderPalette(true); if (notifOpen) renderNotifDrawer() }
   }, 120)
 })
 
@@ -2450,6 +2450,8 @@ window.addEventListener('keydown', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (pick || parking || palette) return
+  // Enter and Space press the focused Notification Center button; they must not open the selected session instead.
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('#notifDrawer button, #notifBtn')) return
   if (e.metaKey || e.ctrlKey || e.altKey) return
   if (renaming && view === 'costs') {
     if (e.key === 'Enter') { e.preventDefault(); commitCostRename() }
