@@ -7,14 +7,15 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { readyForReview, reviewSummary, annotateReview, reviewDedupeKey, keepsAgedIdle, REVIEW_MAX_AGE_MS } from '../lib/review.mjs'
+import { readyForReview, reviewSummary, annotateReview, reviewDedupeKey, keepsAgedIdle, REVIEW_MAX_AGE_MS, ackEntry, resultOf } from '../lib/review.mjs'
 import { collectRows, buildLookup } from '../lib/lookup.mjs'
+import { setAcked, readState, ACK_MAX, ACK_KEEP_MS } from '../lib/state.mjs'
 import { diffActionableNotifications, appendNotifications, clearNotifications, readNotifications } from '../lib/notifications.mjs'
 import { buildQueue } from '../lib/queue.mjs'
 import { readMarkers } from '../lib/markers.mjs'
 import { renderRoster, renderMine, fromTree, fromLookup, managerGroups, workerCounts } from '../lib/roster.mjs'
 import { formatEntry } from '../lib/roster-cli.mjs'
-import { wrapUpRecap, turnSummary, isAutomatedPrompt, buildRoleTag } from '../hooks/zarvis-hook.mjs'
+import { wrapUpRecap, turnSummary, isAutomatedPrompt, buildRoleTag, resultStamp } from '../hooks/zarvis-hook.mjs'
 
 const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'zarvis-hook.mjs')
 const W = 'aaaaaaaa-1111-4111-8111-000000000001'
@@ -503,4 +504,133 @@ test('hook: SessionEnd keeps an idle worker\'s marker, report and links; /clear,
   await fsp.writeFile(path.join(home, 'state.json'), JSON.stringify({ roles: { [C]: { role: 'manager' } } }))
   run('done', { session_id: C, hook_event_name: 'SessionEnd', reason: 'other' })
   assert.equal(await exists('working', C), false)
+})
+
+// --- acknowledge ---
+
+const acked = (row, ack, roles) => annotateReview([row], { roles, acked: { [row.sessionId]: ack } })[0]
+
+test('acknowledge: the card is Idle and marked until it has another result', () => {
+  const row = one(worker({ resultAt: NOW - 1000, promptAt: NOW - 5000, lastText: 'All set.' }))
+  const ack = ackEntry(row, NOW)
+  const a = acked(worker({ resultAt: NOW - 1000, promptAt: NOW - 5000, lastText: 'All set.' }), ack)
+  assert.equal(a.readyForReview, false)
+  assert.equal(a.acknowledged, true)
+  assert.equal(section(a), 'idle')
+  assert.equal(a.reviewSummary, 'All set.')
+  // Same prompt, a later turn (a task notification): ready again.
+  const b = acked(worker({ resultAt: NOW + 1, promptAt: NOW - 5000 }), ack)
+  assert.equal(b.readyForReview, true)
+  assert.equal(b.acknowledged, false)
+  // A report posted since is a new result too; an earlier stamp (a clock that jumped back) never hides one.
+  assert.equal(acked(worker({ resultAt: NOW - 1000, report: { status: 'stuck', done: 'd', at: NOW + 5 } }), ack).readyForReview, true)
+  assert.equal(acked(worker({ resultAt: NOW - 2000 }), ack).readyForReview, true)
+  // Background tasks move `since`, not the result.
+  const busy = { state: 'working', workingVia: 'tasks', resultAt: NOW - 1000, report: { status: 'ready_for_review', done: 'd', at: NOW - 1000 } }
+  assert.equal(acked(worker({ ...busy, since: 5 }), ackEntry(one(worker(busy)), NOW)).acknowledged, true)
+})
+
+test('acknowledge: never a session that needs you, is working, parked or done', () => {
+  const ack = { result: NOW - 1000, at: NOW, prs: [] }
+  for (const over of [{ state: 'blocked' }, { state: 'working' }, { parked: { parkedAt: 1 } }, { done: true }]) {
+    const r = acked(worker({ resultAt: NOW - 1000, ...over }), ack)
+    assert.equal(r.acknowledged, false, JSON.stringify(over))
+    assert.equal(r.readyForReview, false)
+  }
+})
+
+test('acknowledge: a manager ready for a report or a PR stays Idle until a turn, a report or another ready PR', () => {
+  const pr = (url) => ({ url, status: 'ready_to_merge' })
+  const mgr = (over = {}) => ({ sessionId: M, role: 'manager', state: 'idle', parked: null, done: false, resultAt: NOW - 10, pr: [pr('u1')], ...over })
+  const ack = ackEntry(one(mgr()), NOW)
+  assert.equal(acked(mgr(), ack).acknowledged, true)
+  assert.equal(acked(mgr({ pr: [] }), ack).acknowledged, false, 'nothing left to review: plain idle')
+  assert.equal(acked(mgr({ pr: [pr('u1'), pr('u2')] }), ack).readyForReview, true)
+  assert.equal(acked(mgr({ resultAt: NOW + 1 }), ack).readyForReview, true)
+})
+
+test('acknowledge: a resumed session (no turn finished) stays acknowledged; only a newer report brings it back', () => {
+  const ack = { result: NOW - 1000, at: NOW, prs: [] }
+  assert.equal(acked(worker({ resultAt: NOW + 50, noResult: true }), ack).acknowledged, true)
+  assert.equal(acked(worker({ resultAt: NOW + 50, noResult: true, report: { status: 'stuck', done: 'd', at: NOW + 60 } }), ack).readyForReview, true)
+  assert.equal(resultOf({ resultAt: 5, report: { at: 9 } }), 9)
+})
+
+test('resultStamp: every Stop is a new result; SessionStart keeps the idle one or says there is none', () => {
+  const stop = { hook_event_name: 'Stop' }
+  const start = { hook_event_name: 'SessionStart' }
+  assert.deepEqual(resultStamp(stop, { state: 'idle', resultAt: 1 }, 7), { resultAt: 7 })
+  assert.deepEqual(resultStamp(start, { state: 'idle', resultAt: 1 }, 7), { resultAt: 1 })
+  assert.deepEqual(resultStamp(start, { state: 'idle', noResult: true }, 7), { noResult: true })
+  assert.deepEqual(resultStamp(start, null, 7), { noResult: true })
+  assert.deepEqual(resultStamp(start, { state: 'working' }, 7), { noResult: true })
+})
+
+test('hook: an acknowledged worker returns on the next finished turn, also one a task notification starts', async () => {
+  const h = await hookWorld()
+  const tickOnce = () => new Promise((r) => setTimeout(r, 5))
+  h.run('start', { hook_event_name: 'UserPromptSubmit', prompt: 'Do it.' })
+  await h.write([user('Do it.'), say('Done.')])
+  h.run('idle', { hook_event_name: 'Stop' })
+  const first = await h.row()
+  const ack = ackEntry(first)
+  const again = async () => acked(await h.row(), ack)
+  assert.equal((await again()).acknowledged, true)
+  h.run('idle', { hook_event_name: 'SessionStart' })
+  assert.equal((await again()).acknowledged, true, 'an app restart is not a new result')
+  // A second Stop with no prompt in between (idle to idle, `since` unchanged) is still a new result.
+  await tickOnce()
+  h.run('idle', { hook_event_name: 'Stop' })
+  assert.equal((await again()).readyForReview, true)
+  await tickOnce()
+  h.run('start', { hook_event_name: 'UserPromptSubmit', prompt: '<task-notification>\n<task-id>x</task-id>\n</task-notification>' })
+  assert.equal((await again()).readyForReview, false)
+  h.run('idle', { hook_event_name: 'Stop' })
+  const r = await again()
+  assert.equal(r.promptAt, first.promptAt)
+  assert.equal(r.readyForReview, true)
+  assert.equal(r.acknowledged, false)
+})
+
+test('notifications: acknowledging and undoing it notify nothing; a later result follows the usual rule', async () => {
+  const home = await tmp()
+  const tickAll = async (prev, next) => (await appendNotifications(home, diffActionableNotifications({ prevRows: prev, nextRows: next, now: NOW }), { now: NOW })).added
+  const base = { resultAt: NOW - 100, promptAt: NOW - 500, name: 'W' }
+  const ready = one(worker(base))
+  const seen = acked(worker(base), ackEntry(ready, NOW))
+  assert.equal((await tickAll([ready], [seen])).length, 0)
+  assert.equal((await tickAll([seen], [ready])).length, 0, 'undo, even with the Notification Center empty')
+  const next = one(worker({ ...base, resultAt: NOW, promptAt: NOW - 1 }))
+  assert.equal((await tickAll([seen], [next])).length, 1)
+})
+
+test('roster.md and the roster CLI say acknowledged, not ready for review', () => {
+  const ack = { result: NOW - 1000, at: NOW, prs: [] }
+  const plain = acked(worker({ resultAt: NOW - 1000, recap: 'Recap line' }), ack)
+  const reported = acked(worker({ sessionId: C, report: { status: 'ready_for_review', done: 'Built it', at: NOW - 1000 } }), { ...ack })
+  const tree = { interface: [], archived: [], managers: [{ name: 'Mgr', sessionId: M, state: 'idle', children: [{ ...plain, name: 'W1' }, { ...reported, name: 'W2' }] }], orphans: [], unclassified: [] }
+  const md = renderRoster(tree, [], NOW)
+  assert.match(md, /W1 — idle \[acknowledged: Recap line\]/)
+  assert.match(md, /W2 — idle \[acknowledged: Built it\]/)
+  const out = formatEntry({ name: 'W', role: 'worker', running: 'live', state: 'idle', sessionId: W, desktopSessionId: '', readyForReview: false, acknowledged: true, links: [], schedules: [] }, NOW)
+  assert.match(out, /— acknowledged/)
+  assert.doesNotMatch(out, /ready for review/)
+})
+
+test('state: acknowledgements are stored, removed and pruned', async () => {
+  const file = path.join(await tmp(), 'state.json')
+  const entry = (at) => ({ result: at, at, prs: [] })
+  await setAcked(W, entry(NOW), file, NOW)
+  assert.deepEqual((await readState(file)).acked[W], entry(NOW))
+  await setAcked(C, entry(NOW + ACK_KEEP_MS), file, NOW + ACK_KEEP_MS)
+  assert.deepEqual(Object.keys((await readState(file)).acked), [C], 'the old one is dropped')
+  const many = Object.fromEntries(Array.from({ length: ACK_MAX + 20 }, (_, i) => [`session-${i}`, entry(NOW + i)]))
+  await fsp.writeFile(file, JSON.stringify({ acked: many }))
+  await setAcked(W, entry(NOW + 10_000), file, NOW + 10_000)
+  const kept = Object.keys((await readState(file)).acked)
+  assert.equal(kept.length, ACK_MAX)
+  assert.ok(kept.includes(W) && !kept.includes('session-0'))
+  await setAcked(W, null, file, NOW + 10_000)
+  assert.equal((await readState(file)).acked[W], undefined)
+  await assert.rejects(setAcked('../x', entry(NOW), file), /bad session id/)
 })

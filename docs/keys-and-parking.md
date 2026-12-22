@@ -5,7 +5,7 @@
 ## Keys
 
 `j`/`k` or arrows move · `]`/`[` (or `PageDown`/`PageUp`, the wheel, a swipe, or the pager) turn the page when the list does not fit the window (nothing scrolls; one wheel or trackpad gesture turns one page, and the page always follows the selection) · `Cmd/Ctrl+K` command palette (fuzzy-find a session by name or by what it was asked and last said, or run any key action; `>` commands only, `@` sessions only, `#` projects only) · `b` show/hide the project rail (wide windows) · `l` queue lanes: three columns (Needs you / ready for review, Working, Idle / no signal) or the single list (remembered; each lane pages on its own: the wheel or a swipe turns the lane under the pointer, `]`/`[` the selected lane (or the longest one when that fits), and each heading has its own arrows, marked when a row that needs you is on another of its pages; `←`/`→` step between lanes, a narrow window shows the list) · `e` collapse/expand the event ticker · `E` (Shift+E) open/close the event list · `N` (Shift+N) open/close the Notification Center (durable actionable alerts, mark read, clear, and opt-in desktop alerts) · `Tab`/`Shift+Tab` cycle Queue → Roles → Parked → Schedule → Costs (`1`–`5` or `q`/`t`/`p`/`s`/`$` jump straight there; not while typing in a box) · `i` jump to the interface session · `v` visibility toggle (Queue: show/hide sub-agents · Roles: show/hide parked sessions, hidden by default · Costs: by project/manager; remembered) · `D` (Shift+D) Roles: show/hide done sessions (those active in the last 7 days, dimmed in place under their manager; hidden by default; remembered) · `m`/`w` queue role filter (managers / workers only; again to clear; remembered) · `h` cycle queue harness filter (All / Claude Code / Antigravity; remembered) · `f` queue filter chord (`c` Claude, `a` Antigravity, `m`/`w` role, `s` sub-agents, `x` clear) · `0` clear all queue filters · `g` pick a project filter (All first, then A to Z; type to narrow; `Shift+Enter` adds or removes the highlighted project and keeps the picker open, so you can filter on several; remembered; blocked sessions in other projects stay counted) · Shift/Cmd/Ctrl-click a project chip or rail gauge to add it to the filter or take it out · `G` All projects, again to go back to the last ones · `Enter` open in Claude (on a Roles-view checkout card: the session holding it) · `n` new Claude Code session · `H` hand off selected session to a fresh context (`c` Claude, `a` Antigravity) · `R` review worker branch in a fresh read-only session (`c` Claude, `a` Antigravity) · `r` rename
-(overlay; Esc cancels; empty restores the app title) · `P` park (Shift+P) · `d` done · `u` unpark · `z` undo ·
+(overlay; Esc cancels; empty restores the app title) · `P` park (Shift+P) · `d` done · `u` unpark · `y` acknowledge a Ready for review card · `z` undo ·
 `p` parked view · `s` schedule (`-`/`=` widen/narrow its window) · `$` costs (`v` project/manager, `-`/`=` range) · `/` search the role tree · `?` key sheet.
 
 `n` opens a new session in the Claude desktop app via `claude://code/new`, in the selected
@@ -22,7 +22,16 @@ queue and shows dim with a hollow dot in the role tree; a *blocked* parked sessi
 the queue, marked. When its wake date passes or a linked PR/MR enters an actionable state (`ci_failed`, `conflicts`, `changes_requested`, `unresolved`, `ready_to_merge`, `merged`, or `closed`) observed after parking, it is marked **wake ready** and returns to the queue.
 `u` (or `P` again) unparks. `d` marks a session done: hidden everywhere unless you search the role
 tree (`/`) or press `D` on the Roles page, which shows the ones active in the last 7 days, struck through
-under their manager. `d` on a done session brings it back. `z` undoes the last park, unpark or done.
+under their manager. `d` on a done session brings it back. `z` undoes the last park, unpark, done or acknowledge.
+
+## Acknowledge
+
+`y` (or the **✓ Acknowledge** button, or the command palette) on a Ready for review card means "I've seen it". The
+card leaves Ready for review, sits as Idle (third lane, or the Idle section) marked **✓ acknowledged**, and is neither
+parked nor done. It comes back when the session finishes another turn or posts a new report; a manager, the interface
+or an unclassified session also comes back when another PR of its becomes ready to merge. A card that needs you cannot
+be acknowledged, and `Enter` (opening it) does not acknowledge. Acknowledgements are kept in `~/.zarvis/state.json`
+(for at most 30 days, 500 entries).
 
 `p` opens the **Parked** view: every parked session with its reason, when and by whom it was parked
 (a manager's name, or "by hand"), the wake date, and the full handoff note. `/` searches names,

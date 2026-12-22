@@ -12,7 +12,7 @@ import { readAllTasks } from './lib/tasks.mjs'
 import { readAllLinks, readLinks, openPlan, modeFor } from './lib/links.mjs'
 import { createScmObserver, prSummariesForLinks } from './lib/scm.mjs'
 import { readAllReports } from './lib/reports.mjs'
-import { annotateReview } from './lib/review.mjs'
+import { annotateReview, ackEntry } from './lib/review.mjs'
 import { readJobs } from './lib/schedule.mjs'
 import { scheduleView } from './lib/schedule-view.mjs'
 import { renderRoster, visibleInterfaces } from './lib/roster.mjs'
@@ -25,7 +25,7 @@ import { collectRows, cwdsOf, enrichAgyMeta, nameFn, withHolderLinks, agyParentP
 import { contextOf, contextWindow, workerWarnTokens, applyWorkerWarn } from './lib/context.mjs'
 import { appVersion } from './lib/version.mjs'
 import { roleRegistry } from './lib/registry.mjs'
-import { readState, setOverlay, setRole, parkSession, unparkSession, setDone } from './lib/state.mjs'
+import { readState, setOverlay, setRole, parkSession, unparkSession, setDone, setAcked } from './lib/state.mjs'
 import { readClaims, claimView, realDeps, psLstart } from './lib/claims.mjs'
 import { resourceViews, freeNotifications } from './lib/resources.mjs'
 import { readEvents, appendEvent, buildEvent, scmTransitionEvent } from './lib/events.mjs'
@@ -125,7 +125,7 @@ async function allRows(snapshot) {
       return { ...r, branch, ...(ctx ? { ctx } : {}), links: links[r.sessionId] || [], pr, wakeReady, report: reports[r.sessionId] || null, ...(git ? { git } : {}) }
     }),
   )
-  return annotateReview(out, { roles })
+  return annotateReview(out, { roles, acked: state.acked })
 }
 
 const transcriptFiles = new Map() // CLI session id -> transcript path, for rows with no hook-reported path
@@ -205,6 +205,8 @@ async function currentTree(snapshot) {
       report: reports[n.sessionId] || null,
       readyForReview: Boolean(row?.readyForReview),
       reviewSummary: row?.reviewSummary || '',
+      acknowledged: Boolean(row?.acknowledged),
+      resultAt: row?.resultAt || 0,
       tasks: row?.tasks ?? { count: 0, items: [] },
       blockedChildren: row?.blockedChildren ?? [],
       task: n.task || '',
@@ -882,6 +884,21 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/api/park') await parkSession(body.sessionId, body)
       else if (url.pathname === '/api/unpark') await unparkSession(body.sessionId)
       else await setDone(body.sessionId, body.done !== false)
+      await Promise.all([tick(), writeRoster().catch((e) => console.error('roster failed:', e.message))])
+      return send(res, 200, { ok: true })
+    }
+    // "I've seen it" on a Ready for review card (`ack: false` takes it back). The server decides what may be
+    // acknowledged; `resultAt` is the result the client was showing, so one that finished since is never hidden.
+    if (req.method === 'POST' && url.pathname === '/api/ack') {
+      const { sessionId, ack, resultAt } = await readJson(req)
+      if (ack === false) await setAcked(sessionId, null)
+      else {
+        const row = (await allRows()).find((r) => r.sessionId === sessionId)
+        if (!row) return send(res, 404, { error: 'not in queue' })
+        if (!row.readyForReview && !row.acknowledged) return send(res, 409, { error: 'only a session ready for review can be acknowledged' })
+        if (resultAt !== undefined && resultAt !== row.resultAt) return send(res, 409, { error: 'it has a newer result: look again' })
+        await setAcked(sessionId, ackEntry(row))
+      }
       await Promise.all([tick(), writeRoster().catch((e) => console.error('roster failed:', e.message))])
       return send(res, 200, { ok: true })
     }

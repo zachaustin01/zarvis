@@ -147,7 +147,7 @@ The hook entries, a manual install and a way to try it with a fake payload are i
 |---|---|
 | Jump to a blocked session | Open the Queue, `j`/`k` to select, `Enter` |
 | Start a new session | `n` (then `i` / `m` / `w` to prefill an interface, manager or worker prompt) |
-| Set a session aside | `P` to park it, `u` to unpark, `d` to mark done, `z` to undo |
+| Set a session aside | `y` to acknowledge a finished one, `P` to park it, `u` to unpark, `d` to mark done, `z` to undo |
 | Tag roles by hand | `c`, then `i` / `m` / `w` / `x` |
 | Find any session | `Cmd/Ctrl+K`, or `/` to search the role tree |
 | Look up sessions from a terminal or agent | `npm run roster -- list` |
