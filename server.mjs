@@ -12,6 +12,7 @@ import { readAllTasks } from './lib/tasks.mjs'
 import { readAllLinks, readLinks, openPlan, modeFor } from './lib/links.mjs'
 import { createScmObserver, prSummariesForLinks } from './lib/scm.mjs'
 import { readAllReports } from './lib/reports.mjs'
+import { annotateReview } from './lib/review.mjs'
 import { readJobs } from './lib/schedule.mjs'
 import { scheduleView } from './lib/schedule-view.mjs'
 import { renderRoster, visibleInterfaces } from './lib/roster.mjs'
@@ -102,7 +103,8 @@ async function readWorldSnapshot() {
 /** Every hook-signalled session with its lifecycle facts; parked and done ones included. */
 async function allRows(snapshot) {
   const { markers, working, records, deleted, state } = snapshot ?? (await readWorldSnapshot())
-  const { rows } = await collectRows({ markers, working, tasks: await readAllTasks(ZARVIS_HOME), records, deleted, state, roles: await roleRegistry(state), projectTags: await readTags(ZARVIS_HOME), maxAgeMs: MAX_AGE_MS, workingMaxAgeMs: WORKING_MAX_AGE_MS })
+  const roles = await roleRegistry(state)
+  const { rows } = await collectRows({ markers, working, tasks: await readAllTasks(ZARVIS_HOME), records, deleted, state, roles, projectTags: await readTags(ZARVIS_HOME), maxAgeMs: MAX_AGE_MS, workingMaxAgeMs: WORKING_MAX_AGE_MS })
   // Approximate context use per row, from the transcript tail (cached by mtime and size). Server-side only:
   // the file path never reaches the browser, and a session with no usage yet gets no `ctx` at all.
   const win = contextWindow()
@@ -110,7 +112,8 @@ async function allRows(snapshot) {
   const [links, reports] = await Promise.all([readAllLinks(ZARVIS_HOME), readAllReports(ZARVIS_HOME)]) // posted with `npm run link` / `npm run report`; re-validated on read
   const scmCache = scmObserver.getCache()
   const now = Date.now()
-  return Promise.all(
+  // Ready for review is decided here, once (lib/review.mjs): the queue, roster.md, the roster CLI and notifications read it.
+  const out = await Promise.all(
     rows.map(async ({ transcript, ...r }) => {
       const file = transcript || (await transcriptFor(r.sessionId))
       const rawCtx = await contextOf(file, win)
@@ -122,6 +125,7 @@ async function allRows(snapshot) {
       return { ...r, branch, ...(ctx ? { ctx } : {}), links: links[r.sessionId] || [], pr, wakeReady, report: reports[r.sessionId] || null, ...(git ? { git } : {}) }
     }),
   )
+  return annotateReview(out, { roles })
 }
 
 const transcriptFiles = new Map() // CLI session id -> transcript path, for rows with no hook-reported path
@@ -199,6 +203,8 @@ async function currentTree(snapshot) {
       links: links[n.sessionId] || [],
       pr,
       report: reports[n.sessionId] || null,
+      readyForReview: Boolean(row?.readyForReview),
+      reviewSummary: row?.reviewSummary || '',
       tasks: row?.tasks ?? { count: 0, items: [] },
       blockedChildren: row?.blockedChildren ?? [],
       task: n.task || '',

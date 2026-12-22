@@ -12,7 +12,7 @@
 - **Background tasks** (background Bash commands, Monitors, background subagents, workflows) show on a session's
   card as a pulsing `N bg` chip. A session whose turn ended while any of them is still live is still running
   its task, so it is listed as **working** ("Working · N background tasks running", timed from the oldest live
-  task), not idle; a worker that also left a `Done:` report still goes under Ready for review. The source is the `background_tasks` list Claude Code puts in the Stop payload (it replaces
+  task), not idle; a worker that also left a `Done:` report still goes under Ready for review (one without a report does not). The source is the `background_tasks` list Claude Code puts in the Stop payload (it replaces
   `~/.zarvis/tasks/<session>.json`, so a missed completion heals at the next Stop; a finished task wakes the
   session, which ends in another Stop); a launch seen on PostToolUse adds one in between and `TaskStop` removes
   one. A task that vanished becomes one ticker event ("finished a background command: ..."; off with the other
@@ -34,15 +34,31 @@
   (row text "Waiting for your answer", the question as the command line) instead of an idle one. It clears like
   any blocked marker: a new prompt, the next tool call, SessionEnd. An unreadable transcript just means idle.
   No new hook events: nothing to re-run.
-- **Structured worker reports & Ready for review**: idle non-parked sessions carrying a report in
-  `~/.zarvis/reports/<sessionId>.json` (written explicitly via `npm run report` or auto-extracted on `Stop`
-  from a closing `Done:` / `Verified:` / ... block when at least `Done:` and one other field appear) surface in
-  a dedicated **Ready for review** queue section with the one-line `Done:` summary and click-to-expand details,
-  without triggering the overdue red fuse. Starting a new turn (`UserPromptSubmit` / `pre_invocation`) clears
-  any stale report from the prior turn, and `SessionEnd` cleans up the report file. An idle session with a
-  linked PR/MR that is ready to merge also goes under **Ready for review**, with "PR ready to merge — waiting
-  for your review". Within each section a manager and its workers stay together, and worker cards show
-  `↳ <manager>`. A checkout shared by several sessions gets one warning line above the queue.
+- **Ready for review** follows the lifecycle, not what the model wrote. The server decides it once per session
+  (`readyForReview` in `lib/review.mjs`) and the queue, `roster.md`, `npm run roster` and notifications all use it:
+  - A **worker** is ready for review when it is idle, not parked and not done. Not when it still has background
+    tasks running and no report, when one of its own child sessions is working or blocked, or when its brief said
+    `Reporting: manager needed` (the hook records that line from the worker's first prompt in its role tag; the
+    manager takes that result, not you). A turn that ended on a `wrap_up` question stays **Needs you**.
+    Of a scheduled task's runs only the newest is reviewed: the earlier idle ones fold into it, in the queue too.
+  - **Managers, the interface and unclassified sessions** keep the old rule: idle and not parked, with a report or a
+    linked PR/MR that is ready to merge ("PR ready to merge — waiting for your review").
+  - The card's line is the report's `Done:`, else the `wrap_up` recap, else the turn's last assistant text (the
+    `Stop` hook keeps both, one line each, in the working marker). A `stuck` or `checkpoint` report still labels
+    the card; click its chip for the details. No overdue red fuse. A worker that stopped halfway also shows as
+    ready: park it or mark it done to clear the section.
+  - Reports live in `~/.zarvis/reports/<sessionId>.json`, written by `npm run report` or extracted on `Stop` from
+    a closing `Done:` / `Verified:` / ... block when at least `Done:` and one other field appear. A prompt you send
+    clears the last turn's report; a follow-up the app injects (a `<task-notification>` when a background task
+    finishes, a side-session or CI event) keeps it. `SessionEnd` removes the file.
+  - **Notifications**: one "Ready for review" notification per prompt you send. The hook records when you last
+    prompted the session (`promptAt`, kept across turns the app injects), and the notification is keyed on it, so
+    a worker woken by its own background tasks does not notify again until you send it something. It fires only
+    as the worker enters the section, so clearing the Notification Center does not bring it back while it sits
+    there. A `stuck` report notifies once more, as "Worker stuck".
+
+  Within each section a manager and its workers stay together, and worker cards show `↳ <manager>`. A checkout
+  shared by several sessions gets one warning line above the queue.
 - Only sessions with their own marker appear (leaf-only); a parent waiting on a child never does.
 - **Worktrees and scratch sessions**: `splitWorktree()` and `projectPathOf()` roll `.claude/worktrees/<name>`,
   sibling `<repo>-worktrees/<name>` directories, and linked git worktrees (`.git` `gitdir: …/<repo>/.git/worktrees/<name>`)

@@ -44,7 +44,7 @@ npm run report -- get <session id> [--json]
 npm run report -- clear [--by <session id>]
 ```
 
-`--by` accepts a CLI session id or desktop `local_…` id, falling back to `CLAUDE_CODE_SESSION_ID`. Passing `--link` delegates validation and storage to `npm run link` (`addLink()`). Starting a new turn (`UserPromptSubmit` / `pre_invocation`) clears any stale report from the previous turn, and `SessionEnd` removes the report file. Idle workers carrying a report surface in the **Ready for review** queue section (without an overdue fuse), in `roster.md` (`[ready for review: <done>]` / `[checkpoint: <done>]` / `[stuck: <done>]`), and in `npm run roster -- get|list --json` (`report`).
+`--by` accepts a CLI session id or desktop `local_…` id, falling back to `CLAUDE_CODE_SESSION_ID`. Passing `--link` delegates validation and storage to `npm run link` (`addLink()`). Starting a new turn (`UserPromptSubmit` / `pre_invocation`) clears any stale report from the previous turn, except a turn the app injects (a `<task-notification>` and the like), and `SessionEnd` removes the report file. A report is not what makes a worker ready for review: every idle, unparked worker is (see [Ready for review](behaviour.md#behaviour-notes)). The report gives its card the `Done:` line and the details, and labels it in `roster.md` (`[ready for review: <done>]` / `[checkpoint: <done>]` / `[stuck: <done>]`; a ready worker without one shows `[ready for review: <recap or last text>]`) and in `npm run roster -- get|list --json` (`report`, `readyForReview`, `reviewSummary`).
 
 ## Schedule
 
