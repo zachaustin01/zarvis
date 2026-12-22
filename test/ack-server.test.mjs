@@ -4,10 +4,8 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { startServer } from './helpers/server.mjs'
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ack-'))
 const W = 'aaaaaaaa-1111-4111-8111-00000000000a'
 const B = 'bbbbbbbb-2222-4222-8222-00000000000b'
@@ -26,17 +24,9 @@ test('server: /api/ack acknowledges a ready session, refuses anything else, and 
   await marker('working', W, { state: 'idle', at: now - 1000, seen: now, resultAt: now - 1000 })
   await marker('blocked', B, { at: now - 1000, kind: 'question' })
 
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const p = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
-    env: { ...process.env, HOME: userHome, ZARVIS_HOME: home, ZARVIS_PORT: String(port), ZARVIS_DESKTOP_SESSIONS: desktop, ZARVIS_DRY_OPEN: '1', ZARVIS_COSTS_WARM: '0' },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
+  const server = await startServer({ HOME: userHome, ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: desktop })
   try {
-    await new Promise((res, rej) => {
-      p.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res())
-      p.on('exit', () => rej(new Error('server exited')))
-    })
-    const base = `http://127.0.0.1:${port}`
+    const { base } = server
     const post = async (body) => (await fetch(`${base}/api/ack`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) })).status
     const row = async (id = W) => (await (await fetch(`${base}/api/queue`)).json()).queue.find((r) => r.sessionId === id)
 
@@ -66,6 +56,6 @@ test('server: /api/ack acknowledges a ready session, refuses anything else, and 
     const { notifications } = await (await fetch(`${base}/api/notifications`)).json()
     assert.ok(notifications.filter((n) => n.sessionId === W && n.kind === 'ready_for_review').length <= 1)
   } finally {
-    p.kill()
+    await server.stop()
   }
 })
