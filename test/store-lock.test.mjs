@@ -140,14 +140,18 @@ test('a holder that released and exited during the liveness check does not cost 
   const next = `${process.pid}.next`
   await fsp.writeFile(lock, `${gone}.old`)
   const kill = process.kill.bind(process)
+  let looked
+  const lookedAt = new Promise((r) => (looked = r))
   t.mock.method(process, 'kill', (pid, signal) => {
     if (pid !== gone) return kill(pid, signal)
     fs.writeFileSync(lock, next) // the old holder released and another took the lock, just as we look
+    looked()
     throw Object.assign(new Error('no such process'), { code: 'ESRCH' })
   })
   let entered = false
   const waiter = withLock(file, () => { entered = true })
-  await new Promise((r) => setTimeout(r, 200))
+  await lookedAt
+  await new Promise((r) => setTimeout(r, 200)) // time enough to break the lock, if it were going to
   assert.equal(entered, false, 'still waiting for the new holder')
   assert.equal(await fsp.readFile(lock, 'utf8'), next)
   await fsp.rm(lock)
