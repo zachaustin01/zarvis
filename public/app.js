@@ -1,10 +1,10 @@
 'use strict'
-import { paginate, clampPage, pageOfIndex, firstRowOn, pageFlags, flagElsewhere, wheelFlip, pageLabel, fitCount, windowAround, ctxGauge, clockText, pushSample, sparkPoints, ifaceRing, loopDelay, IFACE_C, dialDash, waitDial, hookDial, projectGauges, railGauges, reactorCounts, reactorArcs, reactorState, reactorText, TICKER_MAX, TICKER_SLIDE_MS, TICKER_LIST_MAX, fuseVars, glowState, isOverdue, canBeOverdue, attention, tabTitle, faviconState, snapshot, diffEvents, mergeTicker, evTime, evClock, evParts, evImportant, groupByDay, evKindClass, safeUrl } from '/fx.js'
+import { paginate, clampPage, pageOfIndex, pageFlags, flagElsewhere, wheelFlip, wheelGesture, pageLabel, fitCount, windowAround, ctxGauge, clockText, pushSample, sparkPoints, ifaceRing, loopDelay, IFACE_C, dialDash, waitDial, hookDial, projectGauges, railGauges, reactorCounts, reactorArcs, reactorState, reactorText, TICKER_MAX, TICKER_SLIDE_MS, TICKER_LIST_MAX, fuseVars, glowState, isOverdue, canBeOverdue, attention, tabTitle, faviconState, snapshot, diffEvents, mergeTicker, evTime, evClock, evParts, evImportant, groupByDay, evKindClass, safeUrl } from '/fx.js'
 import { buildCommands, search as paletteSearch, keepHighlight, stepHighlight } from '/palette.js'
 import { ZOOMS, DEFAULT_ZOOM, zoomOf, stepZoom, trackGeom, posPct, slidePct, slideClock, cullTicks, minGap, nextAfter, countdown, isSoon, axisMarks, lanesPerPage, lanePage, NOW_PCT } from '/schedule.js'
 import { RANGES as COST_RANGES, DEFAULT_RANGE, rangeOf, stepRange, usd, tok, mixSegments, dayBars, dayLabel, share, stepIndex, modelLabel, PROVIDERS as COST_PROVIDERS, DEFAULT_PROVIDER, providerOfChoice, pricingAttribution } from '/costs.js'
 import { nextView, hideParked, hideDone, ROLE_FILTERS, toggleRole, resolveRole, HARNESS_FILTERS, toggleHarness, resolveHarness, harnessOf, chipProjects, resolveProjects, toggleProject, parseProjects, hiddenParked, ago, filterRows, hiddenBlocked, filterTreeByProject, cycleProject, projectHue } from '/projects.js'
-import { LANES, splitLanes, parseLanes, lanesActive, lanePageCount, laneSlices, lanePageFor, laneElsewhere, firstLaneRow, hopLane } from '/lanes.js'
+import { LANES, splitLanes, parseLanes, lanesActive, laneSlices, followLanes, turnLane, laneElsewhere, hopLane } from '/lanes.js'
 const $ = (s) => document.querySelector(s)
 const OVERDUE_MS = 5 * 60 * 1000
 let queue = []
@@ -566,7 +566,6 @@ function setView(v) {
   view = v
   page = 0 // a different list: start at its first page, then follow the selection
   anchorId = ''
-  lastSelSeen = null
   document.querySelectorAll('.pill[data-view]').forEach((p) => p.classList.toggle('on', p.dataset.view === v))
   $('#flt').hidden = v === 'queue' || v === 'schedule' || v === 'costs'
   document.body.classList.toggle('v-schedule', v === 'schedule')
@@ -1391,7 +1390,8 @@ function lanesHtml(rest, now) {
       const several = new Set(rows.map(sectionOf)).size > 1
       return (
         `<section class="lane lane-${l.id}" data-lane="${i}" aria-label="${esc(l.title)}">` +
-        `<div class="hd lane-hd"><span>${esc(l.title)}</span><b class="lane-n num">${rows.length}</b><span class="lane-pg mono"></span></div>` +
+        `<div class="hd lane-hd"><span>${esc(l.title)}</span><b class="lane-n num">${rows.length}</b>` +
+        `<span class="lane-nav" hidden><span role="button" data-turn="-1" aria-label="Previous page of ${esc(l.title)}">‹</span><span class="lane-pg mono"></span><span role="button" data-turn="1" aria-label="Next page of ${esc(l.title)}">›</span></span></div>` +
         `<div class="lane-body">${rows.length ? sectioned(rows, now, several) : '<div class="empty lane-empty">Nothing here.</div>'}</div></section>`
       )
     }).join('') +
@@ -1419,11 +1419,30 @@ function sharedWarnHtml(rows) {
 const PAGER_RESERVE = 70 // the ticker (30) plus the pager line (28) plus a gap
 let page = 0
 let pageInfo = { pages: [[0, 0]], heads: [], ids: [], kids: [] }
-let lastSelSeen = null
 let lastFlipAt = 0
-let anchorId = '' // the first row on the current page: a re-measure (resize, rows appearing) keeps showing it
+let anchorId = '' // the first row on the current page: kept on screen when the selection is not in the list
 
 let laneInfo = null // the lanes' own paging while the queue shows lanes: { pages, heads, ids, kids } per lane; null in the single list
+let laneAt = [0, 0, 0] // each lane's page
+let laneAnchors = [] // the row ids each lane showed last, so a live push does not slide it
+
+/** Each item's height in the flow, and how much taller it gets when selected (measured, so paging ignores the selection). */
+function measure(kids) {
+  for (const k of kids) k.hidden = false
+  const rows = kids.map((k) => (k.classList.contains('q') ? k : null))
+  const was = rows.map((k) => k?.classList.contains('sel'))
+  const boxes = (on) => {
+    rows.forEach((k) => k?.classList.toggle('sel', on))
+    return kids.map((k) => k.getBoundingClientRect())
+  }
+  const open = boxes(true).map((r) => r.height)
+  const rects = boxes(false)
+  rows.forEach((k, i) => k?.classList.toggle('sel', was[i]))
+  return {
+    heights: rects.map((r, i) => (i < kids.length - 1 ? rects[i + 1].top : r.bottom + 8) - r.top),
+    extras: rects.map((r, i) => Math.max(0, open[i] - r.height)),
+  }
+}
 
 function paginateList() {
   if (view === 'schedule' || view === 'costs') return
@@ -1431,21 +1450,17 @@ function paginateList() {
   if (view === 'queue' && $('#list > .lanes')) return paginateLanes()
   const list = $('#list')
   const kids = [...list.children]
-  for (const k of kids) k.hidden = false // measure everything
+  const { heights, extras } = measure(kids)
   const heads = kids.map((k) => k.classList.contains('hd'))
   const ids = kids.map((k) => k.dataset?.id || '')
-  const rects = kids.map((k) => k.getBoundingClientRect())
   const avail = innerHeight - list.getBoundingClientRect().top - PAGER_RESERVE
-  const heights = rects.map((r, i) => (i < kids.length - 1 ? rects[i + 1].top : r.bottom + 8) - r.top)
-  const pages = paginate(heights, heads, avail)
+  const pages = paginate(heights, heads, avail, extras)
   pageInfo = { pages, heads, ids, kids }
-  // Follow the selection (or the row being renamed) when it changed since the last draw; a live push alone never moves the page.
+  // The selection (or the row being renamed) is never left off screen; without one here, the page holds its place.
   const follow = renaming || sel
-  const changed = renaming ? true : sel !== lastSelSeen
-  lastSelSeen = sel
   const at = follow ? ids.indexOf(follow) : -1
   const anchorAt = anchorId ? ids.indexOf(anchorId) : -1
-  if (changed && at >= 0) page = pageOfIndex(pages, at)
+  if (at >= 0) page = pageOfIndex(pages, at)
   else if (anchorAt >= 0) page = pageOfIndex(pages, anchorAt)
   page = clampPage(page, pages.length)
   const [s0, e0] = pages[page]
@@ -1454,39 +1469,55 @@ function paginateList() {
   renderPager()
 }
 
-/**
- * The lanes page side by side under one pager: each lane is cut into pages that fit below its own heading, page N shows
- * every lane's page N, and a lane with fewer pages keeps showing its last one (so Needs you stays in view while a long
- * Working lane is turned). The page follows a changed selection only when that row is not already on screen.
- */
+/** The lanes page side by side, each on its own: every lane is cut into pages that fit below its own heading. */
 function paginateLanes() {
   const bodies = [...document.querySelectorAll('#list .lane-body')]
   const kids = bodies.map((b) => [...b.children])
-  for (const k of kids.flat()) k.hidden = false // measure everything
   const heads = kids.map((ks) => ks.map((k) => k.classList.contains('hd')))
   const ids = kids.map((ks) => ks.map((k) => k.dataset?.id || ''))
   const pages = bodies.map((b, li) => {
-    const ks = kids[li]
-    const rects = ks.map((k) => k.getBoundingClientRect())
-    const avail = innerHeight - b.getBoundingClientRect().top - PAGER_RESERVE
-    const heights = rects.map((r, i) => (i < ks.length - 1 ? rects[i + 1].top : r.bottom + 8) - r.top)
-    return paginate(heights, heads[li], avail)
+    const { heights, extras } = measure(kids[li])
+    return paginate(heights, heads[li], innerHeight - b.getBoundingClientRect().top - PAGER_RESERVE, extras)
   })
   laneInfo = { pages, heads, ids, kids }
-  const follow = renaming || sel
-  const changed = renaming ? true : sel !== lastSelSeen
-  lastSelSeen = sel
-  const lane = follow ? ids.findIndex((l) => l.includes(follow)) : -1
-  if (changed && lane >= 0) page = lanePageFor(pages, lane, ids[lane].indexOf(follow), page)
-  page = clampPage(page, lanePageCount(pages))
-  anchorId = ''
-  const shown = laneSlices(pages, page)
-  kids.forEach((ks, li) => ks.forEach((k, i) => { k.hidden = i < shown[li][0] || i >= shown[li][1] }))
-  bodies.forEach((b, li) => {
-    const n = pages[li].length
-    b.parentElement.querySelector('.lane-pg').textContent = n > 1 ? `${Math.min(page, n - 1) + 1}/${n}` : ''
-  })
+  laneAt = followLanes(pages, ids, laneAt, renaming || sel, laneAnchors)
+  showLanes()
   renderPager()
+}
+
+/** Show each lane's page and write it in the lane's heading. */
+function showLanes() {
+  const { pages, ids, kids } = laneInfo
+  const shown = laneSlices(pages, laneAt)
+  laneAnchors = ids.map((l, li) => l.slice(...shown[li]).filter(Boolean))
+  kids.forEach((ks, li) => ks.forEach((k, i) => { k.hidden = i < shown[li][0] || i >= shown[li][1] }))
+  document.querySelectorAll('#list .lane').forEach((el, li) => {
+    const n = pages[li].length
+    const nav = el.querySelector('.lane-nav')
+    nav.hidden = n <= 1
+    nav.querySelector('.lane-pg').textContent = `${laneAt[li] + 1}/${n}`
+    nav.querySelector('[data-turn="-1"]').classList.toggle('dim', laneAt[li] === 0)
+    nav.querySelector('[data-turn="1"]').classList.toggle('dim', laneAt[li] === n - 1)
+  })
+}
+
+/** The next page `dir` steps from `from` that has a row on it (a very short window can leave a heading alone), or -1. */
+const nextPage = (pages, ids, from, dir) => {
+  for (let p = from + dir; p >= 0 && p < pages.length; p += dir) if (ids.slice(...pages[p]).some(Boolean)) return p
+  return -1
+}
+
+/** Turn one lane. A selection in that lane moves to the first row of the new page; one elsewhere stays put. */
+function flipLane(lane, dir) {
+  const pages = laneInfo.pages[lane]
+  if (!pages) return
+  const ids = laneInfo.ids[lane]
+  const to = nextPage(pages, ids, laneAt[lane], dir)
+  if (to < 0) return
+  laneAt[lane] = to
+  laneAnchors[lane] = ids.slice(...pages[to]).filter(Boolean)
+  if (ids.includes(sel)) sel = laneAnchors[lane][0]
+  render()
 }
 
 /** Each lane's rows' own urgency ('' | 'amber' | 'red'), re-read like pageUrgency. */
@@ -1502,8 +1533,19 @@ function renderPager() {
   if (view === 'schedule') return renderSchedPager()
   if (view === 'costs') return renderCostPager()
   const el = $('#pager')
-  const n = laneInfo ? lanePageCount(laneInfo.pages) : pageInfo.pages.length
-  const urgent = n > 1 ? (laneInfo ? laneElsewhere(laneInfo.pages, laneUrgency(), page) : flagElsewhere(pageUrgency(), page)) : ''
+  if (laneInfo) {
+    // Lanes page from their own headings: each one says when a row that needs you is on another of its pages.
+    el.hidden = true
+    el.dataset.key = ''
+    const flags = laneElsewhere(laneInfo.pages, laneUrgency(), laneAt)
+    document.querySelectorAll('#list .lane-nav').forEach((nav, li) => {
+      nav.className = `lane-nav${flags[li] ? ` pg-${flags[li]}` : ''}`
+      nav.title = flags[li] ? (flags[li] === 'red' ? 'Overdue on another page' : 'Needs you on another page') : ''
+    })
+    return
+  }
+  const n = pageInfo.pages.length
+  const urgent = n > 1 ? flagElsewhere(pageUrgency(), page) : ''
   const key = `${page}/${n}/${urgent}`
   if (el.dataset.key === key) return
   el.dataset.key = key
@@ -1515,42 +1557,48 @@ function renderPager() {
   $('#pgNext').classList.toggle('dim', page === n - 1)
 }
 
-/** Move to the next (1) or previous (-1) page and select its first row, so the selection stays on screen. */
+/** Move to the next (1) or previous (-1) page and select its first row, so the selection stays on screen. In lanes, turn one lane. */
 function flipPage(dir) {
   if (view === 'schedule') return flipSched(dir)
   if (view === 'costs') return flipCosts(dir)
-  const n = laneInfo ? lanePageCount(laneInfo.pages) : pageInfo.pages.length
-  const to = clampPage(page + dir, n)
-  if (to === page) return
+  if (laneInfo) return flipLane(turnLane(laneInfo.pages, laneInfo.ids, sel), dir)
+  const to = nextPage(pageInfo.pages, pageInfo.ids, page, dir)
+  if (to < 0) return
   page = to
-  if (laneInfo) {
-    const id = firstLaneRow(laneInfo.pages, laneInfo.ids, to, Math.max(0, laneInfo.ids.findIndex((l) => l.includes(sel))))
-    if (id) sel = id
-  } else {
-    const i = firstRowOn(pageInfo.pages, pageInfo.heads, to)
-    if (i >= 0 && pageInfo.ids[i]) { sel = pageInfo.ids[i]; anchorId = sel }
-  }
-  lastFlipAt = Date.now()
+  sel = anchorId = pageInfo.ids.slice(...pageInfo.pages[to]).find(Boolean)
   render()
 }
 $('#pgPrev').addEventListener('click', () => flipPage(-1))
 $('#pgNext').addEventListener('click', () => flipPage(1))
+$('#list').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-turn]')
+  if (b && laneInfo) flipLane(Number(b.closest('.lane').dataset.lane), Number(b.dataset.turn))
+})
 
-// Wheel, trackpad and touch swipes flip pages (debounced by wheelFlip); never while a dialog is open.
+// Wheel, trackpad and touch swipes turn pages (one per gesture), in lanes the one under the pointer. Never while a
+// dialog is open, nor over the ticker, the event list or the Notification Center, which are not the list.
 const overlayOpen = () => !!document.querySelector('.ov.on')
+const ownsWheel = (el) => !!el.closest?.('#tk, #tkPanel, #notifDrawer')
+function turnAt(target, dir) {
+  const lane = laneInfo && target.closest?.('.lane')
+  return lane ? flipLane(Number(lane.dataset.lane), dir) : flipPage(dir)
+}
+let gesture = {}
 addEventListener('wheel', (e) => {
-  if (overlayOpen() || e.ctrlKey) return
-  const dir = wheelFlip({ dx: e.deltaX, dy: e.deltaY, now: Date.now(), lastFlipAt })
-  if (dir) { lastFlipAt = Date.now(); flipPage(dir) }
+  if (overlayOpen() || e.ctrlKey || ownsWheel(e.target)) return
+  const { dir, state } = wheelGesture(gesture, { dx: e.deltaX, dy: e.deltaY, t: e.timeStamp })
+  gesture = state
+  if (dir) turnAt(e.target, dir)
 }, { passive: true })
 let touch0 = null
-addEventListener('touchstart', (e) => { touch0 = e.touches.length === 1 && !overlayOpen() ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null }, { passive: true })
+addEventListener('touchstart', (e) => { touch0 = e.touches.length === 1 && !overlayOpen() && !ownsWheel(e.target) ? { x: e.touches[0].clientX, y: e.touches[0].clientY, el: e.target } : null }, { passive: true })
 addEventListener('touchend', (e) => {
   if (!touch0) return
   const t = e.changedTouches[0]
   const dir = wheelFlip({ dx: touch0.x - t.clientX, dy: touch0.y - t.clientY, now: Date.now(), lastFlipAt, threshold: 50, cooldown: 150 })
+  const { el } = touch0
   touch0 = null
-  if (dir) flipPage(dir)
+  if (dir) { lastFlipAt = Date.now(); turnAt(el, dir) }
 }, { passive: true })
 
 // A resize (or a header that wraps differently) changes how many rows fit: re-measure only when the room really changed.
@@ -1943,7 +1991,8 @@ function toggleSubagentsHidden() {
 function setLanes(on) {
   lanesOn = on
   try { localStorage.setItem('zarvis.lanes', on ? '1' : '0') } catch { /* storage blocked */ }
-  lastSelSeen = null // the new layout opens on the page that holds the selection
+  laneAt = [0, 0, 0] // the new layout opens at the top, then follows the selection
+  laneAnchors = []
   render()
 }
 function toggleLanesKey() {
@@ -2010,7 +2059,7 @@ function hopColumn(dir) {
   if (view !== 'queue' && view !== 'tree') return
   // In lanes, ← / → step lane to lane; ← from the first lane goes on to the interface panel below.
   if (view === 'queue' && laneInfo && laneInfo.ids.some((l) => l.includes(sel))) {
-    const to = hopLane(laneInfo.ids, laneSlices(laneInfo.pages, page), sel, dir)
+    const to = hopLane(laneInfo.ids, laneSlices(laneInfo.pages, laneAt), sel, dir)
     if (!to) return
     if (to.id) { sel = to.id; return render() }
   }

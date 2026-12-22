@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { LANES, LANE_MIN_W, laneOf, splitLanes, parseLanes, lanesActive, lanePageCount, laneSlices, lanePageFor, laneElsewhere, firstLaneRow, hopLane } from '../public/lanes.js'
+import { LANES, LANE_MIN_W, laneOf, splitLanes, parseLanes, lanesActive, laneSlices, followLanes, turnLane, laneElsewhere, hopLane } from '../public/lanes.js'
 
 test('laneOf: needs you and review left, working (and waiting on a worker) middle, idle and no signal right', () => {
   assert.equal(LANES.length, 3)
@@ -35,39 +35,41 @@ test('lanesActive: chosen, in the Queue, and wide enough beside the rail and the
   assert.equal(lanesActive({ on: true, view: 'queue', width: wide + 320 + 176, side: 320, rail: 176 }), true)
 })
 
-test('lanePageCount and laneSlices: the longest lane sets the count, a shorter lane keeps its last page', () => {
+test('laneSlices: each lane shows its own page, clamped to the ones it has', () => {
   const lp = [[[0, 3]], [[0, 2], [2, 5], [5, 6]], []]
-  assert.equal(lanePageCount(lp), 3)
-  assert.equal(lanePageCount([[], [], []]), 1)
-  assert.deepEqual(laneSlices(lp, 0), [[0, 3], [0, 2], [0, 0]])
-  assert.deepEqual(laneSlices(lp, 2), [[0, 3], [5, 6], [0, 0]])
+  assert.deepEqual(laneSlices(lp, [0, 0, 0]), [[0, 3], [0, 2], [0, 0]])
+  assert.deepEqual(laneSlices(lp, [5, 2, 1]), [[0, 3], [5, 6], [0, 0]])
 })
 
-test('lanePageFor: stays when the item already shows, else turns to its lane page', () => {
-  const lp = [[[0, 3]], [[0, 2], [2, 5], [5, 6]], [[0, 1], [1, 2]]]
-  assert.equal(lanePageFor(lp, 0, 1, 2), 2) // lane 0 shows its only page everywhere
-  assert.equal(lanePageFor(lp, 1, 3, 0), 1)
-  assert.equal(lanePageFor(lp, 1, 5, 0), 2)
-  assert.equal(lanePageFor(lp, 2, 1, 2), 2) // lane 2's last page is still shown on page 2
-  assert.equal(lanePageFor(lp, 2, 9, 1), 1) // not in the lane: no move
+test('followLanes: the selection is always on screen, other lanes hold their place', () => {
+  const lp = [[[0, 2], [2, 4]], [[0, 2], [2, 4]], []]
+  const ids = [['a', 'b', 'c', 'd'], ['e', 'f', 'g', 'h'], []]
+  assert.deepEqual(followLanes(lp, ids, [0, 1, 0], 'd'), [1, 1, 0]) // the selection's lane turns to it, the other stays
+  assert.deepEqual(followLanes(lp, ids, [1, 1, 0], 'e'), [1, 0, 0])
+  // a row arrived above lane 1's page: it follows the rows it showed, skipping one that has left
+  const grown = [ids[0], ['new', 'e', 'f', 'g'], []]
+  assert.deepEqual(followLanes(lp, grown, [0, 1, 0], 'a', [[], ['gone', 'f'], []]), [0, 1, 0])
+  assert.deepEqual(followLanes(lp, [ids[0], ['n1', 'n2', 'e', 'f'], []], [0, 1, 0], 'a', [[], ['e'], []]), [0, 1, 0])
+  // a lane on its first page stays there as rows arrive
+  assert.deepEqual(followLanes(lp, [ids[0], ['n1', 'n2', 'e', 'f'], []], [0, 0, 0], 'a', [[], ['e'], []]), [0, 0, 0])
+  assert.deepEqual(followLanes([[[0, 2]], [], []], ids, [3, 2, 0], 'zz'), [0, 0, 0]) // fewer pages now: clamped
 })
 
-test('laneElsewhere flags only items that are off screen, not a short lane repeated on later pages', () => {
+test('turnLane: the selected lane, else the one with the most pages', () => {
+  const two = [[0, 1], [1, 2]]
+  const three = [...two, [2, 3]]
+  const ids = [['a'], ['b', 'c'], ['d', 'e', 'f']]
+  assert.equal(turnLane([[[0, 1]], two, three], ids, 'b'), 1)
+  assert.equal(turnLane([[[0, 1]], two, three], ids, 'a'), 2) // the selection's lane fits
+  assert.equal(turnLane([[[0, 1]], two, three], ids, 'interface'), 2)
+  assert.equal(turnLane([[[0, 1]], [[0, 2]], []], ids, 'a'), -1)
+})
+
+test('laneElsewhere flags, lane by lane, the urgent rows that are off screen', () => {
   const lp = [[[0, 2]], [[0, 2], [2, 4]]]
   const flags = [['amber', ''], ['', '', 'red', '']]
-  assert.equal(laneElsewhere(lp, flags, 0), 'red') // lane 1's second page holds a red one
-  assert.equal(laneElsewhere(lp, flags, 1), '') // lane 0's amber is on screen on page 1 too
-  assert.equal(laneElsewhere([[[0, 1], [1, 2]], [[0, 1]]], [['', 'amber'], ['red']], 0), 'amber')
-})
-
-test('firstLaneRow prefers the selection\'s lane, skips headings, falls back to another lane that has the page', () => {
-  const lp = [[[0, 2]], [[0, 3], [3, 5]], [[0, 2], [2, 4]]]
-  const ids = [['', 'a'], ['', 'b', 'c', '', 'd'], ['', 'e', 'f', 'g']]
-  assert.equal(firstLaneRow(lp, ids, 1, 1), 'd')
-  assert.equal(firstLaneRow(lp, ids, 1, 2), 'f')
-  assert.equal(firstLaneRow(lp, ids, 1, 0), 'd') // lane 0 has no page 1
-  assert.equal(firstLaneRow(lp, ids, 0, 0), 'a')
-  assert.equal(firstLaneRow(lp, ids, 5, 0), '')
+  assert.deepEqual(laneElsewhere(lp, flags, [0, 0]), ['', 'red'])
+  assert.deepEqual(laneElsewhere(lp, flags, [0, 1]), ['', ''])
 })
 
 test('hopLane: same position in the next lane with rows on screen, side panel from the first lane, nowhere past the last', () => {
