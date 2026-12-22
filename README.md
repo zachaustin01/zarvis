@@ -74,6 +74,7 @@ the queue is always empty.
 
 - Only Zarvis's own entries are added; your other hooks and settings are kept intact.
 - Previous settings/hooks files are backed up first, and invalid JSON is never written.
+- A symlinked config file (say, into a dotfiles repo) stays a symlink: its target is updated, and file modes are kept.
 - Re-running `npm run setup` is safe, including after moving the clone or updating Zarvis.
 - `--dry-run` prints the result without writing; `--settings <file>` and `--antigravity-hooks <file>` target custom config files.
 - `npm run uninstall-hook` removes the hooks and skills again from both platforms (whichever skill form was installed).

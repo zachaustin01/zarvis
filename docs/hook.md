@@ -8,6 +8,7 @@ it the queue is always empty. `npm run setup` adds it to `~/.claude/settings.jso
 - Only Zarvis's own entries are added. Your other hooks and settings are kept as they are.
 - The previous file is backed up beside it (`settings.json.zarvis-backup-<time>`) first, and an
   invalid settings file is never written.
+- A symlinked `settings.json` stays a symlink: its target is updated. The file keeps its mode, and so does the backup.
 - Running it again is safe, including after moving the clone: it leaves exactly one set, pointing
   at the current `hooks/zarvis-hook.mjs`.
 - `--dry-run` prints the result without writing; `--settings <file>` (or `CLAUDE_SETTINGS`) targets
