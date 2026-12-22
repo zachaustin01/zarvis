@@ -18,8 +18,9 @@ test('CLI entry points set process.exitCode instead of calling process.exit afte
 })
 
 test('an entry point that sets process.exitCode delivers piped output larger than the pipe buffer in full', () => {
-  const big = 'x'.repeat(400 * 1024)
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `process.stdout.write(${JSON.stringify(big)}); process.exitCode = 3`], { maxBuffer: 1024 * 1024 })
+  // The child builds the text itself: Linux refuses a single argument over 128 KB (E2BIG).
+  const size = 400 * 1024
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `process.stdout.write('x'.repeat(${size})); process.exitCode = 3`], { maxBuffer: 1024 * 1024 })
   assert.equal(r.status, 3)
-  assert.equal(r.stdout.length, big.length)
+  assert.equal(r.stdout.length, size)
 })

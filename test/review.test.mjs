@@ -247,7 +247,8 @@ async function hookWorld() {
   const root = await tmp()
   const home = path.join(root, '.zarvis')
   const transcript = path.join(root, 'transcript.jsonl')
-  const env = { ...process.env, HOME: root, ZARVIS_HOME: home }
+  // Node 22 prints an ExperimentalWarning when node:sqlite loads; the check below is for the hook's own output.
+  const env = { ...process.env, HOME: root, ZARVIS_HOME: home, NODE_NO_WARNINGS: '1' }
   const run = (mode, payload) => {
     const r = spawnSync(process.execPath, [HOOK, mode], { input: JSON.stringify({ session_id: W, cwd: root, transcript_path: transcript, ...payload }), env, encoding: 'utf8', timeout: 8000 })
     assert.equal(r.status, 0)
