@@ -46,6 +46,7 @@ import {
   diffActionableNotifications,
   sendOsNotification,
 } from './lib/notifications.mjs'
+import { resolvedBlockedIds } from './lib/notification-resolve.mjs'
 
 const PORT = Number(process.env.ZARVIS_PORT) || 5274
 const HOST = '127.0.0.1' // loopback only, by design
@@ -678,6 +679,11 @@ async function tick() {
           for (const item of res.added.slice(0, 3)) sendOsNotification(item).catch(() => {})
         }
       }
+    }
+    const resolved = resolvedBlockedIds(notifs, rows, { before: scanStart })
+    if (resolved.length) {
+      const res = await markNotificationsRead(ZARVIS_HOME, { ids: resolved }).catch(() => null)
+      if (res) notifs = res.notifications
     }
     lastAllRows = rows
     lastAllRowsAt = scanStart

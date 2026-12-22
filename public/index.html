@@ -181,6 +181,11 @@
     <span class="nd-mutes" id="notifMutes" role="group" aria-label="Mute notification categories"></span>
   </div>
   <div class="nd-list" id="notifList"></div>
+  <div class="nd-pager" id="notifPager" hidden>
+    <button type="button" class="nd-act" id="notifNewer" aria-label="Newer alerts" title="Newer">‹</button>
+    <span class="mono" id="notifRange" aria-live="polite"></span>
+    <button type="button" class="nd-act" id="notifOlder" aria-label="Older alerts" title="Older">›</button>
+  </div>
 </aside>
 <div id="tkPanel" class="tkp" role="region" aria-label="Recent events" hidden></div>
 <div id="tk" class="tk"><button type="button" class="lbl" id="tkLbl" title="Click: recent events · e: show/hide the strip" aria-controls="tkPanel" aria-expanded="false">EVENTS <b id="tkN"></b> <kbd>e</kbd></button><span id="tkList" aria-live="polite"><span id="tkCur"></span></span></div>

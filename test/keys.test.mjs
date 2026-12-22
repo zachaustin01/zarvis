@@ -391,3 +391,26 @@ test('l switches the queue between three lanes and the single list: remembered, 
   assert.match(sheet(html), /<kbd>l<\/kbd><\/span><span class="kd">Queue lanes/)
   assert.match(readme, /`l` queue lanes/)
 })
+
+test('view keys: every key the docs give for a view switches to it in the code', async () => {
+  const [app, readme] = await Promise.all([read('public/app.js'), read('README.md')])
+  const views = { Queue: 'queue', Roles: 'tree', Parked: 'parked', Schedule: 'schedule', Costs: 'costs', 'role tree': 'tree' }
+  const bound = (name) => [...app.matchAll(new RegExp(`e\\.key === '(.)'\\) setView\\('${views[name] || name}'\\)`, 'g'))].map((m) => m[1])
+  const ticked = (s) => [...s.matchAll(/`([^`\n]+)`/g)].map((m) => m[1])
+  const claims = [
+    ...[...readme.matchAll(/^\| (Queue|Roles|Parked|Schedule|Costs) \| ([^|]*`[^|]*) \|/gm)].map((m) => [m[1], m[2]]), // the README's view table
+    ...[...readme.matchAll(/((?:`[^`\n]+`(?: or )?)+) for the (queue|role tree)/g)].map((m) => [m[2] === 'queue' ? 'Queue' : 'role tree', m[1]]), // prose in README and docs
+  ]
+  assert.ok(claims.length >= 7, 'the view table and the prose mentions were found')
+  for (const [view, keys] of claims) {
+    for (const key of ticked(keys)) assert.ok(bound(view).includes(key), `docs give \`${key}\` for ${view}; app.js binds ${bound(view).join(', ')}`)
+  }
+})
+
+test('an empty Queue with no hook signal says what to do', async () => {
+  const app = await read('public/app.js')
+  const hint = app.slice(app.indexOf('function noHooksHint'), app.indexOf('function render()'))
+  assert.match(hint, /hookStatus !== 'absent'/)
+  for (const cmd of ['npm run setup', 'restart', 'npm run doctor']) assert.ok(hint.includes(cmd), cmd)
+  assert.equal((app.match(/\$\{[^}]*noHooksHint\(\)\}/g) || []).length, 2)
+})

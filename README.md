@@ -47,7 +47,7 @@ that were already open** so they pick up the hook. `npm install` installs nothin
 
 | View | Key | Shows |
 |---|---|---|
-| Queue | `h` | Blocked, working and idle sessions, longest wait first; `l` lays them out as three lanes |
+| Queue | `q` or `1` | Blocked, working and idle sessions, longest wait first; `l` lays them out as three lanes |
 | Roles | `t` | Interface → project managers → workers, plus checkouts |
 | Parked | `p` | Sessions set aside, with reason, wake date and handoff note |
 | Schedule | `s` | Timeline of upcoming scheduled jobs |
@@ -55,6 +55,9 @@ that were already open** so they pick up the hook. `npm install` installs nothin
 
 `Tab` cycles the views, `Cmd/Ctrl+K` opens the command palette, `?` shows every key. Full list:
 [docs/keys-and-parking.md](docs/keys-and-parking.md).
+
+The bell (`Shift+N`) lists alerts. One counts as read once it has been shown on a page of that list, and a
+"blocked" alert is marked read by itself when its session unblocks or ends.
 
 ## What Zarvis writes
 
