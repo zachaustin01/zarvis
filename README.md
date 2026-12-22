@@ -22,6 +22,9 @@ It coordinates existing coding agents; it is not an LLM agent framework and call
 Host/Origin headers. The only outside lookups it makes itself are read-only PR and CI status checks, which you can
 [turn off](#configuration).
 
+**Supported OS:** macOS. CI also runs the tests on Linux. The code has Linux and Windows paths, but they are not
+supported: nobody has verified them against a real desktop app.
+
 > **Unofficial.** Zarvis is a personal tool, not affiliated with or endorsed by Anthropic. It reads the
 > Claude desktop app's local session records and uses its `claude://` links, none of which are a
 > documented interface, so an app update can break it.
@@ -187,7 +190,7 @@ All run with the server stopped; none need extra setup beyond `npm run setup`.
 
 | Variable | Effect |
 |---|---|
-| `ZARVIS_PORT` | Port (default 5274) |
+| `ZARVIS_PORT` | Port (default 5274; `0` picks a free one and prints it) |
 | `ZARVIS_HOME` | Where Zarvis keeps its files (default `~/.zarvis`) |
 | `ZARVIS_MAX_AGE_HOURS` | Drop markers older than this (default 12) |
 | `ZARVIS_WORKING_MAX_AGE_MIN` | Drop a quiet working session after this (default 30) |

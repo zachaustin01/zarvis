@@ -8,6 +8,7 @@ import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { runEvent, parseArgs } from '../lib/events-cli.mjs'
 import { buildEvent, appendEvent, readEvents, maybeTrim, eventsFile, autoEventsFor, logAutoEvents, autoEventsEnabled } from '../lib/events.mjs'
+import { startServer } from './helpers/server.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const HOOK = path.join(ROOT, 'hooks/zarvis-hook.mjs')
@@ -189,13 +190,11 @@ test('the real hook (work mode) logs a push event, and nothing with the env opt-
 async function withServer(fn) {
   const home = tmp()
   const desktop = tmp()
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const p = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env: { ...process.env, ZARVIS_HOME: home, ZARVIS_PORT: String(port), ZARVIS_DESKTOP_SESSIONS: desktop, ZARVIS_DRY_OPEN: '1' }, stdio: ['ignore', 'pipe', 'inherit'] })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: desktop })
   try {
-    await new Promise((res, rej) => { p.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res()); p.on('exit', () => rej(new Error('server exited'))) })
-    await fn({ home, base: `http://127.0.0.1:${port}` })
+    await fn({ home, base: server.base })
   } finally {
-    p.kill()
+    await server.stop()
   }
 }
 

@@ -3,11 +3,9 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
 import { parseMarker, readMarkers } from '../lib/markers.mjs'
+import { startServer } from './helpers/server.mjs'
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 import {
   summarizeAntigravityInput,
   askedQuestionAntigravity,
@@ -646,24 +644,10 @@ test('server: POST /api/open triggers Antigravity search flow and returns title'
     }),
   )
 
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const p = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
-    env: {
-      ...process.env,
-      ZARVIS_HOME: home,
-      ZARVIS_PORT: String(port),
-      ZARVIS_DESKTOP_SESSIONS: await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ds-')),
-      ZARVIS_DRY_OPEN: '1',
-    },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ds-')) })
 
   try {
-    await new Promise((res, rej) => {
-      p.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res())
-      p.on('exit', () => rej(new Error('server exited')))
-    })
-    const base = `http://127.0.0.1:${port}`
+    const { base } = server
     // Test 1: By default without opt-in, keystrokesUsed is false
     const resDefault = await fetch(`${base}/api/open`, {
       method: 'POST',
@@ -709,7 +693,7 @@ test('server: POST /api/open triggers Antigravity search flow and returns title'
     assert.equal(dataNewOptIn.ok, true)
     assert.equal(dataNewOptIn.keystrokesUsed, true)
   } finally {
-    p.kill()
+    await server.stop()
   }
 })
 
@@ -741,25 +725,10 @@ test('server: ZARVIS_KEYSTROKES=0 forbids keystrokes even when requested', async
     }),
   )
 
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const p = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
-    env: {
-      ...process.env,
-      ZARVIS_HOME: home,
-      ZARVIS_PORT: String(port),
-      ZARVIS_DESKTOP_SESSIONS: await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ds-')),
-      ZARVIS_DRY_OPEN: '1',
-      ZARVIS_KEYSTROKES: '0',
-    },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ds-')), ZARVIS_KEYSTROKES: '0' })
 
   try {
-    await new Promise((res, rej) => {
-      p.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res())
-      p.on('exit', () => rej(new Error('server exited')))
-    })
-    const base = `http://127.0.0.1:${port}`
+    const { base } = server
     const res = await fetch(`${base}/api/open`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin: base },
@@ -769,7 +738,7 @@ test('server: ZARVIS_KEYSTROKES=0 forbids keystrokes even when requested', async
     assert.equal(data.ok, true)
     assert.equal(data.keystrokesUsed, false)
   } finally {
-    p.kill()
+    await server.stop()
   }
 })
 
