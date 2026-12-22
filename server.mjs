@@ -7,7 +7,7 @@ import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { readMarkers, hookStatus, WORKING_DIR, ZARVIS_HOME } from './lib/markers.mjs'
-import { classify, childrenOf, roleMarker, rolePrompt, isNewSessionRole, NO_ROLE } from './lib/roles.mjs'
+import { classify, childrenOf, foldScheduledRuns, roleMarker, rolePrompt, isNewSessionRole, NO_ROLE } from './lib/roles.mjs'
 import { readAllTasks } from './lib/tasks.mjs'
 import { readAllLinks, readLinks, openPlan, modeFor } from './lib/links.mjs'
 import { createScmObserver, prSummariesForLinks } from './lib/scm.mjs'
@@ -20,7 +20,7 @@ import { scanDesktopRecords, scanAntigravitySessions, gitBranchOf, findTranscrip
 import { newSessionLink, deepLinkFor, splitWorktree, projectPathOf, projectNameOf, initiativeOf, pickRecord, DEFAULT_MAX_AGE_MS, DEFAULT_WORKING_MAX_AGE_MS } from './lib/queue.mjs'
 import { readCues, findCue } from './lib/cues.mjs'
 import { buildHandoffPrompt, buildReviewPrompt, buildCuePrompt, resolveHandoffFolder, resolveReviewFolder, resolveCueFolder, prInfoOf } from './lib/handoff.mjs'
-import { collectRows, cwdsOf, enrichAgyMeta, nameFn, withHolderLinks, agyParentProject } from './lib/lookup.mjs'
+import { collectRows, cwdsOf, enrichAgyMeta, nameFn, withHolderLinks, agyParentProject, projectResolver } from './lib/lookup.mjs'
 import { contextOf, contextWindow, workerWarnTokens, applyWorkerWarn } from './lib/context.mjs'
 import { appVersion } from './lib/version.mjs'
 import { roleRegistry } from './lib/registry.mjs'
@@ -156,7 +156,7 @@ async function currentTree(snapshot) {
   ])
   const allCwds = { ...cwdsOf(markers), ...cwdsOf(working), ...cwdsOf(queue) }
   const agyMeta = enrichAgyMeta({ records, roles, sessions: queue, cwds: allCwds })
-  const nodes = classify({ records, roles, cwds: allCwds, sessions: queue, agyMeta })
+  const nodes = classify({ records, roles, cwds: allCwds, sessions: queue, agyMeta, projectOf: projectResolver(projectTags) })
   const rowOf = new Map(queue.map((r) => [r.sessionId, r]))
   const projectOf = (n, derived) => {
     const { project, source } = resolveProject(n.sessionId, { managerId: n.managerId, derived, tags: projectTags })
@@ -201,6 +201,8 @@ async function currentTree(snapshot) {
       report: reports[n.sessionId] || null,
       tasks: row?.tasks ?? { count: 0, items: [] },
       blockedChildren: row?.blockedChildren ?? [],
+      task: n.task || '',
+      runAt: n.runAt || 0,
       ...(git ? { git } : {}),
       ...projectOf(n, row?.folderProject || agyParentProject({ sessionId: n.sessionId, cwd: n.cwd }, nodes, rowOf) || projectNameOf(n.cwd, recOf.get(n.sessionId)?.originCwd)),
       ...lifecycleOf(state, n.sessionId, now, nameFn(nodes, state), pr),
@@ -210,14 +212,16 @@ async function currentTree(snapshot) {
   const all = [...nodes.values()]
   const managers = all
     .filter((n) => n.role === 'manager')
-    .map((n) => ({ ...view(n), children: (kids.get(n.sessionId) || []).map(view).sort(byState) }))
+    .map((n) => ({ ...view(n), children: foldScheduledRuns((kids.get(n.sessionId) || []).map(view).sort(byState)) }))
     .sort(byState)
   // Anything with a hook signal, plus recent activity, so old sessions don't swamp the bucket.
-  const unclassified = all
-    .filter((n) => n.role === 'unclassified' && (rowOf.has(n.sessionId) || now - (recent.get(n.sessionId) || 0) < RECENT_MS))
-    .map(view)
-    .sort(byState)
-  const orphans = all.filter((n) => n.role === 'worker' && !kids.get(n.managerId)?.includes(n)).map(view).sort(byState)
+  const unclassified = foldScheduledRuns(
+    all
+      .filter((n) => n.role === 'unclassified' && (rowOf.has(n.sessionId) || now - (recent.get(n.sessionId) || 0) < RECENT_MS))
+      .map(view)
+      .sort(byState),
+  )
+  const orphans = foldScheduledRuns(all.filter((n) => n.role === 'worker' && !kids.get(n.managerId)?.includes(n)).map(view).sort(byState))
   // Parked sessions whose app record is archived: shown only in the Parked view (and the roster), never in the tree or queue.
   const archived = archivedParked(records, state, roles).map((n) => {
     const worktree = splitWorktree(n.cwd).worktree
@@ -511,7 +515,8 @@ async function writeRoster() {
 async function findInTree(sessionId) {
   const t = await currentTree()
   const flat = [...t.interface, ...t.managers.flatMap((m) => [m, ...m.children]), ...t.orphans, ...t.unclassified, ...t.archived]
-  return flat.find((n) => n.sessionId === sessionId)
+  // Earlier runs of a scheduled task are folded into its newest run's card, not listed on their own.
+  return flat.find((n) => n.sessionId === sessionId) || flat.flatMap((n) => n.earlierRuns || []).find((n) => n.sessionId === sessionId)
 }
 
 /** Resolve full server-side metadata for a session id (for handoff, review, or cue launch). */
@@ -526,7 +531,7 @@ async function resolveHandoffTarget(sessionId) {
   ])
   const allCwds = { ...cwdsOf(snap.markers), ...cwdsOf(snap.working), ...cwdsOf(rows) }
   const agyMeta = enrichAgyMeta({ records: snap.records, roles, sessions: rows, cwds: allCwds })
-  const nodes = classify({ records: snap.records, roles, cwds: allCwds, sessions: rows, agyMeta })
+  const nodes = classify({ records: snap.records, roles, cwds: allCwds, sessions: rows, agyMeta, projectOf: projectResolver(projectTags) })
   const row = rows.find((r) => r.sessionId === sessionId)
   const node = nodes.get(sessionId)
   const archived = archivedParked(snap.records, snap.state, roles).find((n) => n.sessionId === sessionId)
