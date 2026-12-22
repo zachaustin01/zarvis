@@ -697,7 +697,12 @@ async function tick() {
 
 const server = http.createServer(async (req, res) => {
   if (!requestAllowed(req)) return send(res, 403, { error: 'forbidden' })
-  const url = new URL(req.url, 'http://localhost')
+  let url
+  try {
+    url = new URL(req.url, 'http://localhost')
+  } catch {
+    return send(res, 400, { error: 'bad request URL' }) // `//` and friends: parsed outside this, one request would end the process
+  }
   try {
     if (req.method === 'GET' && url.pathname === '/api/queue') {
       await tick()
