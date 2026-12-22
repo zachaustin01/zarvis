@@ -113,8 +113,8 @@ test('pricing: exact id, date suffix ignored, family prefix flagged, unknown is 
   for (const m of ['gpt-4', 'claude-3-opus-20240229', '', null, 'claude']) assert.equal(priceFor(m), null, String(m))
 })
 
-test('pricing: the 5.6 ids have their own rows instead of falling back to the 5 family', () => {
-  for (const [m, rates] of [['claude-opus-5-6', [4, 5, 8, 0.2, 20]], ['claude-sonnet-5-6', [2, 2.5, 4, 0.1, 10]]]) {
+test('pricing: the 5.6 and 5.2 ids have their own rows instead of falling back to the 5 family', () => {
+  for (const [m, rates] of [['claude-fable-5-2', [8, 10, 16, 0.2, 40]], ['claude-mythos-5-2', [8, 10, 16, 0.2, 40]], ['claude-opus-5-6', [4, 5, 8, 0.2, 20]], ['claude-sonnet-5-6', [2, 2.5, 4, 0.1, 10]]]) {
     const hit = priceFor(m)
     assert.equal(hit.match, 'exact', m)
     const r = hit.price
