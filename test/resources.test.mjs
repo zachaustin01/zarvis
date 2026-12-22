@@ -5,7 +5,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { fileURLToPath } from 'node:url'
 import {
   cleanResourceKey,
   parseResource,
@@ -30,8 +29,8 @@ import { runResource, parseArgs } from '../lib/resources-cli.mjs'
 import { parseNotification, readNotifications } from '../lib/notifications.mjs'
 import { renderRoster } from '../lib/roster.mjs'
 import { STALE_MS } from '../lib/claims.mjs'
+import { startServer } from './helpers/server.mjs'
 
-const SERVER = fileURLToPath(new URL('../server.mjs', import.meta.url))
 const sid = (c) => `${c.repeat(8)}-0000-4000-8000-000000000000`
 const A = sid('a')
 const B = sid('b')
@@ -500,25 +499,19 @@ test('server: /api/claims and /api/resources carry resource holders and queues; 
   const empty = tmp('zarvis-empty-')
   // Holder and waiter with no known pid: live until stale, so the real server sees them live.
   withResource(home, 'staging:api', (res) => ({ ...res, holder: { sessionId: A, name: 'Alpha', since: Date.now(), lastWrite: Date.now(), status: 'held' }, queue: [{ sessionId: B, name: 'Beta', since: Date.now(), lastWrite: Date.now() }] }))
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const srv = spawn(process.execPath, [SERVER], { env: { ...process.env, HOME: NOHOME.HOME, ZARVIS_HOME: home, ZARVIS_PORT: String(port), ZARVIS_DESKTOP_SESSIONS: empty, ZARVIS_CLI_PROJECTS: empty }, stdio: ['ignore', 'pipe', 'pipe'] })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: empty, ZARVIS_CLI_PROJECTS: empty })
   try {
-    await new Promise((resolve, reject) => {
-      srv.stdout.on('data', (d) => String(d).includes('Zarvis →') && resolve())
-      srv.on('exit', () => reject(new Error('server exited')))
-      setTimeout(() => reject(new Error('server did not start')), 8000)
-    })
-    const body = await (await fetch(`http://127.0.0.1:${port}/api/claims`)).json()
+    const body = await (await fetch(`${server.base}/api/claims`)).json()
     assert.deepEqual(body.claims, [])
     assert.equal(body.resources.length, 1)
     assert.deepEqual([body.resources[0].key, body.resources[0].holder.name, body.resources[0].queue[0].name, body.resources[0].queue[0].position], ['staging:api', 'Alpha', 'Beta', 1])
-    const r2 = await (await fetch(`http://127.0.0.1:${port}/api/resources`)).json()
+    const r2 = await (await fetch(`${server.base}/api/resources`)).json()
     assert.equal(r2.resources[0].key, 'staging:api')
-    const q = await (await fetch(`http://127.0.0.1:${port}/api/queue`)).json()
+    const q = await (await fetch(`${server.base}/api/queue`)).json()
     assert.equal(q.resources[0].key, 'staging:api')
     await new Promise((r) => setTimeout(r, 300))
     assert.match(fs.readFileSync(path.join(home, 'roster.md'), 'utf8'), /## Resources[\s\S]*`staging:api` — held by Alpha/)
   } finally {
-    srv.kill()
+    await server.stop()
   }
 })

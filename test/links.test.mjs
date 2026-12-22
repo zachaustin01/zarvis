@@ -7,6 +7,7 @@ import { autoLinksFor, logAutoLinks, cleanUrl, cleanLabel, parseLink, addLink, r
 import { runLink, parseArgs } from '../lib/links-cli.mjs'
 import { buildLookup } from '../lib/lookup.mjs'
 import { runRoster } from '../lib/roster-cli.mjs'
+import { startServer } from './helpers/server.mjs'
 
 const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
 const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-links-'))
@@ -181,7 +182,7 @@ test('buildLookup and roster --json carry each session\'s links', async () => {
 })
 
 // --- the hook's SessionEnd and the server ---
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), '..')
 
 test('SessionEnd removes the session\'s links; park does not touch them', async () => {
@@ -207,18 +208,16 @@ test('server: queue rows and tree nodes carry validated links; a hostile file co
   const o = JSON.parse(await fsp.readFile(file, 'utf8'))
   o.links.push({ url: 'javascript:alert(1)', label: 'evil' }, { url: 'https://u:p@evil.example/', label: 'cred' })
   await fsp.writeFile(file, JSON.stringify(o))
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const p = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env: { ...process.env, ZARVIS_HOME: home, ZARVIS_PORT: String(port), ZARVIS_DESKTOP_SESSIONS: desktop, ZARVIS_DRY_OPEN: '1' }, stdio: ['ignore', 'pipe', 'inherit'] })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: desktop })
   try {
-    await new Promise((res, rej) => { p.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res()); p.on('exit', () => rej(new Error('server exited'))) })
     const want = [{ url: 'https://dagster.example.com/runs/1', label: 'Dagster run' }]
-    const q = await (await fetch(`http://127.0.0.1:${port}/api/queue`)).json()
+    const q = await (await fetch(`${server.base}/api/queue`)).json()
     assert.deepEqual(q.queue.find((r) => r.sessionId === A).links, want)
-    const t = await (await fetch(`http://127.0.0.1:${port}/api/tree`)).json()
+    const t = await (await fetch(`${server.base}/api/tree`)).json()
     const nodes = [...t.interface, ...t.unclassified, ...t.orphans, ...t.managers]
     assert.deepEqual(nodes.find((n) => n.sessionId === A).links, want)
   } finally {
-    p.kill()
+    await server.stop()
   }
 })
 
@@ -260,11 +259,9 @@ test('server: /api/open-link only acts on a file link that session posted', asyn
   const url = fileUrlOf(file)
   await addLink(home, A, url, 'Report')
   await addLink(home, A, 'https://a.example.com/')
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const p = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env: { ...process.env, ZARVIS_HOME: home, ZARVIS_PORT: String(port), ZARVIS_DESKTOP_SESSIONS: await tmp(), ZARVIS_DRY_OPEN: '1' }, stdio: ['ignore', 'pipe', 'inherit'] })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: await tmp() })
   try {
-    await new Promise((res, rej) => { p.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res()); p.on('exit', () => rej(new Error('server exited'))) })
-    const base = `http://127.0.0.1:${port}`
+    const { base } = server
     const post = (body) => fetch(`${base}/api/open-link`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }))
     assert.deepEqual(await post({ sessionId: A, url }), { status: 200, body: { ok: true, mode: 'open', dryRun: true } })
     assert.equal((await post({ sessionId: A, url, reveal: true })).body.mode, 'reveal')
@@ -274,7 +271,7 @@ test('server: /api/open-link only acts on a file link that session posted', asyn
     await fsp.rm(file)
     assert.equal((await post({ sessionId: A, url })).status, 404) // gone
   } finally {
-    p.kill()
+    await server.stop()
   }
 })
 
