@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { startServer } from './helpers/server.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-snap-'))
@@ -41,25 +41,10 @@ test('server: /api/tree sets runtime and link on archived parked sessions, and /
     }),
   )
 
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const p = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
-    env: {
-      ...process.env,
-      ZARVIS_HOME: home,
-      ZARVIS_PORT: String(port),
-      ZARVIS_DESKTOP_SESSIONS: desktop,
-      ZARVIS_DRY_OPEN: '1',
-      ZARVIS_COSTS_WARM: '0',
-    },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: desktop })
 
   try {
-    await new Promise((res, rej) => {
-      p.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res())
-      p.on('exit', () => rej(new Error('server exited')))
-    })
-    const base = `http://127.0.0.1:${port}`
+    const { base } = server
 
     const qRes = await fetch(`${base}/api/queue`)
     assert.equal(qRes.status, 200)
@@ -77,7 +62,7 @@ test('server: /api/tree sets runtime and link on archived parked sessions, and /
     assert.equal(tree.archived[0].runtime, 'claude')
     assert.equal(tree.archived[0].link, `claude://claude.ai/epitaxy/${deskId}`)
   } finally {
-    p.kill()
+    await server.stop()
   }
 })
 
@@ -118,26 +103,10 @@ test('server: /api/tree enriches aged-out Antigravity role-only workers with tit
     }) + '\n',
   )
 
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const p = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
-    env: {
-      ...process.env,
-      ZARVIS_HOME: home,
-      ZARVIS_PORT: String(port),
-      ZARVIS_DESKTOP_SESSIONS: desktop,
-      ANTIGRAVITY_HOME: agy,
-      ZARVIS_DRY_OPEN: '1',
-      ZARVIS_COSTS_WARM: '0',
-    },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: desktop, ANTIGRAVITY_HOME: agy })
 
   try {
-    await new Promise((res, rej) => {
-      p.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res())
-      p.on('exit', () => rej(new Error('server exited')))
-    })
-    const tRes = await fetch(`http://127.0.0.1:${port}/api/tree`)
+    const tRes = await fetch(`${server.base}/api/tree`)
     assert.equal(tRes.status, 200)
     const tree = await tRes.json()
     const mgr = tree.managers.find((m) => m.sessionId === mgrId)
@@ -148,7 +117,7 @@ test('server: /api/tree enriches aged-out Antigravity role-only workers with tit
     assert.equal(mgr.children[0].runtime, 'antigravity')
     assert.equal(mgr.children[0].title, '@accuracy: Evaluate accuracy')
   } finally {
-    p.kill()
+    await server.stop()
     await Promise.all([
       fsp.rm(home, { recursive: true, force: true }).catch(() => {}),
       fsp.rm(desktop, { recursive: true, force: true }).catch(() => {}),

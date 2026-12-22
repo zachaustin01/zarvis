@@ -3,8 +3,6 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
 import {
   buildHandoffPrompt,
   buildReviewPrompt,
@@ -13,8 +11,8 @@ import {
   resolveReviewFolder,
 } from '../lib/handoff.mjs'
 import { addCue } from '../lib/cues.mjs'
+import { startServer } from './helpers/server.mjs'
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-handoff-'))
 
 test('resolveHandoffFolder and resolveReviewFolder respect live worktree vs repo root', async () => {
@@ -145,25 +143,10 @@ test('server: POST /api/handoff and GET /api/cues validate inputs, resolve folde
   }))
   await addCue(home, { name: 'Fix CI', role: 'worker', prompt: 'Fix {pr} on {branch}' })
 
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const p = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
-    env: {
-      ...process.env,
-      ZARVIS_HOME: home,
-      ZARVIS_PORT: String(port),
-      ZARVIS_DESKTOP_SESSIONS: desktop,
-      ZARVIS_DRY_OPEN: '1',
-      ZARVIS_COSTS_WARM: '0',
-    },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: desktop })
 
   try {
-    await new Promise((res, rej) => {
-      p.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res())
-      p.on('exit', () => rej(new Error('server exited')))
-    })
-    const base = `http://127.0.0.1:${port}`
+    const { base } = server
 
     const cuesRes = await fetch(`${base}/api/cues`)
     assert.equal(cuesRes.status, 200)
@@ -221,7 +204,7 @@ test('server: POST /api/handoff and GET /api/cues validate inputs, resolve folde
     })
     assert.equal(missingSession.status, 404)
   } finally {
-    p.kill()
+    await server.stop()
     await fsp.rm(home, { recursive: true, force: true })
     await fsp.rm(desktop, { recursive: true, force: true })
     await fsp.rm(repoDir, { recursive: true, force: true })

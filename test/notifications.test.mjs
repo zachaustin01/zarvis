@@ -3,8 +3,6 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
 import {
   MAX_NOTIFICATIONS,
   notificationsFile,
@@ -16,8 +14,8 @@ import {
   diffActionableNotifications,
   sendOsNotification,
 } from '../lib/notifications.mjs'
+import { startServer } from './helpers/server.mjs'
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-notif-'))
 
 test('notifications store: append, deduplicate, cap at 100, validate on read, mark read, clear', async () => {
@@ -172,26 +170,10 @@ test('server: /api/notifications* endpoints, SSE unreadNotifications, and reques
     JSON.stringify({ sessionId: cliId, at: Date.now() - 20_000, kind: 'permission', message: 'Allow bash?', cwd: '/tmp/repo' }),
   )
 
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const p = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
-    env: {
-      ...process.env,
-      ZARVIS_HOME: home,
-      ZARVIS_PORT: String(port),
-      ZARVIS_DESKTOP_SESSIONS: desktop,
-      ZARVIS_NOTIFY_BLOCKED_AFTER_SEC: '0',
-      ZARVIS_DRY_OPEN: '1',
-      ZARVIS_COSTS_WARM: '0',
-    },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: desktop, ZARVIS_NOTIFY_BLOCKED_AFTER_SEC: '0' })
 
   try {
-    await new Promise((res, rej) => {
-      p.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res())
-      p.on('exit', () => rej(new Error('server exited')))
-    })
-    const base = `http://127.0.0.1:${port}`
+    const { base } = server
 
     const qRes = await fetch(`${base}/api/queue`)
     assert.equal(qRes.status, 200)
@@ -235,7 +217,7 @@ test('server: /api/notifications* endpoints, SSE unreadNotifications, and reques
     const clrData = await clrRes.json()
     assert.equal(clrData.notifications.length, 0)
   } finally {
-    p.kill()
+    await server.stop()
     await Promise.all([
       fsp.rm(home, { recursive: true, force: true }).catch(() => {}),
       fsp.rm(desktop, { recursive: true, force: true }).catch(() => {}),

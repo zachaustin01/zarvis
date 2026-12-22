@@ -38,9 +38,9 @@ import {
 } from '../lib/claims.mjs'
 import { runClaims } from '../lib/claims-cli.mjs'
 import { renderRoster } from '../lib/roster.mjs'
+import { startServer } from './helpers/server.mjs'
 
 const HOOK = fileURLToPath(new URL('../hooks/zarvis-hook.mjs', import.meta.url))
-const SERVER = fileURLToPath(new URL('../server.mjs', import.meta.url))
 const sid = (c) => `${c.repeat(8)}-0000-4000-8000-000000000000`
 const A = sid('a')
 const B = sid('b')
@@ -776,26 +776,20 @@ test('server: /api/claims and the live payload carry claims (read-only, malforme
   w.ctx = (who) => ({ home, now: Date.now(), deps: realDeps, self: () => ({ pid: process.pid, pidStart: realDeps.lstart(process.pid) }), name: () => `name-${who[0]}` })
   guard(edit(A, path.join(r, 'a')), w.ctx(A))
   fs.writeFileSync(path.join(claimsDir(home), '0123456789abcdef.json'), '{nope')
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const srv = spawn(process.execPath, [SERVER], { env: { ...process.env, ZARVIS_HOME: home, ZARVIS_PORT: String(port), ZARVIS_DESKTOP_SESSIONS: empty, ZARVIS_CLI_PROJECTS: empty }, stdio: ['ignore', 'pipe', 'pipe'] })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: empty, ZARVIS_CLI_PROJECTS: empty })
   try {
-    await new Promise((resolve, reject) => {
-      srv.stdout.on('data', (d) => String(d).includes('Zarvis →') && resolve())
-      srv.on('exit', () => reject(new Error('server exited')))
-      setTimeout(() => reject(new Error('server did not start')), 8000)
-    })
-    const body = await (await fetch(`http://127.0.0.1:${port}/api/claims`)).json()
+    const body = await (await fetch(`${server.base}/api/claims`)).json()
     assert.equal(body.claims.length, 1)
     assert.deepEqual([body.claims[0].root, body.claims[0].label, body.claims[0].holder.sessionId, body.claims[0].live], [r, 'PROJ-4', A, true])
     assert.equal(body.claims[0].holder.pid, undefined, 'no process ids on the wire')
     assert.equal(body.claims[0].holder.link, '', 'no desktop record for the holder: no link')
-    const q = await (await fetch(`http://127.0.0.1:${port}/api/queue`)).json()
+    const q = await (await fetch(`${server.base}/api/queue`)).json()
     assert.equal(q.claims[0].label, 'PROJ-4')
-    assert.equal((await fetch(`http://127.0.0.1:${port}/api/claims`, { method: 'POST', headers: { origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' }, body: '{}' })).status, 404)
+    assert.equal((await fetch(`${server.base}/api/claims`, { method: 'POST', headers: { origin: server.base, 'content-type': 'application/json' }, body: '{}' })).status, 404)
     await new Promise((r2) => setTimeout(r2, 300))
     assert.match(fs.readFileSync(path.join(home, 'roster.md'), 'utf8'), /## Checkouts[\s\S]*\n {2}- .*PROJ-4/)
   } finally {
-    srv.kill()
+    await server.stop()
   }
 })
 

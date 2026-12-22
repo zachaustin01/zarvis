@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { parseLine, createUsageScanner, E } from '../lib/usage.mjs'
 import { DEFAULT_PRICES, priceFor, costOf, tierFor, parseOverrides, loadPricing, baseModelId, PROVIDER_PRICING, providerOf } from '../lib/pricing.mjs'
@@ -13,6 +12,7 @@ import { runCosts, formatReport, parseArgs } from '../lib/costs-cli.mjs'
 import { runProject } from '../lib/project-cli.mjs'
 import { buildLookup } from '../lib/lookup.mjs'
 import { renderRoster, renderMine } from '../lib/roster.mjs'
+import { startServer } from './helpers/server.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'zarvis-costs-'))
@@ -335,11 +335,9 @@ test('server: GET /api/costs returns the report for ?range, never touches the re
   const projects = transcripts({ [`${id(1)}.jsonl`]: [line({ msg: 'a', req: 'r1', model: 'claude-opus-5-5', input: 1_000_000, output: 0, ts: Date.now(), cwd: '/work/alpha' })] })
   const home = tmp()
   const desktop = tmp()
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const p = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env: { ...process.env, ZARVIS_HOME: home, ZARVIS_PORT: String(port), ZARVIS_DESKTOP_SESSIONS: desktop, ZARVIS_CLI_PROJECTS: projects, ZARVIS_DRY_OPEN: '1' }, stdio: ['ignore', 'pipe', 'inherit'] })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: desktop, ZARVIS_CLI_PROJECTS: projects })
   try {
-    await new Promise((res, rej) => { p.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res()); p.on('exit', () => rej(new Error('server exited'))) })
-    const base = `http://127.0.0.1:${port}`
+    const { base } = server
     const j = await (await fetch(`${base}/api/costs?range=today`)).json()
     assert.equal(j.range, 'today')
     assert.equal(j.totals.cost, 4)
@@ -349,7 +347,7 @@ test('server: GET /api/costs returns the report for ?range, never touches the re
     assert.equal((await (await fetch(`${base}/api/costs?range=bogus`)).json()).range, '7d')
     assert.equal((await (await fetch(`${base}/api/costs?range=all&project=zzz`)).json()).projects.length, 0)
   } finally {
-    p.kill()
+    await server.stop()
   }
 })
 

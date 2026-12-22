@@ -3,11 +3,12 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { runRole, parseArgs } from '../lib/role-cli.mjs'
 import { readState } from '../lib/state.mjs'
 import { classify, NO_ROLE } from '../lib/roles.mjs'
+import { startServer } from './helpers/server.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const ROLE_SCRIPT = path.join(ROOT, 'scripts', 'role.mjs')
@@ -186,17 +187,9 @@ test('scripts/role.mjs end-to-end + server /api/tree & roster.md: stale ghost in
   }
 
   // Start server and verify /api/tree and ~/.zarvis/roster.md suppress ghost1 & ghost2 automatically
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const srv = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
-    env: { ...env, ZARVIS_PORT: String(port) },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: desktop, ANTIGRAVITY_HOME: env.ANTIGRAVITY_HOME })
   try {
-    await new Promise((res, rej) => {
-      srv.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res())
-      srv.on('exit', () => rej(new Error('server exited')))
-    })
-    const tree = await (await fetch(`http://127.0.0.1:${port}/api/tree`)).json()
+    const tree = await (await fetch(`${server.base}/api/tree`)).json()
     assert.deepEqual(tree.interface.map((i) => i.sessionId), [realIface], 'stale untitled zero-activity interface ghosts hidden from tree')
     assert.deepEqual(tree.interface[0].warnings, [], 'no false multi-interface warning from suppressed ghosts')
 
@@ -210,7 +203,7 @@ test('scripts/role.mjs end-to-end + server /api/tree & roster.md: stale ghost in
     assert.match(rosterText, /## Interface: Main Zarvis Interface/)
     assert.doesNotMatch(rosterText, /## Interface: Untitled session/)
   } finally {
-    srv.kill()
+    await server.stop()
   }
 
   // Also verify CLI `scripts/role.mjs clear <ghost1>` permanently clears the stale hook tag in state.json

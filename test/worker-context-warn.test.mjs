@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { readEvents } from '../lib/events.mjs'
+import { startServer } from './helpers/server.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const CLAUDE_HOOK = path.join(ROOT, 'hooks', 'zarvis-hook.mjs')
@@ -244,26 +245,10 @@ test('server /api/queue and /api/tree highlight worker context gauge past thresh
     )
   }
 
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const p = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
-    env: {
-      ...process.env,
-      ZARVIS_HOME: home,
-      ZARVIS_PORT: String(port),
-      ZARVIS_DESKTOP_SESSIONS: desktop,
-      ZARVIS_CLI_PROJECTS: cliProjects,
-      ZARVIS_DRY_OPEN: '1',
-      ZARVIS_COSTS_WARM: '0',
-    },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: desktop, ZARVIS_CLI_PROJECTS: cliProjects })
 
   try {
-    await new Promise((res, rej) => {
-      p.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res())
-      p.on('exit', () => rej(new Error('server exited')))
-    })
-    const base = `http://127.0.0.1:${port}`
+    const { base } = server
     const q = await (await fetch(`${base}/api/queue`)).json()
     const wRow = q.queue.find((r) => r.sessionId === workerId)
     const mRow = q.queue.find((r) => r.sessionId === mgrId)
@@ -283,7 +268,7 @@ test('server /api/queue and /api/tree highlight worker context gauge past thresh
     assert.equal(tree.managers[0].children[0].ctx.level, 'amber')
     assert.equal(tree.managers[0].children[0].ctx.workerWarn, true)
   } finally {
-    p.kill()
+    await server.stop()
     await fsp.rm(home, { recursive: true })
     await fsp.rm(desktop, { recursive: true })
     await fsp.rm(cliProjects, { recursive: true })

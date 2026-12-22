@@ -3,13 +3,14 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn, execFileSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { parseCron, cleanCron, nextRuns, describeCron } from '../lib/cron.mjs'
 import { addJob, setJob, readJobs, removeJob, parseOwner, parseJob, schedulesFile, MAX_JOBS, MAX_NAME, MAX_NOTE } from '../lib/schedule.mjs'
 import { runSchedule, everyToCron, atToCron, parseArgs, resolveOwner } from '../lib/schedule-cli.mjs'
 import { importSchedules } from '../lib/schedule-import.mjs'
 import { scheduleView, snapSpan, SPANS, MAX_RUNS } from '../lib/schedule-view.mjs'
 import { ZOOMS, stepZoom, zoomOf, trackGeom, posPct, slidePct, slideClock, cullTicks, minGap, nextAfter, countdown, isSoon, axisMarks, lanePage, lanesPerPage, PAST_FRAC, TRACK_AHEAD } from '../public/schedule.js'
+import { startServer } from './helpers/server.mjs'
 
 const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), '..')
 const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-sched-'))
@@ -264,11 +265,9 @@ test('server: GET /api/schedule serves the temp home; a file link only opens for
   const file = path.join(home, 'r.html')
   await fsp.writeFile(file, '<p>x</p>')
   await addJob(home, { name: 'job a', cron: '0 * * * *', link: file })
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const p = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env: { ...process.env, ZARVIS_HOME: home, ZARVIS_PORT: String(port), ZARVIS_DESKTOP_SESSIONS: await tmp(), ZARVIS_DRY_OPEN: '1' }, stdio: ['ignore', 'pipe', 'inherit'] })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: await tmp() })
   try {
-    await new Promise((res, rej) => { p.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res()); p.on('exit', () => rej(new Error('server exited'))) })
-    const base = `http://127.0.0.1:${port}`
+    const { base } = server
     const d = await (await fetch(`${base}/api/schedule?span=10800000`)).json()
     assert.equal(d.jobs.length, 1)
     assert.equal(d.jobs[0].name, 'job a')
@@ -281,7 +280,7 @@ test('server: GET /api/schedule serves the temp home; a file link only opens for
     assert.equal((await post({ schedule: 'job b', url })).status, 404)
     assert.equal((await post({ schedule: 'job a', url: 'file:///etc/passwd' })).status, 404)
   } finally {
-    p.kill()
+    await server.stop()
   }
 })
 
@@ -593,19 +592,13 @@ test('owner: ownerInfo and GET /api/schedule resolve live Antigravity sessions i
   await fsp.writeFile(path.join(brainDir, 'transcript.jsonl'), JSON.stringify({ type: 'USER_INPUT', content: 'Fix schedule owner' }) + '\n')
   await addJob(home, { name: 'agy-job', cron: '0 * * * *', owner: { session: agyId, app: '' } })
 
-  const port = 20000 + Math.floor(Math.random() * 20000)
-  const p = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
-    env: { ...process.env, HOME: tempRoot, ZARVIS_HOME: home, ZARVIS_PORT: String(port), ZARVIS_DESKTOP_SESSIONS: path.join(tempRoot, 'desktop'), ZARVIS_DRY_OPEN: '1' },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
+  const server = await startServer({ HOME: tempRoot, ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: path.join(tempRoot, 'desktop') })
   try {
-    await new Promise((res, rej) => { p.stdout.on('data', (d) => /Zarvis →/.test(String(d)) && res()); p.on('exit', () => rej(new Error('server exited'))) })
-    const d = await (await fetch(`http://127.0.0.1:${port}/api/schedule`)).json()
+    const d = await (await fetch(`${server.base}/api/schedule`)).json()
     assert.equal(d.jobs.length, 1)
     assert.equal(d.jobs[0].owner.gone, false)
     assert.equal(d.jobs[0].owner.name, 'Fix schedule owner')
   } finally {
-    p.kill()
-    await new Promise((r) => p.on('exit', r))
+    await server.stop()
   }
 })
