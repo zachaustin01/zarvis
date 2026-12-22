@@ -610,7 +610,7 @@ test('roster.md and the roster CLI say acknowledged, not ready for review', () =
   const plain = acked(worker({ resultAt: NOW - 1000, recap: 'Recap line' }), ack)
   const reported = acked(worker({ sessionId: C, report: { status: 'ready_for_review', done: 'Built it', at: NOW - 1000 } }), { ...ack })
   const tree = { interface: [], archived: [], managers: [{ name: 'Mgr', sessionId: M, state: 'idle', children: [{ ...plain, name: 'W1' }, { ...reported, name: 'W2' }] }], orphans: [], unclassified: [] }
-  const md = renderRoster(tree, [], NOW)
+  const md = renderMine(tree, M, { now: NOW })
   assert.match(md, /W1 — idle \[acknowledged: Recap line\]/)
   assert.match(md, /W2 — idle \[acknowledged: Built it\]/)
   const out = formatEntry({ name: 'W', role: 'worker', running: 'live', state: 'idle', sessionId: W, desktopSessionId: '', readyForReview: false, acknowledged: true, links: [], schedules: [] }, NOW)
