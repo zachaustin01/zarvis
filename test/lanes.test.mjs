@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { LANES, LANE_MIN_W, laneOf, splitLanes, parseLanes, lanesActive, laneSlices, followLanes, turnLane, laneElsewhere, hopLane } from '../public/lanes.js'
+import { LANES, LANE_MIN_W, laneOf, splitLanes, parseLanes, lanesActive, laneSlices, followLanes, turnLane, laneElsewhere, hopLane, shownRange } from '../public/lanes.js'
 
 test('laneOf: needs you and review left, working (and waiting on a worker) middle, idle and no signal right', () => {
   assert.equal(LANES.length, 3)
@@ -83,4 +83,12 @@ test('hopLane: same position in the next lane with rows on screen, side panel fr
   assert.equal(hopLane(ids, slices, 'iface', -1), null)
   assert.deepEqual(hopLane([[], ['', 'x']], [[0, 0], [0, 2]], 'x', -1), { side: true }) // an empty first lane is skipped
   assert.deepEqual(hopLane(ids, [[0, 2], [2, 4], [0, 0]], 'd', -1), { id: 'a' }) // only rows on screen count
+})
+
+test('shownRange: the rows at least half inside a scrolling lane, headings aside', () => {
+  const row = (top) => ({ top, bottom: top + 10 })
+  const boxes = [null, row(-8), row(4), row(16), row(26)]
+  assert.deepEqual(shownRange(boxes, 0, 30), [2, 4])
+  assert.deepEqual(shownRange(boxes, 0, 31), [2, 5])
+  assert.deepEqual(shownRange([null, row(100)], 0, 30), [0, 0])
 })

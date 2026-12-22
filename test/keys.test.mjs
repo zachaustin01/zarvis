@@ -286,8 +286,9 @@ test('command palette: Cmd/Ctrl-K wiring, every command id has a handler that re
 test('pagination: nothing scrolls, lists page by measured height, page keys do not take Tab, the pager flags urgent rows elsewhere', async () => {
   const [app, html, css, readme] = await Promise.all([read('public/app.js'), read('public/index.html'), read('public/app.css'), read('README.md')])
   assert.match(css, /html,body\{height:100%;overflow:hidden\}/)
-  assert.doesNotMatch(css, /overflow(-[xy])?:\s*(auto|scroll)/) // no element may scroll
-  assert.doesNotMatch(css, /scrollbar-width/)
+  const paged = css.replace(/\.lane-body\.scroll[^{]*\{[^}]*\}/g, '') // bar the flagged scrolling lanes
+  assert.doesNotMatch(paged, /overflow(-[xy])?:\s*(auto|scroll)/) // no element may scroll
+  assert.doesNotMatch(paged, /scrollbar-width/)
   assert.doesNotMatch(app, /scrollIntoView/) // nothing to scroll to
   for (const fn of ['renderTree', 'renderParked', 'render']) assert.match(app, new RegExp(`function ${fn}\\(\\) \\{\\n(  \\w+\\(\\)\\n)+  paginateList\\(\\)`)) // every list view is paged
   assert.match(app, /paginate\(heights, heads, avail, extras\)/) // the selection never moves a page break
@@ -381,11 +382,17 @@ test('l switches the queue between three lanes and the single list: remembered, 
   // Lanes take the same filtered rows as the list, in the same j/k order they are drawn in.
   assert.match(app, /useLanes\(\) \? splitLanes\(rest, sectionOf\)\.flat\(\) : rest/)
   assert.match(app, /if \(useLanes\(\)\) list\.innerHTML = sharedWarnHtml\(rest\) \+ lanesHtml\(rest, now\)/)
-  assert.match(app, /if \(view === 'queue' && \$\('#list > \.lanes'\)\) return paginateLanes\(\)/)
+  assert.match(app, /if \(view === 'queue' && \$\('#list > \.lanes'\)\) return laneScroll \? scrollLanes\(\) : paginateLanes\(\)/)
   assert.match(app, /laneElsewhere\(laneInfo\.pages, laneUrgency\(\), laneAt\)/)
   assert.match(app, /followLanes\(pages, ids, laneAt, renaming \|\| sel, laneAnchors\)/)
   assert.match(app, /data-turn="1"/) // each lane heading has its own arrows
-  assert.match(app, /hopLane\(laneInfo\.ids, laneSlices\(laneInfo\.pages, laneAt\), sel, dir\)/)
+  assert.match(app, /hopLane\(laneInfo\.ids, shownSlices\(\), sel, dir\)/)
+  // Scrolling lanes are a feature flag: off by default, remembered, switched from a chip or the palette.
+  assert.match(app, /let laneScroll = false/)
+  assert.match(app, /localStorage\.setItem\('zarvis\.laneScroll'/)
+  assert.match(app, /return laneScroll \? scrollLanes\(\) : paginateLanes\(\)/)
+  assert.match(app, /'queue-scroll': toggleLaneScroll/)
+  assert.match(pal, /id: 'queue-scroll'/)
   assert.match(css, /\.lanes\{display:grid;grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/)
   assert.doesNotMatch(css.slice(css.indexOf('Queue lanes (l)')), /animation/)
   assert.match(sheet(html), /<kbd>l<\/kbd><\/span><span class="kd">Queue lanes/)
