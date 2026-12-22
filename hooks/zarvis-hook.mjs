@@ -16,7 +16,8 @@
  *                                                       ended on a question for the user (see askedQuestion), a blocked
  *                                                       marker with kind "question" is written instead. The idle marker
  *                                                       keeps the turn's wrap_up recap and last text (lib/review.mjs)
- *   SessionEnd                               -> `done`   both markers off (and the background-task and link files)
+ *   SessionEnd                               -> `done`   both markers off (and the background-task and link files); an idle
+ *                                                       worker keeps its idle marker, report and links (not on /clear)
  *   SubagentStop                             -> `agentstop` blocked marker off if that subagent owned it
  *   PreToolUse (second entry, timeout 5)     -> `guard`  claim the checkout a write / git command touches, or ASK when another live session holds it
  *   PostToolUse (second entry, timeout 5)    -> `guardpost` an allowed ask joins the claim's sharers
@@ -417,12 +418,19 @@ async function main() {
   } else if (mode === 'clear') {
     await clearMarker(file)
   } else if (mode === 'done') {
+    // The app ends an idle session's process after a while, and that fires SessionEnd too. A finished worker keeps its
+    // idle marker, report and links, so it stays in Ready for review (lib/review.mjs, up to 7 days) until it is
+    // parked, marked done, archived or deleted. `/clear` replaces the session, so that one clears as before.
+    const idle = await readJson(workFile)
+    const keep = payload.reason !== 'clear' && !agentId && idle?.state === 'idle' && (await isWorker(home, id))
+    // `ended` keeps the roster honest: listed, but its process is gone. The next hook event writes a fresh marker.
+    if (keep) await writeAtomic(workFile, { ...idle, ended: true })
     await Promise.all([
       clearMarker(file),
-      clearMarker(workFile),
+      keep ? null : clearMarker(workFile),
       clearMarker(path.join(home, 'tasks', `${id}.json`)),
-      clearMarker(path.join(home, 'links', `${id}.json`)),
-      clearMarker(path.join(home, 'reports', `${id}.json`)),
+      keep ? null : clearMarker(path.join(home, 'links', `${id}.json`)),
+      keep ? null : clearMarker(path.join(home, 'reports', `${id}.json`)),
     ])
     try {
       ;(await import('../lib/claims.mjs')).releaseSession(home, id)
@@ -505,6 +513,16 @@ async function main() {
       if (!agentId) await checkWorkerContextWarn({ sessionId: id, transcriptPath: payload.transcript_path, home })
     }
   }
+}
+
+/**
+ * Whether the session is a worker, as the role registry sees it: a role set by hand in state.json wins over the tag the
+ * hook found in the first prompt. Unreadable files mean no. Exported for tests.
+ */
+export async function isWorker(home, id) {
+  const byHand = (await readJson(path.join(home, 'state.json')))?.roles?.[id]
+  if (byHand && typeof byHand === 'object') return byHand.role === 'worker'
+  return (await readJson(path.join(home, 'roles', `${id}.json`)))?.role === 'worker'
 }
 
 /** Auto-schedules logger for Claude Code `CronCreate` / `CronDelete` calls. Best-effort, never throws. */

@@ -599,6 +599,7 @@ const clients = new Set()
 let lastSig = ''
 let lastQueue = []
 let lastAllRows = null
+let lastAllRowsAt = 0 // when lastAllRows was scanned: a ready row missing from it is news only if it went idle since
 let lastHook = { status: 'absent', lastAt: 0 }
 let lastClaims = []
 let lastResources = []
@@ -641,6 +642,7 @@ async function unparkResumed(snap) {
 
 async function tick() {
   try {
+    const scanStart = Date.now() // before the markers are read: a marker written after this shows up next scan as new
     const snap = await readWorldSnapshot()
     await unparkResumed(snap).catch((e) => console.error('auto-unpark failed:', e.message))
     const [rows, version, claims, resources, events, currentNotifs] = await Promise.all([
@@ -655,6 +657,7 @@ async function tick() {
     const candidates = [
       ...diffActionableNotifications({
         prevRows: lastAllRows,
+        prevAt: lastAllRowsAt,
         nextRows: rows,
         now,
         blockedAfterSec: notifyBlockedAfterSec(snap.state),
@@ -673,6 +676,7 @@ async function tick() {
       }
     }
     lastAllRows = rows
+    lastAllRowsAt = scanStart
     lastQueue = visibleRows(rows)
     lastVersion = version
     lastHook = hookStatus([...snap.markers, ...snap.working])

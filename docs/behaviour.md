@@ -6,7 +6,7 @@
 
 - Working sessions come from the same hook: a prompt starts the clock, each tool call refreshes it, and
   Stop turns it into an idle entry (SessionStart makes one too), which lasts until SessionEnd or
-  `ZARVIS_MAX_AGE_HOURS`, newest first. A working session quiet for 30 min (`ZARVIS_WORKING_MAX_AGE_MIN`) drops out,
+  `ZARVIS_MAX_AGE_HOURS` (12 h), newest first. A **finished worker** lasts longer: see Ready for review. A working session quiet for 30 min (`ZARVIS_WORKING_MAX_AGE_MIN`) drops out,
   since an interrupted turn fires no Stop. A blocked session is never also listed as working.
 
 - **Background tasks** (background Bash commands, Monitors, background subagents, workflows) show on a session's
@@ -50,7 +50,7 @@
   - Reports live in `~/.zarvis/reports/<sessionId>.json`, written by `npm run report` or extracted on `Stop` from
     a closing `Done:` / `Verified:` / ... block when at least `Done:` and one other field appear. A prompt you send
     clears the last turn's report; a follow-up the app injects (a `<task-notification>` when a background task
-    finishes, a side-session or CI event) keeps it. `SessionEnd` removes the file.
+    finishes, a side-session or CI event) keeps it. `SessionEnd` removes the file, except an idle worker's (above).
   - **Notifications**: one "Ready for review" notification per prompt you send. The hook records when you last
     prompted the session (`promptAt`, kept across turns the app injects), and the notification is keyed on it, so
     a worker woken by its own background tasks does not notify again until you send it something. A message from
@@ -59,6 +59,13 @@
     in the section (they were there before the restart); one that gets there later notifies as usual. It fires only
     as the worker enters the section, so clearing the Notification Center does not bring it back while it sits
     there. A `stuck` report notifies once more, as "Worker stuck".
+
+  - **How long it stays**: an idle, unparked, not-done worker is listed for **7 days** after it last went idle
+    (queue, Roles view, `roster.md`, `npm run roster`), not 12 h, also after the app ends its idle process:
+    `SessionEnd` keeps that worker's idle marker, report and links (`/clear` still removes them), and the roster
+    then shows it as not running. Parking it, marking it done, archiving or deleting it removes it as before.
+    Blocked and working entries, managers, the interface and unclassified sessions keep the limits above. An old
+    entry coming back into view does not notify.
 
   Within each section a manager and its workers stay together, and worker cards show `↳ <manager>`. A checkout
   shared by several sessions gets one warning line above the queue.
@@ -76,7 +83,7 @@
   `ZARVIS_PROTECTED_PRIMARY_CHECKOUTS=1` (or a `:`/`,`-separated list of paths or repo names), and
   `ZARVIS_CHECKOUT_POLICY_DECISION=ask|deny`.
 - Markers are dropped if the session record is archived/deleted, the session has no record or
-  transcript, or the marker is older than 12 h (`ZARVIS_MAX_AGE_HOURS`).
+  transcript, or the marker is older than 12 h (`ZARVIS_MAX_AGE_HOURS`; 7 days for a finished worker, above).
 - Terminal-only sessions (no desktop record) are listed but cannot be opened.
 - Env: `ZARVIS_HOME`, `ZARVIS_PORT`, `ZARVIS_DESKTOP_SESSIONS`, `ZARVIS_CLI_PROJECTS`, `ZARVIS_DRY_OPEN=1`, `ZARVIS_GIT_STATUS=0` (disables local git workspace telemetry; also `"gitStatus": false` in `~/.zarvis/state.json`)
   (report the link instead of opening it).

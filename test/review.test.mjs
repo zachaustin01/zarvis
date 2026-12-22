@@ -7,7 +7,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { readyForReview, reviewSummary, annotateReview, reviewDedupeKey } from '../lib/review.mjs'
+import { readyForReview, reviewSummary, annotateReview, reviewDedupeKey, keepsAgedIdle, REVIEW_MAX_AGE_MS } from '../lib/review.mjs'
+import { collectRows, buildLookup } from '../lib/lookup.mjs'
 import { diffActionableNotifications, appendNotifications, clearNotifications, readNotifications } from '../lib/notifications.mjs'
 import { buildQueue } from '../lib/queue.mjs'
 import { readMarkers } from '../lib/markers.mjs'
@@ -367,4 +368,130 @@ test('hook: a worker briefed `Reporting: manager needed` is recorded from the fi
   const r = await h.row({ [W]: { role: tag.role, parent: tag.parent, reporting: tag.reporting } })
   assert.equal(r.state, 'idle')
   assert.equal(r.readyForReview, false)
+})
+
+// --- how long a finished worker stays (7 days; everything else keeps today's 12 h) ---
+
+
+const H = 3600_000
+const D = 24 * H
+const U = 'dddddddd-4444-4444-8444-000000000004'
+const stubDeps = { findTranscript: async () => null, transcriptMeta: async () => ({}), gitBranchOf: async () => '' }
+const rec = (cli, over = {}) => ({ sessionId: `local_${cli.slice(0, 8)}`, cliSessionId: cli, title: `S ${cli.slice(0, 4)}`, cwd: '/r/p', originCwd: '/r/p', branch: 'b', ...over })
+const idleAt = (sessionId, ageMs) => ({ sessionId, state: 'idle', at: NOW - ageMs, seen: NOW - ageMs, cwd: '/r/p' })
+const ROLES = { [W]: { role: 'worker', parent: M }, [M]: { role: 'manager', parent: '' }, [C]: { role: 'worker', parent: M } }
+const emptyState = () => ({ overlays: {}, roles: {}, parked: {}, done: {} })
+async function rowsAt({ working, markers = [], state = emptyState(), records = [rec(W), rec(M), rec(C), rec(U)], deleted } = {}) {
+  const { rows } = await collectRows({ markers, working, records, deleted, state, roles: ROLES, now: NOW, deps: stubDeps })
+  return new Map(rows.map((r) => [r.sessionId, r]))
+}
+
+test('an idle, unparked, not-done worker stays listed (and ready) for 7 days; 8 days is gone', async () => {
+  for (const [age, shown] of [[13 * H, true], [6 * D, true], [8 * D, false]]) {
+    const rows = await rowsAt({ working: [idleAt(W, age)] })
+    assert.equal(rows.has(W), shown, `${age / H} h`)
+    if (shown) {
+      assert.equal(rows.get(W).state, 'idle')
+      assert.equal(annotateReview([...rows.values()], { roles: ROLES }).find((r) => r.sessionId === W).readyForReview, true)
+    }
+  }
+  assert.equal(REVIEW_MAX_AGE_MS, 7 * D)
+})
+
+test('managers, unclassified sessions, blocked markers, parked and done workers keep the 12 h limit', async () => {
+  const rows = await rowsAt({ working: [idleAt(M, 13 * H), idleAt(U, 13 * H)] })
+  assert.equal(rows.get(M)?.state, 'unknown', 'a manager at 13 h is no signal, as before (pinned row)')
+  assert.equal(rows.has(U), false, 'unclassified at 13 h is gone')
+  assert.equal((await rowsAt({ working: [], markers: [{ ...idleAt(W, 13 * H), kind: 'permission' }] })).has(W), false, 'a blocked marker at 13 h is gone')
+  const parked = emptyState()
+  parked.parked[W] = { parkedAt: NOW - 14 * H, reason: 'r', parkedBy: '', wake: null, handoffNote: '' }
+  assert.equal((await rowsAt({ working: [idleAt(W, 13 * H)], state: parked })).has(W), false, 'parked worker at 13 h: gone as before')
+  assert.equal((await rowsAt({ working: [idleAt(W, 2 * H)], state: parked })).get(W)?.parked?.reason, 'r', 'parked worker under 12 h: still listed as before')
+  const done = emptyState()
+  done.done[W] = true
+  assert.equal((await rowsAt({ working: [idleAt(W, 13 * H)], state: done })).has(W), false, 'done worker at 13 h: gone as before')
+  assert.equal((await rowsAt({ working: [idleAt(W, 2 * H)], state: done })).get(W)?.done, true, 'done worker under 12 h: annotated as before')
+  // A working marker keeps its 30 min limit.
+  assert.equal((await rowsAt({ working: [{ ...idleAt(W, 2 * H), state: 'working' }] })).has(W), false)
+})
+
+test('an archived or deleted worker drops out even when its idle marker is young enough', async () => {
+  assert.equal((await rowsAt({ working: [idleAt(W, 2 * D)], records: [rec(W, { isArchived: true }), rec(M)] })).has(W), false)
+  assert.equal((await rowsAt({ working: [idleAt(W, 2 * D)], deleted: new Set([W]) })).has(W), false)
+})
+
+test('an aged worker row does not change how the rest is classified', async () => {
+  const rows = await rowsAt({ working: [idleAt(W, 2 * D), idleAt(C, H)] })
+  assert.equal(rows.get(W).managerId, M)
+  assert.equal(rows.get(C).managerId, M)
+  assert.equal(rows.get(M).state, 'unknown')
+})
+
+test('keepsAgedIdle: unparked, not-done workers only', () => {
+  const st = emptyState()
+  assert.equal(keepsAgedIdle({ sessionId: W, role: 'worker' }, st), true)
+  for (const role of ['manager', 'interface', 'unclassified']) assert.equal(keepsAgedIdle({ sessionId: W, role }, st), false)
+  assert.equal(keepsAgedIdle(null, st), false)
+  st.done[W] = true
+  assert.equal(keepsAgedIdle({ sessionId: W, role: 'worker' }, st), false)
+})
+
+test('the roster CLI agrees: a worker idle 3 days is listed and ready for review', async () => {
+  const entries = await buildLookup({ records: [rec(W), rec(M)], state: emptyState(), roles: ROLES, working: [idleAt(W, 3 * D)], now: NOW, deps: stubDeps, branchOf: async () => '' })
+  const e = entries.find((x) => x.sessionId === W)
+  assert.equal(e.state, 'idle')
+  assert.equal(e.readyForReview, true)
+  assert.equal(e.running, 'live')
+  const ended = await buildLookup({ records: [rec(W), rec(M)], state: emptyState(), roles: ROLES, working: [{ ...idleAt(W, 3 * D), ended: true }], now: NOW, deps: stubDeps, branchOf: async () => '' })
+  const x = ended.find((y) => y.sessionId === W)
+  assert.equal(x.running, 'unknown', 'its process ended: listed and ready, but not reported as running')
+  assert.equal(x.readyForReview, true)
+})
+
+test('notifications: an old ready row coming into view is not news; one that went idle since the last scan is', () => {
+  const prevAt = NOW - 2000
+  const old = one(worker({ since: NOW - 3 * D, promptAt: NOW - 3 * D - 10, name: 'W' }))
+  assert.deepEqual(diffActionableNotifications({ prevRows: [], prevAt, nextRows: [old], now: NOW }).filter((n) => n.kind === 'ready_for_review'), [])
+  const fresh = one(worker({ since: NOW - 1000, promptAt: NOW - 60_000, name: 'W' }))
+  assert.equal(diffActionableNotifications({ prevRows: [], prevAt, nextRows: [fresh], now: NOW }).filter((n) => n.kind === 'ready_for_review').length, 1)
+  // A row the last scan listed as working still notifies however long ago its idle began.
+  assert.equal(diffActionableNotifications({ prevRows: [{ ...old, state: 'working', readyForReview: false }], prevAt, nextRows: [old], now: NOW }).filter((n) => n.kind === 'ready_for_review').length, 1)
+})
+
+test('hook: SessionEnd keeps an idle worker\'s marker, report and links; /clear, a working worker and a manager clear as before', async () => {
+  const root = await tmp()
+  const home = path.join(root, '.zarvis')
+  const env = { ...process.env, HOME: root, ZARVIS_HOME: home }
+  const run = (mode, payload) => spawnSync(process.execPath, [HOOK, mode], { input: JSON.stringify(payload), env, encoding: 'utf8', timeout: 8000 })
+  const exists = (dir, id) => fsp.stat(path.join(home, dir, `${id}.json`)).then(() => true, () => false)
+  const seed = async (id, role, state) => {
+    for (const d of ['working', 'reports', 'links', 'tasks', 'roles']) await fsp.mkdir(path.join(home, d), { recursive: true })
+    await fsp.writeFile(path.join(home, 'working', `${id}.json`), JSON.stringify({ sessionId: id, state, at: NOW, seen: NOW }))
+    await fsp.writeFile(path.join(home, 'reports', `${id}.json`), JSON.stringify({ status: 'ready_for_review', done: 'd', at: NOW }))
+    await fsp.writeFile(path.join(home, 'links', `${id}.json`), JSON.stringify({ sessionId: id, links: [] }))
+    await fsp.writeFile(path.join(home, 'tasks', `${id}.json`), JSON.stringify({ sessionId: id, at: NOW, tasks: [] }))
+    if (role) await fsp.writeFile(path.join(home, 'roles', `${id}.json`), JSON.stringify({ sessionId: id, role, parent: '', at: NOW }))
+  }
+  await seed(W, 'worker', 'idle')
+  run('done', { session_id: W, hook_event_name: 'SessionEnd', reason: 'other' })
+  assert.deepEqual(await Promise.all(['working', 'reports', 'links', 'tasks'].map((d) => exists(d, W))), [true, true, true, false])
+  assert.equal((await readMarkers(path.join(home, 'working')))[0].ended, true)
+
+  await seed(W, 'worker', 'idle')
+  run('done', { session_id: W, hook_event_name: 'SessionEnd', reason: 'clear' })
+  assert.deepEqual(await Promise.all(['working', 'reports', 'links'].map((d) => exists(d, W))), [false, false, false], '/clear')
+
+  await seed(W, 'worker', 'working')
+  run('done', { session_id: W, hook_event_name: 'SessionEnd', reason: 'other' })
+  assert.equal(await exists('working', W), false, 'a worker ended mid-turn')
+
+  await seed(M, 'manager', 'idle')
+  run('done', { session_id: M, hook_event_name: 'SessionEnd', reason: 'other' })
+  assert.deepEqual(await Promise.all(['working', 'reports'].map((d) => exists(d, M))), [false, false], 'a manager')
+
+  // A role set by hand in state.json wins over the hook's tag.
+  await seed(C, 'worker', 'idle')
+  await fsp.writeFile(path.join(home, 'state.json'), JSON.stringify({ roles: { [C]: { role: 'manager' } } }))
+  run('done', { session_id: C, hook_event_name: 'SessionEnd', reason: 'other' })
+  assert.equal(await exists('working', C), false)
 })
