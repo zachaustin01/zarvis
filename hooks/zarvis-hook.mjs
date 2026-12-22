@@ -220,6 +220,8 @@ export function turnSummary(tailText) {
 
 // Prompts the app or a tool injects, not the user: a background task finishing, a linked session's note, a CI event.
 // A turn they start is a follow-up the user did not ask for, so it keeps the report and the user-prompt time.
+// A <cross-session-message> (a manager answering the worker's question, or passing on review feedback) is not one of
+// them: it gives the worker new work, so the result after it is a new review period, with a notification of its own.
 const AUTOMATED_PROMPT = /^\s*<(task-notification|side-sessions-event|ci-monitor-event)\b/
 
 /** Whether a UserPromptSubmit payload was injected by the app (a task notification and the like), not typed by the user. */

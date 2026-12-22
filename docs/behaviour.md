@@ -53,7 +53,10 @@
     finishes, a side-session or CI event) keeps it. `SessionEnd` removes the file.
   - **Notifications**: one "Ready for review" notification per prompt you send. The hook records when you last
     prompted the session (`promptAt`, kept across turns the app injects), and the notification is keyed on it, so
-    a worker woken by its own background tasks does not notify again until you send it something. It fires only
+    a worker woken by its own background tasks does not notify again until you send it something. A message from
+    its manager counts like one from you: it hands the worker new work (an answer, review feedback), so the result
+    after it is a new review period. The server's first scan after it starts notifies nothing for workers already
+    in the section (they were there before the restart); one that gets there later notifies as usual. It fires only
     as the worker enters the section, so clearing the Notification Center does not bring it back while it sits
     there. A `stuck` report notifies once more, as "Worker stuck".
 

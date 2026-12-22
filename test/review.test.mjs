@@ -166,13 +166,36 @@ test('notifications: once per idle period, not again for a worker the user has n
   assert.equal((await readNotifications(home)).length, 1)
 })
 
-test('notifications: the first scan after a restart relies on the stored key; managers and not-ready workers never notify', async () => {
+test('notifications: the first scan after a start announces nothing already ready; a worker that gets ready later notifies once', async () => {
   const home = await tmp()
-  const a = one(worker({ promptAt: NOW - 5, name: 'W' }))
-  assert.equal((await appendNotifications(home, diffActionableNotifications({ prevRows: null, nextRows: [a], now: NOW }), { now: NOW })).added.length, 1)
-  assert.equal((await appendNotifications(home, diffActionableNotifications({ prevRows: null, nextRows: [a], now: NOW }), { now: NOW })).added.length, 0)
+  const tickAll = async (prev, next) => (await appendNotifications(home, diffActionableNotifications({ prevRows: prev, nextRows: next, now: NOW }), { now: NOW })).added
+  const ready = (sessionId, promptAt) => one(worker({ sessionId, promptAt, name: 'W' }))
+  const waiting = [ready(W, NOW - 5), ready(C, NOW - 6), ready('dddddddd-4444-4444-8444-000000000004', NOW - 7)]
+  // The server starts with no previous rows (null): three workers already waiting give no burst.
+  assert.equal((await tickAll(null, waiting)).length, 0)
+  // ...and the next tick, with them unchanged, gives none either.
+  assert.equal((await tickAll(waiting, waiting)).length, 0)
+  // A worker that finishes after the start notifies once.
+  const late = 'eeeeeeee-5555-4555-8555-000000000005'
+  const before = [...waiting, one(worker({ sessionId: late, state: 'working', promptAt: NOW - 1 }))]
+  const after = [...waiting, ready(late, NOW - 1)]
+  const added = await tickAll(before, after)
+  assert.deepEqual(added.map((n) => n.sessionId), [late])
+  assert.equal((await tickAll(after, after)).length, 0)
+  // An empty previous list is a real scan (nothing was listed): a ready worker in it is news.
+  assert.equal(diffActionableNotifications({ prevRows: [], nextRows: [ready(W, NOW + 9)], now: NOW }).filter((n) => n.kind === 'ready_for_review').length, 1)
+})
+
+test('notifications: the first scan still reports the other kinds', () => {
+  const blocked = { sessionId: W, role: 'worker', state: 'blocked', since: NOW - 60_000, waitMs: 60_000, name: 'W', kind: 'question', prompt: 'Merge?' }
+  const wake = { sessionId: C, role: 'worker', state: 'idle', wakeReady: true, parked: { reason: 'r', parkedAt: 1, wake: { type: 'date', value: '2026-01-01' } }, name: 'C' }
+  const kinds = diffActionableNotifications({ prevRows: null, nextRows: [blocked, wake], now: NOW }).map((n) => n.kind).sort()
+  assert.deepEqual(kinds, ['blocked', 'wake_ready'])
+})
+
+test('notifications: managers and workers that are not ready never notify ready_for_review', () => {
   const quiet = [
-    one({ sessionId: M, role: 'manager', state: 'idle', parked: null, done: false, pr: [], lastText: 'x' }),
+    one({ sessionId: M, role: 'manager', state: 'idle', parked: null, done: false, pr: [], lastText: 'x', report: { status: 'ready_for_review', done: 'd' } }),
     one(worker({ sessionId: C, reporting: 'manager' })),
     one(worker({ sessionId: C, parked: { parkedAt: 1 } })),
   ]
@@ -206,6 +229,8 @@ test('isAutomatedPrompt: task notifications and app events, not the user', () =>
   assert.equal(isAutomatedPrompt({ prompt: '<system-reminder>r</system-reminder>\n<side-sessions-event>x</side-sessions-event>' }), true)
   assert.equal(isAutomatedPrompt({ prompt: 'please look at <task-notification>' }), false)
   assert.equal(isAutomatedPrompt({ prompt: 'fix the bug' }), false)
+  // A manager's message is new work for the worker (an answer to its question, review feedback): a new review period.
+  assert.equal(isAutomatedPrompt({ prompt: '<cross-session-message from="local_x">Use option B</cross-session-message>' }), false)
   assert.equal(isAutomatedPrompt({}), false)
 })
 
