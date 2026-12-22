@@ -322,7 +322,9 @@ export function buildWorking(payload, prev, now = Date.now(), state = 'working',
 export function resultStamp(payload, prev, now = Date.now()) {
   if (payload.hook_event_name !== 'SessionStart') return { resultAt: now }
   if (prev?.state !== 'idle') return { noResult: true }
-  return { ...(prev.resultAt ? { resultAt: prev.resultAt } : {}), ...(prev.noResult ? { noResult: true } : {}) }
+  if (prev.noResult) return { noResult: true }
+  const at = prev.resultAt || prev.at // a marker an older hook wrote has only its own time
+  return at ? { resultAt: at } : {}
 }
 
 /**

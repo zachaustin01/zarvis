@@ -74,8 +74,8 @@
     not the card's age, which background tasks move. So any later finished turn or report makes it ready again; for
     anyone but a worker, so does another PR becoming ready to merge. A `SessionStart` (app restart, resume) finishes
     nothing and does not bring it back. Acknowledging and undoing it (`z`) notify nothing; a later result follows
-    the notification rule above. Entries older than 30 days, and all but the newest 500, are dropped on the next
-    acknowledge or undo.
+    the notification rule above. Entries older than 30 days are dropped on the next acknowledge or undo, and so are
+    those past the newest 500, but never one younger than 7 days.
 
   Within each section a manager and its workers stay together, and worker cards show `↳ <manager>`. A checkout
   shared by several sessions gets one warning line above the queue.

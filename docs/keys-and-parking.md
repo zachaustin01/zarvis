@@ -31,7 +31,7 @@ card leaves Ready for review, sits as Idle (third lane, or the Idle section) mar
 parked nor done. It comes back when the session finishes another turn or posts a new report; a manager, the interface
 or an unclassified session also comes back when another PR of its becomes ready to merge. A card that needs you cannot
 be acknowledged, and `Enter` (opening it) does not acknowledge. Acknowledgements are kept in `~/.zarvis/state.json`
-(for at most 30 days, 500 entries).
+(for up to 30 days, and never less than 7).
 
 `p` opens the **Parked** view: every parked session with its reason, when and by whom it was parked
 (a manager's name, or "by hand"), the wake date, and the full handoff note. `/` searches names,

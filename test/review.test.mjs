@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { readyForReview, reviewSummary, annotateReview, reviewDedupeKey, keepsAgedIdle, REVIEW_MAX_AGE_MS, ackEntry, resultOf } from '../lib/review.mjs'
 import { collectRows, buildLookup } from '../lib/lookup.mjs'
-import { setAcked, readState, ACK_MAX, ACK_KEEP_MS } from '../lib/state.mjs'
+import { setAcked, readState, ACK_MAX, ACK_KEEP_MS, ACK_MIN_MS } from '../lib/state.mjs'
 import { diffActionableNotifications, appendNotifications, clearNotifications, readNotifications } from '../lib/notifications.mjs'
 import { buildQueue } from '../lib/queue.mjs'
 import { readMarkers } from '../lib/markers.mjs'
@@ -563,6 +563,7 @@ test('resultStamp: every Stop is a new result; SessionStart keeps the idle one o
   assert.deepEqual(resultStamp(start, { state: 'idle', resultAt: 1 }, 7), { resultAt: 1 })
   assert.deepEqual(resultStamp(start, { state: 'idle', noResult: true }, 7), { noResult: true })
   assert.deepEqual(resultStamp(start, null, 7), { noResult: true })
+  assert.deepEqual(resultStamp(start, { state: 'idle', at: 3 }, 7), { resultAt: 3 }, 'a marker from before the stamp')
   assert.deepEqual(resultStamp(start, { state: 'working' }, 7), { noResult: true })
 })
 
@@ -626,11 +627,40 @@ test('state: acknowledgements are stored, removed and pruned', async () => {
   assert.deepEqual(Object.keys((await readState(file)).acked), [C], 'the old one is dropped')
   const many = Object.fromEntries(Array.from({ length: ACK_MAX + 20 }, (_, i) => [`session-${i}`, entry(NOW + i)]))
   await fsp.writeFile(file, JSON.stringify({ acked: many }))
+  // Past the cap, nothing a card could still be showing is dropped.
   await setAcked(W, entry(NOW + 10_000), file, NOW + 10_000)
+  assert.equal(Object.keys((await readState(file)).acked).length, ACK_MAX + 21)
+  await setAcked(W, entry(NOW + ACK_MIN_MS + 10_000), file, NOW + ACK_MIN_MS + 10_000)
   const kept = Object.keys((await readState(file)).acked)
   assert.equal(kept.length, ACK_MAX)
   assert.ok(kept.includes(W) && !kept.includes('session-0'))
-  await setAcked(W, null, file, NOW + 10_000)
+  await setAcked(W, null, file, NOW + ACK_MIN_MS + 10_000)
   assert.equal((await readState(file)).acked[W], undefined)
   await assert.rejects(setAcked('../x', entry(NOW), file), /bad session id/)
+})
+
+test('acknowledge: holds on an aged row and after SessionEnd kept the marker (`ended`), up to the 7 days', async () => {
+  const seen = { ...idleAt(W, H), resultAt: NOW - H }
+  const ack = ackEntry(one((await rowsAt({ working: [seen] })).get(W)), NOW - H)
+  const at = async (marker) => {
+    const rows = await rowsAt({ working: [marker] })
+    return rows.has(W) ? annotateReview([...rows.values()], { roles: ROLES, acked: { [W]: ack } }).find((r) => r.sessionId === W) : null
+  }
+  const old = { ...seen, at: NOW - 6 * D, seen: NOW - 6 * D }
+  for (const marker of [old, { ...old, ended: true }]) {
+    const r = await at(marker)
+    assert.equal(r.aged, true)
+    assert.equal(r.acknowledged, true)
+    assert.equal(r.readyForReview, false)
+  }
+  assert.equal(await at({ ...seen, at: NOW - 8 * D }), null)
+})
+
+test('acknowledge: undoing on an aged row that was not listed before does not notify twice', () => {
+  const base = { resultAt: NOW - 3 * D, since: NOW - 3 * D, promptAt: NOW - 3 * D - 10, name: 'W', aged: true }
+  const ready = one(worker(base))
+  const seen = acked(worker(base), ackEntry(ready, NOW))
+  const notes = (prevRows) => diffActionableNotifications({ prevRows, prevAt: NOW - 2000, nextRows: [ready], now: NOW }).filter((n) => n.kind === 'ready_for_review')
+  assert.deepEqual(notes([seen]), [])
+  assert.deepEqual(notes([]), [])
 })
