@@ -3,4 +3,4 @@
 // See lib/park-cli.mjs for the rules (managers own their workers and themselves; workers may park or mark done themselves).
 import { runPark } from '../lib/park-cli.mjs'
 
-process.exit(await runPark(process.argv.slice(2)))
+process.exitCode = await runPark(process.argv.slice(2)) // not process.exit(): piped output larger than the pipe buffer would be cut off

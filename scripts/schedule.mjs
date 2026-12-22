@@ -3,4 +3,4 @@
 // See lib/schedule-cli.mjs and the README section "Schedule".
 import { runSchedule } from '../lib/schedule-cli.mjs'
 
-process.exit(await runSchedule(process.argv.slice(2)))
+process.exitCode = await runSchedule(process.argv.slice(2)) // not process.exit(): piped output larger than the pipe buffer would be cut off

@@ -3,4 +3,4 @@
 // See lib/links-cli.mjs and the README section "Session links".
 import { runLink } from '../lib/links-cli.mjs'
 
-process.exit(await runLink(process.argv.slice(2)))
+process.exitCode = await runLink(process.argv.slice(2)) // not process.exit(): piped output larger than the pipe buffer would be cut off
