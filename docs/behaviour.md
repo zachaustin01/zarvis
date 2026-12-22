@@ -99,6 +99,10 @@
 - Terminal-only sessions (no desktop record) are listed but cannot be opened.
 - Env: `ZARVIS_HOME`, `ZARVIS_PORT`, `ZARVIS_DESKTOP_SESSIONS`, `ZARVIS_CLI_PROJECTS`, `ZARVIS_DRY_OPEN=1`, `ZARVIS_GIT_STATUS=0` (disables local git workspace telemetry; also `"gitStatus": false` in `~/.zarvis/state.json`)
   (report the link instead of opening it).
+- Files under `~/.zarvis/` that several processes change (`state.json`, links, project tags, schedules, cues,
+  notifications, background tasks) are updated under a `<file>.lock` and replaced atomically. If `state.json`, a links
+  file, `projects.json`, `schedules.json` or `cues.json` is not valid JSON, nothing writes over it: fix or remove it by
+  hand.
 
 ## Context use per session
 

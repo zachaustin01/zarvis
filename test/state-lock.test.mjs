@@ -94,13 +94,21 @@ test('a corrupt state.json is never overwritten by a writer; readers see it as e
   await assert.rejects(fsp.access(`${file}.lock`), 'lock released')
 })
 
-test('a torn read that heals during the retries is not mistaken for corruption', async () => {
+test('a torn read that heals during the retries is not mistaken for corruption', async (t) => {
   const file = await tmp()
   await parkSession(id(1), { reason: 'real' }, file)
   const good = await fsp.readFile(file, 'utf8')
   await fsp.writeFile(file, '{ "parked": ')
-  setTimeout(() => fsp.writeFile(file, good), 40)
+  // Heal after the third torn read, counted rather than timed: a timer can lose to the retries on a slow machine.
+  const readFile = fsp.readFile.bind(fsp)
+  let torn = 0
+  t.mock.method(fsp, 'readFile', async (p, ...rest) => {
+    const text = await readFile(p, ...rest)
+    if (p === file && torn < 3 && ++torn === 3) await fsp.writeFile(file, good)
+    return text
+  })
   await parkSession(id(2), { reason: 'second' }, file)
+  assert.equal(torn, 3, 'the writer saw the torn file and retried')
   const s = await readState(file)
   assert.deepEqual(Object.keys(s.parked).sort(), [id(1), id(2)].sort())
 })
