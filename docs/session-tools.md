@@ -19,7 +19,7 @@ when the session's environment has it, otherwise it needs `--by`. Links live in 
 (under `ZARVIS_HOME`), up to 8 per session (the oldest drops); posting a URL again updates its label and moves it
 last. A label is one line, 60 characters; a URL is at most 300 characters. URLs are untrusted: only `http:` and
 `https:` are accepted (`localhost` too), as are file paths (`add /abs/path`, `~/x`, or relative to the cwd; stored as `file:///…`), with no spaces, control characters or `user:password@`, and the server and
-the page both re-check before rendering. A file chip (▤) is a button, never a `file:` href: clicking asks the server to open it, and the server only acts on a file link that session posted and that exists. Documents and images open (html, pdf, png, jpg, svg, md, txt, csv, json, log, audio/video); anything else (a `.command`, `.app`, script) is only revealed in the file manager, and Shift-click always reveals. Links survive park and are removed with the session at SessionEnd.
+the page both re-check before rendering. A file chip (▤) is a button, never a `file:` href: clicking asks the server to open it, and the server only acts on a file link that session posted and that exists. Documents and images open (html, pdf, png, jpg, svg, md, txt, csv, json, log, audio/video); anything else (a `.command`, `.app`, script) is only revealed in the file manager, and Shift-click always reveals. Links survive park and are removed with the session at SessionEnd (an idle worker's are kept until `/clear`).
 `npm run roster -- get|list` shows them (`links` in `--json`). Sessions only learn about `npm run link` after
 `npm run setup` copies the updated skills.
 
@@ -44,7 +44,7 @@ npm run report -- get <session id> [--json]
 npm run report -- clear [--by <session id>]
 ```
 
-`--by` accepts a CLI session id or desktop `local_…` id, falling back to `CLAUDE_CODE_SESSION_ID`. Passing `--link` delegates validation and storage to `npm run link` (`addLink()`). Starting a new turn (`UserPromptSubmit` / `pre_invocation`) clears any stale report from the previous turn, and `SessionEnd` removes the report file. Idle workers carrying a report surface in the **Ready for review** queue section (without an overdue fuse), in `roster.md` (`[ready for review: <done>]` / `[checkpoint: <done>]` / `[stuck: <done>]`), and in `npm run roster -- get|list --json` (`report`).
+`--by` accepts a CLI session id or desktop `local_…` id, falling back to `CLAUDE_CODE_SESSION_ID`. Passing `--link` delegates validation and storage to `npm run link` (`addLink()`). Starting a new turn (`UserPromptSubmit` / `pre_invocation`) clears any stale report from the previous turn, except a turn the app injects (a `<task-notification>` and the like), and `SessionEnd` removes the report file (an idle worker's is kept, so it stays in Ready for review). A report is not what makes a worker ready for review: every idle, unparked worker is (see [Ready for review](behaviour.md#behaviour-notes)). The report gives its card the `Done:` line and the details, and labels it in `roster.md` (`[ready for review: <done>]` / `[checkpoint: <done>]` / `[stuck: <done>]`; a ready worker without one shows `[ready for review: <recap or last text>]`) and in `npm run roster -- get|list --json` (`report`, `readyForReview`, `reviewSummary`).
 
 ## Schedule
 

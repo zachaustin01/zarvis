@@ -5,15 +5,19 @@
  *
  *   PermissionRequest                        -> `set`    blocked marker, at once, with tool and input
  *   Notification (matcher permission_prompt) -> `set`    blocked marker (the same prompt, ~6 s later)
- *   UserPromptSubmit                         -> `start`  working marker, clock restarts
+ *   UserPromptSubmit                         -> `start`  working marker, clock restarts; a prompt from the user also
+ *                                                       restarts `promptAt` and clears the last report (one the app injects,
+ *                                                       such as a <task-notification>, keeps both)
  *   PreToolUse / PermissionDenied            -> `resume` blocked marker off, working on
  *   PostToolUse                              -> `work`   working marker refreshed (clock kept); a successful `git push` /
  *                                                       `gh pr create` also appends a ticker event (see autoEvents); SendUserFile / Artifact
  *                                                       publish pin a link chip (see autoLinks)
  *   Stop / SessionStart                      -> `idle`   blocked marker off, working marker says idle; but if the turn
  *                                                       ended on a question for the user (see askedQuestion), a blocked
- *                                                       marker with kind "question" is written instead
- *   SessionEnd                               -> `done`   both markers off (and the background-task and link files)
+ *                                                       marker with kind "question" is written instead. The idle marker
+ *                                                       keeps the turn's wrap_up recap and last text (lib/review.mjs)
+ *   SessionEnd                               -> `done`   both markers off (and the background-task and link files); an idle
+ *                                                       worker keeps its idle marker, report and links (not on /clear)
  *   SubagentStop                             -> `agentstop` blocked marker off if that subagent owned it
  *   PreToolUse (second entry, timeout 5)     -> `guard`  claim the checkout a write / git command touches, or ASK when another live session holds it
  *   PostToolUse (second entry, timeout 5)    -> `guardpost` an allowed ask joins the claim's sharers
@@ -177,6 +181,55 @@ export function lastAssistantText(tailText) {
   return ''
 }
 
+/**
+ * The recap of the desktop app's wrap_up in the current turn, or ''. Walks back to the last real user message
+ * like lastAssistantText; the newest wrap_up of the turn wins. Subagent (sidechain) records are ignored.
+ */
+export function wrapUpRecap(tailText) {
+  const lines = String(tailText).split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let r
+    try {
+      r = JSON.parse(lines[i])
+    } catch {
+      continue
+    }
+    if (!r || typeof r !== 'object' || r.isSidechain) continue
+    const content = r.message?.content
+    if (r.type === 'user' && !r.isMeta) {
+      const parts = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []
+      if (parts.some((p) => p?.type === 'text' && String(p.text ?? '').trim())) return ''
+      continue
+    }
+    if (r.type !== 'assistant' || !Array.isArray(content)) continue
+    for (let j = content.length - 1; j >= 0; j--) {
+      const p = content[j]
+      if (p?.type === 'tool_use' && p.name === WRAP_UP && typeof p.input?.recap === 'string' && p.input.recap.trim()) return p.input.recap.trim()
+    }
+  }
+  return ''
+}
+
+const SUMMARY_MAX = 300
+/** One line of at most SUMMARY_MAX characters: what a card shows. */
+export const summaryLine = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, SUMMARY_MAX)
+
+/** What a finished turn said, for the card: { recap, lastText }, each one line. Exported for tests. */
+export function turnSummary(tailText) {
+  return { recap: summaryLine(wrapUpRecap(tailText)), lastText: summaryLine(lastAssistantText(tailText)) }
+}
+
+// Prompts the app or a tool injects, not the user: a background task finishing, a linked session's note, a CI event.
+// A turn they start is a follow-up the user did not ask for, so it keeps the report and the user-prompt time.
+// A <cross-session-message> (a manager answering the worker's question, or passing on review feedback) is not one of
+// them: it gives the worker new work, so the result after it is a new review period, with a notification of its own.
+const AUTOMATED_PROMPT = /^\s*<(task-notification|side-sessions-event|ci-monitor-event)\b/
+
+/** Whether a UserPromptSubmit payload was injected by the app (a task notification and the like), not typed by the user. */
+export function isAutomatedPrompt(payload) {
+  return AUTOMATED_PROMPT.test(stripLeadingSystemReminders(typeof payload?.prompt === 'string' ? payload.prompt : ''))
+}
+
 /** The blocked marker for a session whose turn ended waiting on the user's answer. Exported for tests. */
 export function buildQuestionMarker(payload, q, now = Date.now()) {
   return {
@@ -238,11 +291,15 @@ export function mergeNotification(prev, next) {
   return { ...next, tool: prev.tool, command: prev.command, ...(prev.agentId ? { agentId: prev.agentId, agentType: prev.agentType || '' } : {}) }
 }
 
-/** The working marker for a payload. `prev` keeps the turn's start time across refreshes. */
-export function buildWorking(payload, prev, now = Date.now(), state = 'working') {
+/**
+ * The working marker for a payload. `prev` keeps the turn's start time across refreshes, and `promptAt` (when the
+ * user last sent a prompt) across every state. `extra` adds fields: the idle marker's recap and last text.
+ */
+export function buildWorking(payload, prev, now = Date.now(), state = 'working', extra = {}) {
   const at = Number(prev?.at)
   // The clock carries over only while the state does: working -> working keeps the turn start.
   const keep = Number.isFinite(at) && at > 0 && (prev?.state ?? 'working') === state
+  const promptAt = Number(prev?.promptAt)
   return {
     sessionId: payload.session_id,
     state,
@@ -250,6 +307,8 @@ export function buildWorking(payload, prev, now = Date.now(), state = 'working')
     seen: now,
     cwd: typeof payload.cwd === 'string' ? payload.cwd : '',
     transcriptPath: typeof payload.transcript_path === 'string' ? payload.transcript_path : '',
+    ...(Number.isFinite(promptAt) && promptAt > 0 ? { promptAt } : {}),
+    ...extra,
   }
 }
 
@@ -265,8 +324,13 @@ export function buildWorking(payload, prev, now = Date.now(), state = 'working')
  */
 export function buildRoleTag(payload, now = Date.now()) {
   const prompt = stripScheduledTaskWrapper(stripLeadingPasteWrapper(stripLeadingSystemReminders(payload.prompt)))
-  return parseRoleTag(prompt, payload.session_id, now)
+  const tag = parseRoleTag(prompt, payload.session_id, now)
+  // A worker briefed `Reporting: manager needed` reports to its manager, not the user: never ready for review.
+  if (tag?.role === 'worker' && MANAGER_NEEDED_RE.test(prompt)) tag.reporting = 'manager'
+  return tag
 }
+
+const MANAGER_NEEDED_RE = /^[\s>*_-]*Reporting:[\s*_]*manager needed\b/im
 
 const WORKER_TAG_RE = /\[zarvis:\s*role=worker\b/i
 const CLAUDE_SPAWN_CMD_RE =
@@ -354,12 +418,19 @@ async function main() {
   } else if (mode === 'clear') {
     await clearMarker(file)
   } else if (mode === 'done') {
+    // The app ends an idle session's process after a while, and that fires SessionEnd too. A finished worker keeps its
+    // idle marker, report and links, so it stays in Ready for review (lib/review.mjs, up to 7 days) until it is
+    // parked, marked done, archived or deleted. `/clear` replaces the session, so that one clears as before.
+    const idle = await readJson(workFile)
+    const keep = payload.reason !== 'clear' && !agentId && idle?.state === 'idle' && (await isWorker(home, id))
+    // `ended` keeps the roster honest: listed, but its process is gone. The next hook event writes a fresh marker.
+    if (keep) await writeAtomic(workFile, { ...idle, ended: true })
     await Promise.all([
       clearMarker(file),
-      clearMarker(workFile),
+      keep ? null : clearMarker(workFile),
       clearMarker(path.join(home, 'tasks', `${id}.json`)),
-      clearMarker(path.join(home, 'links', `${id}.json`)),
-      clearMarker(path.join(home, 'reports', `${id}.json`)),
+      keep ? null : clearMarker(path.join(home, 'links', `${id}.json`)),
+      keep ? null : clearMarker(path.join(home, 'reports', `${id}.json`)),
     ])
     try {
       ;(await import('../lib/claims.mjs')).releaseSession(home, id)
@@ -398,13 +469,23 @@ async function main() {
         /* report extraction is best effort */
       }
     }
-    await writeAtomic(workFile, buildWorking(payload, null, Date.now(), 'idle'))
+    // The card's summary when there is no report (lib/review.mjs). SessionStart reads no transcript: keep what the
+    // last Stop found.
+    const prevWork = await readJson(workFile)
+    const summary = tail ? turnSummary(tail) : prevWork?.state === 'idle' ? { recap: prevWork.recap || '', lastText: prevWork.lastText || '' } : {}
+    const extra = Object.fromEntries(Object.entries(summary).filter(([, v]) => v))
+    await writeAtomic(workFile, buildWorking(payload, prevWork ? { promptAt: prevWork.promptAt } : null, Date.now(), 'idle', extra))
     await backgroundTasks('idle', payload, home)
     if (payload.hook_event_name !== 'SessionStart') await checkWorkerContextWarn({ sessionId: id, transcriptPath: payload.transcript_path, home })
   } else if (mode === 'start' || mode === 'resume' || mode === 'work') {
-    const prev = mode !== 'start' ? await readJson(workFile) : null
+    let prev = mode !== 'start' ? await readJson(workFile) : null
     if (mode === 'start') {
-      await clearMarker(path.join(home, 'reports', `${id}.json`))
+      // A prompt the app injected (a background task finished) is not the user acting: the report from the
+      // finished turn stays, and so does the time the user last prompted (it dedupes review notifications).
+      const automated = isAutomatedPrompt(payload)
+      const before = await readJson(workFile)
+      prev = { state: 'start', promptAt: automated ? before?.promptAt : Date.now() } // a new turn: the clock restarts
+      if (!automated) await clearMarker(path.join(home, 'reports', `${id}.json`))
       // "First prompt" = we are the first `start` to claim the `<id>.first` sentinel (wx write).
       // The working marker can't tell us: SessionStart's idle writes one before any prompt, and
       // idle/work/resume rewrite it. The sentinel is not .json, so the server's role reader skips it.
@@ -432,6 +513,16 @@ async function main() {
       if (!agentId) await checkWorkerContextWarn({ sessionId: id, transcriptPath: payload.transcript_path, home })
     }
   }
+}
+
+/**
+ * Whether the session is a worker, as the role registry sees it: a role set by hand in state.json wins over the tag the
+ * hook found in the first prompt. Unreadable files mean no. Exported for tests.
+ */
+export async function isWorker(home, id) {
+  const byHand = (await readJson(path.join(home, 'state.json')))?.roles?.[id]
+  if (byHand && typeof byHand === 'object') return byHand.role === 'worker'
+  return (await readJson(path.join(home, 'roles', `${id}.json`)))?.role === 'worker'
 }
 
 /** Auto-schedules logger for Claude Code `CronCreate` / `CronDelete` calls. Best-effort, never throws. */
