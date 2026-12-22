@@ -28,6 +28,8 @@
   blocks the parent, showing the subagent's tool and command. Other agents' tool calls don't clear it,
   the parent's Stop doesn't either (a background subagent may still wait), and it clears when that
   agent's next tool call starts, the agent stops, a new prompt is submitted, or the session ends.
+- A turn starts at a prompt you typed, a task notification or app event, or a message from another session. The
+  question, recap and last text are read from the latest turn only, so an earlier turn's never carry over.
 - A turn that ends on a question for you also counts as **needs you**: when Stop fires, the hook reads the
   transcript tail, and if the turn's last tool call was the desktop app's `wrap_up` with an `ask` (a recap
   alone does not count) or an unanswered `AskUserQuestion`, it writes a blocked marker with `kind: "question"`
