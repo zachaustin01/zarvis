@@ -301,3 +301,30 @@ test('buildQuestionMarker is a blocked marker of kind question, and parseMarker 
   assert.equal(p.message, 'Waiting for your answer')
   assert.equal(parseMarker({ sessionId: ID, at: 5 }).kind, 'permission')
 })
+
+test('buildRoleTag reads the tag of a brief behind the background section of a session started from another', () => {
+  const tag = (prompt) => buildRoleTag({ session_id: ID, prompt }, 7)
+  const head = 'Background (from the session that started this one):'
+  const wrap = (background, brief) => `${head}\n${background}\n\nTask:\n${brief}`
+  const parent = 'aaaaaaaa-0000-4000-8000-000000000000'
+  const worker = `[zarvis: role=worker parent=${parent}]`
+  assert.equal(tag(wrap('Some context.', '[zarvis: role=manager] Run the project.')).role, 'manager')
+  const w = tag(wrap('Some context.', `${worker}\nDo it.\n\nReporting: manager needed\n`))
+  assert.deepEqual([w.role, w.parent, w.reporting], ['worker', parent, 'manager'])
+  assert.equal(tag(`<system-reminder>x</system-reminder>\n${wrap('c', '[zarvis: role=manager] go')}`).role, 'manager')
+  assert.equal(tag(wrap('c', '[zarvis: role=manager] go').replace(/\n/g, '\r\n')).role, 'manager')
+
+  // The background's own `Task:` lines, quoted tags and reporting lines do not count.
+  const noisy = `The brief said:\n\nTask:\nfix the roster.\nIt mentioned [zarvis: role=interface] in passing.\nReporting: manager needed\n\n\`\`\`\n\nTask:\n[zarvis: role=interface]\n\`\`\``
+  const n = tag(wrap(noisy, `${worker}\nDo it.\nReporting: user review`))
+  assert.deepEqual([n.role, n.reporting], ['worker', undefined])
+  // A brief that quotes the same tag again still counts.
+  assert.equal(tag(wrap('c', '[zarvis: role=manager] go\n\nTask:\n[zarvis: role=manager] again')).role, 'manager')
+
+  assert.equal(tag(wrap('[zarvis: role=manager] quoted', 'Do it.')), null)
+  assert.equal(tag(wrap('c', 'Please add [zarvis: role=manager] to the docs.')), null)
+  assert.equal(tag(wrap('c', '  [zarvis: role=manager] indented, so a quote')), null)
+  assert.equal(tag(wrap('c\n\nTask:\n[zarvis: role=interface]', '[zarvis: role=manager] go')), null, 'two different tags: not guessed')
+  assert.equal(tag(`Notes.\n${wrap('c', '[zarvis: role=manager] go')}`), null, 'only a leading wrapper')
+  assert.equal(tag('Task:\n[zarvis: role=manager] go'), null)
+})

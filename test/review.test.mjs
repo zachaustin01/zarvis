@@ -12,7 +12,7 @@ import { collectRows, buildLookup } from '../lib/lookup.mjs'
 import { diffActionableNotifications, appendNotifications, clearNotifications, readNotifications } from '../lib/notifications.mjs'
 import { buildQueue } from '../lib/queue.mjs'
 import { readMarkers } from '../lib/markers.mjs'
-import { renderRoster } from '../lib/roster.mjs'
+import { renderRoster, renderMine, fromTree, fromLookup, managerGroups, workerCounts } from '../lib/roster.mjs'
 import { formatEntry } from '../lib/roster-cli.mjs'
 import { wrapUpRecap, turnSummary, isAutomatedPrompt, buildRoleTag } from '../hooks/zarvis-hook.mjs'
 
@@ -116,9 +116,18 @@ test('a stuck or checkpoint report keeps its status on a ready worker', () => {
   assert.equal(r.readyForReview, true)
   assert.equal(r.report.status, 'stuck')
   const tree = { interface: [], archived: [], managers: [{ name: 'Mgr', sessionId: M, state: 'idle', children: [r, { ...one(worker({ sessionId: C, recap: 'Recap line' })), name: 'W2' }].map((x) => ({ name: 'W', ...x })) }], orphans: [], unclassified: [] }
-  const md = renderRoster(tree, [], NOW)
+  const md = renderMine(tree, M, { now: NOW })
   assert.match(md, /\[stuck: Blocked on creds\]/)
   assert.match(md, /W2 — idle \[ready for review: Recap line\]/)
+  assert.match(renderRoster(tree, [], NOW), /- Mgr — idle — 2 ready for review\n/)
+})
+
+test('the server tree and the CLI lookup count the same worker as ready for review', async () => {
+  const entries = await buildLookup({ records: [rec(W), rec(M)], state: emptyState(), roles: ROLES, working: [idleAt(W, 3 * D)], now: NOW, all: true, deps: stubDeps, branchOf: async () => '' })
+  const cli = fromLookup(entries, { state: emptyState(), roles: ROLES })
+  const node = cli.find((s) => s.sessionId === W)
+  const server = fromTree({ managers: [{ sessionId: M, name: 'Mgr', state: 'unknown', children: [{ ...node, managerId: undefined }] }] })
+  for (const list of [cli, server]) assert.equal(workerCounts(managerGroups(list)[0].workers).ready, 1)
 })
 
 test('readyForReview tolerates junk', () => {

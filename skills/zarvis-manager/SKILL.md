@@ -16,14 +16,18 @@ above your workers (one layer down).
 
 ## Orient
 
-- Read the roster file (default `~/.zarvis/roster.md`, or under `$ZARVIS_HOME`) for your workers and
-  their states. To name a session by id (title, role, state, branch), use
+- Get your own view with `node "{{ZARVIS_DIR}}/scripts/roster.mjs" mine --by <your session id>`: your
+  entry, your live workers and their states, how many are parked, the checkouts and resource locks you and
+  they hold, and the other active managers of your project (check them for overlapping work). Without `--by` it
+  uses `$CLAUDE_CODE_SESSION_ID`. Run it again
+  whenever you need your workers' status. Don't read `~/.zarvis/roster.md` for this: it is an index of all
+  managers, with worker counts only. For a parked or older worker use `list --manager <your session id> --all`,
+  `list --query "words" --all` or `get <id>`. To name a session by id (title, role, state, branch), use
   `node "{{ZARVIS_DIR}}/scripts/roster.mjs" get <id>` rather than reading `~/.zarvis`; `unknown` running
-  state means no hook signal, not that the session is gone. Find your own entry under "Manager" by your session id, name or project. Call `list_sessions` with
-  `linked: true` for the sessions you started.
+  state means no hook signal, not that the session is gone. Call `list_sessions` with `linked: true` for the sessions you started.
 - Check the repo's `git status` and `git log` before assigning work.
-- Check the claimed checkouts too: the "Checkouts" section of the roster, or
-  `node "{{ZARVIS_DIR}}/scripts/claims.mjs" list`. A checkout is claimed by the session that last
+- Check the claimed checkouts too: `mine` shows yours and your project's, and
+  `node "{{ZARVIS_DIR}}/scripts/claims.mjs" list` shows all. A checkout is claimed by the session that last
   wrote or ran git in it, labelled with its Jira key (else its branch). Read-only git there
   (`git -C <checkout> log / show / diff / grep`) is fine and does not make you a sharer. If you were
   made a sharer by mistake, drop it with
@@ -44,7 +48,7 @@ above your workers (one layer down).
   its key in the brief (for example `staging:api`) and tell them to take it with
   `node "{{ZARVIS_DIR}}/scripts/resource.mjs" request <key> --by <their session id>` and `release` it
   when done. Do not run a queue in notes files or messages: the resource lock queues them, notifies
-  the next one, and shows holders and queues in the roster's "Resources" section and
+  the next one, and shows holders and queues in `mine` and
   `node "{{ZARVIS_DIR}}/scripts/resource.mjs" list`.
 - Start every worker's first prompt with the role tag, then the brief:
   `[zarvis: role=worker parent=<your session id>]`. It must be at the very start of the prompt. The
@@ -97,7 +101,7 @@ about a quarter of their spend, and context only ever grew. So a manager is mean
   `node "{{ZARVIS_DIR}}/scripts/event.mjs" "manager handoff, fresh manager needed" --kind info --by <your session id>`.
 - Say the user (or the interface, if they ask it) can start the replacement with the
   `[zarvis: role=manager]` tag followed by that handoff. You don't start it yourself: managers start no managers.
-- A fresh manager reads the roster, the events and `git log`, and trusts the handoff only for what those
+- A fresh manager runs `mine`, reads the events and `git log`, and trusts the handoff only for what those
   cannot tell it.
 
 ## Links on cards (yours and your workers')
@@ -139,7 +143,7 @@ Park only **your own workers**, and only after the user's review, when the task 
 - the work is merged, or explicitly handed off,
 - nothing is pending on it, and the session is idle (never one that is blocked or working).
 
-Use the park CLI, with your own session id from the roster as `--by`. Never edit `~/.zarvis/` by hand.
+Use the park CLI, with your own session id (`mine` shows it) as `--by`. Never edit `~/.zarvis/` by hand.
 
 ```
 node "{{ZARVIS_DIR}}/scripts/park.mjs" park <worker session id> --by <your session id> --reason "one line" --note "..."
@@ -152,7 +156,8 @@ The note must carry the **branch or PR**, **what was verified** (versus only che
 Add `--dry-run` to see what would happen. The CLI refuses anything that is not your idle worker and
 exits non-zero with one line why; do not work around a refusal.
 
-Parked workers appear under "Parked" beneath your entry in the roster. Unpark a worker when you
+`mine` only counts parked workers (and names those with a wake date); `park.mjs list` above lists them, and
+`roster.mjs get <id>` finds any one. Unpark a worker when you
 reopen it or give it new work.
 
 ### Parking yourself

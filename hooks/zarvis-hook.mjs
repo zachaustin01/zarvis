@@ -51,6 +51,7 @@ import {
   readStdinJson,
   stripLeadingSystemReminders,
   stripLeadingPasteWrapper,
+  stripLeadingBackground,
   stripScheduledTaskWrapper,
   parseScheduledTask,
   writeScheduledRun,
@@ -320,10 +321,11 @@ export function buildWorking(payload, prev, now = Date.now(), state = 'working',
  * session started without a project folder. A leading `<pasted_content id="...">` wrapper is skipped too:
  * the desktop app adds it when the whole first message was pasted. A scheduled task's run arrives in a
  * `<scheduled-task>` envelope; there the task file's own text must start with the tag (see
- * `stripScheduledTaskWrapper`). The caller also checks that this is the session's first prompt.
+ * `stripScheduledTaskWrapper`). A session started from another one puts a background section before the
+ * brief; there the brief must start with the tag (see `stripLeadingBackground`). The caller also checks that this is the session's first prompt.
  */
 export function buildRoleTag(payload, now = Date.now()) {
-  const prompt = stripScheduledTaskWrapper(stripLeadingPasteWrapper(stripLeadingSystemReminders(payload.prompt)))
+  const prompt = stripScheduledTaskWrapper(stripLeadingBackground(stripLeadingPasteWrapper(stripLeadingSystemReminders(payload.prompt))))
   const tag = parseRoleTag(prompt, payload.session_id, now)
   // A worker briefed `Reporting: manager needed` reports to its manager, not the user: never ready for review.
   if (tag?.role === 'worker' && MANAGER_NEEDED_RE.test(prompt)) tag.reporting = 'manager'

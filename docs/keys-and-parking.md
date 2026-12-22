@@ -80,8 +80,8 @@ for a manager the target must be a worker of that manager according to Zarvis's 
 manager itself (never the interface or another manager); a session that is blocked or working per its
 hook markers is refused unless acting on itself or passing `--force` (`done-children` likewise refuses if
 any open child is blocked or working unless `--force`); `--dry-run` validates and prints what it would do.
-A refusal exits 1 with one line why. Parked workers are listed under each manager's "Parked" subsection
-in `~/.zarvis/roster.md`, with the reason, date, session id and the first line of the note.
+A refusal exits 1 with one line why. Parked workers are only counted in `~/.zarvis/roster.md` and `npm run roster -- mine`; find them with
+`npm run roster -- list --manager <id> --all`, `list --query "words" --all` (it searches the notes) or `get <id>`.
 
 **Auto-unpark.** While the server runs, a parked session that starts a new turn (a prompt submitted after
 it was parked) is unparked and a ticker line says so. A session parked mid-turn is not caught by that

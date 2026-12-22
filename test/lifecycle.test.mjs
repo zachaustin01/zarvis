@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { wakeTime, isWakeReady, lifecycleOf, annotateRows, visibleRows, hideDone, resumedParks } from '../lib/lifecycle.mjs'
+import { wakeTime, isWakeReady, lifecycleOf, annotateRows, visibleRows, resumedParks } from '../lib/lifecycle.mjs'
 import { readState, parkSession, unparkSession, setDone, setOverlay } from '../lib/state.mjs'
 
 const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
@@ -83,11 +83,10 @@ test('queue filter: parked leave unless blocked or wake-ready; done always hidde
   assert.equal(visibleRows(ann)[1].parked.reason, 'r', 'blocked parked row stays, marked')
 })
 
-test('hideDone prunes done nodes, children included', () => {
+test('the roster views leave out done sessions, but not an open worker of a done manager', () => {
   const n = (i, done = false) => ({ sessionId: id(i), done })
-  const t = hideDone({ interface: [n(1)], managers: [{ ...n(2), children: [n(3), n(4, true)] }, { ...n(5, true), children: [n(6)] }], orphans: [n(7, true)], unclassified: [n(8)] })
-  assert.deepEqual(t.managers.map((m) => [m.sessionId, m.children.map((c) => c.sessionId)]), [[id(2), [id(3)]]])
-  assert.deepEqual([t.orphans.length, t.unclassified.length], [0, 1])
+  const list = fromTree({ interface: [n(1)], managers: [{ ...n(2), children: [n(3), n(4, true)] }, { ...n(5, true), children: [n(6)] }], orphans: [n(7, true)], unclassified: [n(8)] })
+  assert.deepEqual(list.map((s) => [s.sessionId, s.role]), [[id(1), 'interface'], [id(2), 'manager'], [id(3), 'worker'], [id(6), 'worker'], [id(8), 'unclassified']])
 })
 
 test('lifecycleOf names the parking manager; a bad parkedBy is refused', async () => {
@@ -108,7 +107,7 @@ test('an impossible calendar date never rolls over: rejected by the shared valid
 })
 
 import { archivedParked } from '../lib/lifecycle.mjs'
-import { renderRoster } from '../lib/roster.mjs'
+import { renderRoster, renderMine, fromTree } from '../lib/roster.mjs'
 
 test('archivedParked lists parked sessions whose only desktop record is archived', () => {
   const rec = (n, extra = {}) => ({ sessionId: `local_${id(n)}`, cliSessionId: id(n), title: `S${n}`, cwd: `/r/proj${n}`, branch: 'main', ...extra })
@@ -130,16 +129,16 @@ test('archivedParked lists parked sessions whose only desktop record is archived
   assert.equal(got[0].cwd, '/r/proj1')
 })
 
-test('hideDone keeps archived parked sessions apart from done ones; the roster lists archived workers under their manager, marked', () => {
+test('archived parked workers are counted under their manager; done ones are not', () => {
   const n = (x, extra = {}) => ({ sessionId: id(x), name: `N${x}`, state: 'unknown', project: 'p', branch: '', desktopSessionId: '', ...extra })
   const park = { reason: 'finished', parkedAt: 0, wake: null, handoffNote: '' }
   const tree = { interface: [], managers: [{ ...n(1), children: [] }], orphans: [], unclassified: [], archived: [n(2, { parked: park, managerId: id(1), archived: true }), n(3, { parked: park, managerId: id(1), archived: true, done: true })] }
-  const kept = hideDone(tree)
-  assert.deepEqual(kept.archived.map((a) => a.sessionId), [id(2)])
-  const text = renderRoster(kept)
-  assert.match(text, /N2 — parked \(archived in the app\) — finished/)
-  assert.doesNotMatch(text, /N3/)
-  assert.match(text, /workers: none live/)
+  const text = renderRoster(tree, [], 0)
+  assert.match(text, /- N1 — no signal — 1 parked — p\n/, 'the archived parked worker is counted under its manager')
+  assert.doesNotMatch(text, /N2|N3/)
+  const mine = renderMine(tree, id(1), { now: 0 })
+  assert.match(mine, /- none live\n- parked: 1\n/)
+  assert.doesNotMatch(mine, /N3/)
 })
 
 test('resumedParks: a parked session whose turn started after the park, and nothing else', () => {
@@ -163,13 +162,15 @@ test('unparkSession with `before` leaves a newer re-park standing', async () => 
   assert.equal((await readState(f)).parked[id(1)], undefined)
 })
 
-test('the roster marks a parked manager under its own entry, with reason, date and note', async () => {
-  const { renderRoster } = await import('../lib/roster.mjs')
+test('a parked manager: its own view has reason, date and note; the index only says parked', async () => {
   const m = (parked) => ({ name: 'Mgr', sessionId: id(2), state: 'idle', children: [], parked })
-  const text = renderRoster({ interface: [], managers: [m({ reason: 'all merged', parkedAt: NOW, wake: null, handoffNote: '\nPRs 1-3 merged\nmore' })], orphans: [], unclassified: [] })
-  const lines = text.split('\n')
-  const at = lines.indexOf('## Manager: Mgr')
-  assert.match(lines[at + 2], /^- parked \(finished; a new prompt unparks it\) — all merged — \d{4}-\d{2}-\d{2}$/)
-  assert.equal(lines[at + 3], '  note: PRs 1-3 merged')
-  assert.ok(!renderRoster({ interface: [], managers: [m(null)], orphans: [], unclassified: [] }).includes('- parked ('))
+  const tree = { interface: [], managers: [m({ reason: 'all merged', parkedAt: NOW, wake: null, handoffNote: '\nPRs 1-3 merged\nmore' })], orphans: [], unclassified: [] }
+  const lines = renderMine(tree, id(2), { now: NOW }).split('\n')
+  const at = lines.indexOf('## You')
+  assert.match(lines[at + 3], /^- parked \(finished; a new prompt unparks it\) — all merged — \d{4}-\d{2}-\d{2}$/)
+  assert.equal(lines[at + 4], '  note: PRs 1-3 merged')
+  assert.ok(!renderMine({ ...tree, managers: [m(null)] }, id(2), { now: NOW }).includes('- parked ('))
+  const index = renderRoster(tree, [], NOW)
+  assert.match(index, /- Mgr — parked — no workers\n/)
+  assert.doesNotMatch(index, /all merged|PRs 1-3/)
 })

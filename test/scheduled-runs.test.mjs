@@ -10,7 +10,7 @@ import { parseScheduledTask } from '../lib/hook-common.mjs'
 import { classify, childrenOf, foldScheduledRuns, NO_ROLE } from '../lib/roles.mjs'
 import { roleRegistry, readScheduledRuns } from '../lib/registry.mjs'
 import { projectResolver } from '../lib/lookup.mjs'
-import { renderRoster } from '../lib/roster.mjs'
+import { renderMine } from '../lib/roster.mjs'
 
 const HOOK = new URL('../hooks/zarvis-hook.mjs', import.meta.url).pathname
 const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
@@ -134,10 +134,10 @@ test('foldScheduledRuns keeps the newest run of a task and any run that is busy 
   assert.equal(out[3].earlierRuns, undefined)
 })
 
-test('the roster names the task and lists folded earlier runs', () => {
+test('the manager view names the task and lists folded earlier runs', () => {
   const worker = { sessionId: id(2), name: 'Board review', state: 'idle', task: 'board', earlierRuns: [{ sessionId: id(1), runAt: Date.UTC(2026, 11, 17), done: 'all quiet' }] }
   const tree = { interface: [], managers: [{ sessionId: id(9), name: 'Zarvis', state: 'idle', children: [worker] }], orphans: [], unclassified: [] }
-  const text = renderRoster(tree, [], Date.UTC(2026, 11, 18))
+  const text = renderMine(tree, id(9), { now: Date.UTC(2026, 11, 18) })
   assert.match(text, /Board review — idle — scheduled task `board`/)
   assert.match(text, new RegExp(`earlier runs, idle: \`${id(1)}\` \\(2026-12-17\\): all quiet`))
 })
