@@ -316,3 +316,73 @@ test('Antigravity handleHook registers schedule on pre_tool_use, removes on post
     else process.env.ZARVIS_HOME = prevHome
   }
 })
+
+const OPENING = 'Check the release queue and report anything that needs a human: ' // longer than a job name
+
+test('crons with the same opening are all kept, and CronDelete removes only its own (#72)', async () => {
+  const home = tmpDir('zarvis-sched-same-')
+  const sid = '66666666-6666-4666-8666-666666666666'
+  const create = (id, n) =>
+    autoSchedulesClaude({ session_id: sid, tool_name: 'CronCreate', tool_input: { cron: `${n} 15 * * *`, prompt: OPENING + n }, tool_response: { id } }, home)
+  const names = async () => (await readJobs(home)).map((j) => [j.externalId, j.name])
+  const base = OPENING.slice(0, 60).trim()
+  const nth = (n) => `${base.slice(0, 56).trimEnd()} (${n})`
+
+  await create('a', 1)
+  await create('b', 2)
+  await create('c', 3)
+  assert.deepEqual(await names(), [['a', base], ['b', nth(2)], ['c', nth(3)]])
+  assert.ok((await readJobs(home)).every((j) => j.name.length <= 60))
+
+  // Registering an id again keeps one job and adds no further number
+  await create('b', 2)
+  await create('b', 2)
+  assert.deepEqual(await names(), [['a', base], ['c', nth(3)], ['b', nth(2)]])
+
+  await autoSchedulesClaude({ session_id: sid, tool_name: 'CronDelete', tool_input: { id: 'b' } }, home)
+  assert.deepEqual(await names(), [['a', base], ['c', nth(3)]])
+})
+
+test('upsertAutoJob replaces by name when either job has no id, and never overwrites a manual job (#72)', async () => {
+  const home = tmpDir('zarvis-sched-replace-')
+  const put = (name, externalId, cron = '0 * * * *') => upsertAutoJob(home, { name, externalId, cron })
+  const jobs = async () => (await readJobs(home)).map((j) => [j.name, j.externalId || '', j.cron])
+
+  await put('a', '')
+  await put('a', 'x', '1 * * * *')
+  assert.deepEqual(await jobs(), [['a', 'x', '1 * * * *']])
+  await put('a', '', '2 * * * *')
+  assert.deepEqual(await jobs(), [['a', '', '2 * * * *']])
+
+  // A known id whose new name belongs to a manual job is numbered beside it
+  await addJob(home, { name: 'mine', cron: '3 * * * *' })
+  await put('b', 'y')
+  await put('mine', 'y', '4 * * * *')
+  assert.equal(await put('mine', 'z'), null)
+  assert.deepEqual((await jobs()).slice(1), [['mine', '', '3 * * * *'], ['mine (2)', 'y', '4 * * * *']])
+})
+
+test('Antigravity keeps schedules with the same opening, and each post_tool_use removes only its own (#72)', async () => {
+  const home = tmpDir('zarvis-agy-same-')
+  const sid = '77777777-7777-4777-8777-777777777777'
+  const call = (mode, stepIdx, n, response) =>
+    autoSchedulesAntigravity(
+      { conversationId: sid, stepIdx, toolCall: { name: 'schedule', args: { CronExpression: '0 * * * *', Prompt: OPENING + n } } },
+      home, response, Date.now(), mode,
+    )
+  const ids = async () => (await readJobs(home)).map((j) => j.externalId)
+
+  for (const n of [1, 2, 3]) await call('pre_tool_use', n, n)
+  assert.equal((await readJobs(home)).length, 3)
+
+  // The finished call reports another task id: its job is still found by its step id
+  await call('post_tool_use', 2, 2, `task id: ${sid}/task-99`)
+  assert.deepEqual(await ids(), [`${sid}/task-1`, `${sid}/task-3`])
+  // Already gone: nothing else is taken in its place
+  await call('post_tool_use', 2, 2)
+  assert.deepEqual(await ids(), [`${sid}/task-1`, `${sid}/task-3`])
+
+  // With no id at all, a numbered job is found by name, cron and note
+  await call('post_tool_use', undefined, 3)
+  assert.deepEqual(await ids(), [`${sid}/task-1`])
+})
