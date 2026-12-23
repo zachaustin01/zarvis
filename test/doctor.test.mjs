@@ -482,3 +482,32 @@ test('doctor surfaces unallowlisted SCM hosts, stale/legacy auto-schedules (--fi
   const afterScm = await runDoctorChecks(opts)
   assert.equal(findCheck(afterScm, 'hygiene-scm-hosts').status, 'ok')
 })
+
+test('--fix --prune-orphans keeps every parked/done entry when the session records cannot be read', async (t) => {
+  const { root, opts } = await makeTempEnv(t)
+  const stateFile = path.join(opts.zarvisHome, 'state.json')
+  const state = { parked: { 'gone-parked': { parkedAt: 1, reason: 'r' } }, done: { 'gone-done': { at: 1 } } }
+  await fsp.writeFile(stateFile, JSON.stringify(state))
+  const org = path.join(opts.desktopSessionsDir, 'account', 'org')
+  await fsp.mkdir(org, { recursive: true })
+
+  const check = async (desktopSessionsDir, label) => {
+    const report = await runDoctorChecks({ ...opts, desktopSessionsDir, fix: true, pruneOrphans: true })
+    const c = findCheck(report, 'hygiene-missing-sessions')
+    assert.equal(c.status, 'warn', label)
+    assert.match(c.detail, /cannot tell which sessions are gone.*kept 1 parked and 1 done/, label)
+    assert.equal(report.fix.actions.some((a) => a.kind.startsWith('orphaned')), false, label)
+    assert.deepEqual(JSON.parse(await fsp.readFile(stateFile, 'utf8')), state, label)
+  }
+
+  await check(path.join(root, 'no-such-dir'), 'missing')
+  if (process.platform === 'win32' || process.getuid() === 0) return // chmod cannot make a folder unreadable
+  for (const dir of [org, opts.desktopSessionsDir]) {
+    await fsp.chmod(dir, 0)
+    try {
+      await check(opts.desktopSessionsDir, dir)
+    } finally {
+      await fsp.chmod(dir, 0o755)
+    }
+  }
+})
