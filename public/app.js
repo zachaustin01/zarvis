@@ -1818,7 +1818,7 @@ function setQueue(q) {
   pushEvents(queue)
   updateAmbient()
   reconcileProject()
-  if (renaming && !q.some((r) => r.sessionId === renaming)) renaming = null
+  if (renaming && view === 'queue' && !q.some((r) => r.sessionId === renaming)) renaming = null
   render()
   renderPalette()
 }
