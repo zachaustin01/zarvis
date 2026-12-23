@@ -595,9 +595,6 @@ await tickAndLog()
 refreshGitTelemetry().catch(() => {})
 setInterval(tickAndLog, 1000).unref?.()
 setInterval(() => refreshGitTelemetry().catch((e) => console.error('git telemetry failed:', e.message)), 20_000).unref?.()
-scmObserver.start()
-writeRoster().catch(() => {})
-if (process.env.ZARVIS_COSTS_WARM !== '0') usageScanner.refresh().catch(() => {}) // warm the cache so the first Costs view is quick
 setInterval(() => writeRoster().catch((e) => console.error('roster failed:', e.message)), 5000).unref?.()
 setInterval(() => { for (const c of clients) c.write(': hb\n\n') }, 15000).unref?.()
 server.on('error', (e) => {
@@ -607,4 +604,8 @@ server.on('error', (e) => {
 server.listen(PORT, HOST, () => {
   PORT = server.address().port
   console.log(`Zarvis → http://${HOST}:${PORT}${DRY_OPEN ? '  (dry-open)' : ''}${KEYSTROKES_ALLOWED ? '  (keystrokes-enabled)' : ''}`)
+  // Started only once the port is ours, so a second copy exits without having begun them.
+  scmObserver.start()
+  writeRoster().catch(() => {})
+  if (process.env.ZARVIS_COSTS_WARM !== '0') usageScanner.refresh().catch(() => {}) // warm the cache so the first Costs view is quick
 })
