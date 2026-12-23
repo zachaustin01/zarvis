@@ -1,5 +1,10 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { startServer } from './helpers/server.mjs'
 
 let server
@@ -10,4 +15,16 @@ test('server: an oversize POST is answered 413, not cut off', async () => {
   const res = await fetch(`${server.base}/api/rename`, { method: 'POST', headers: { 'content-type': 'application/json', origin: server.base }, body: JSON.stringify({ name: 'x'.repeat(4 * 1024 * 1024) }) })
   assert.equal(res.status, 413)
   assert.deepEqual(await res.json(), { error: 'body too large' })
+})
+
+test('server: a port already in use ends with one plain line, not a stack trace', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'zarvis-port-'))
+  try {
+    const env = { ...process.env, HOME: home, USERPROFILE: home, ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: home, ZARVIS_CLI_PROJECTS: home, ZARVIS_PORT: String(server.port), ZARVIS_DRY_OPEN: '1', ZARVIS_COSTS_WARM: '0', ZARVIS_SCM_POLL: '0' }
+    const run = spawnSync(process.execPath, [fileURLToPath(new URL('../server.mjs', import.meta.url))], { env, encoding: 'utf8', timeout: 20_000 })
+    assert.equal(run.status, 1)
+    assert.equal(run.stderr.trim(), `Zarvis: port ${server.port} is already in use. Is Zarvis already running? Set ZARVIS_PORT to use another.`)
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+  }
 })

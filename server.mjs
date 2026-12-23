@@ -929,6 +929,10 @@ writeRoster().catch(() => {})
 if (process.env.ZARVIS_COSTS_WARM !== '0') usageScanner.refresh().catch(() => {}) // warm the cache so the first Costs view is quick
 setInterval(() => writeRoster().catch((e) => console.error('roster failed:', e.message)), 5000).unref?.()
 setInterval(() => { for (const c of clients) c.write(': hb\n\n') }, 15000).unref?.()
+server.on('error', (e) => {
+  console.error(e.code === 'EADDRINUSE' ? `Zarvis: port ${PORT} is already in use. Is Zarvis already running? Set ZARVIS_PORT to use another.` : `Zarvis: ${e.message}`)
+  process.exit(1)
+})
 server.listen(PORT, HOST, () => {
   PORT = server.address().port
   console.log(`Zarvis → http://${HOST}:${PORT}${DRY_OPEN ? '  (dry-open)' : ''}${KEYSTROKES_ALLOWED ? '  (keystrokes-enabled)' : ''}`)
