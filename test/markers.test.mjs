@@ -328,3 +328,18 @@ test('buildRoleTag reads the tag of a brief behind the background section of a s
   assert.equal(tag(`Notes.\n${wrap('c', '[zarvis: role=manager] go')}`), null, 'only a leading wrapper')
   assert.equal(tag('Task:\n[zarvis: role=manager] go'), null)
 })
+
+test('hook: SessionStart after compaction leaves a working session, its prompt and its tasks alone', async () => {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-compact-'))
+  const run = (mode, payload) => spawnSync('node', [HOOK, mode], { input: JSON.stringify({ session_id: ID, ...payload }), env: { ...process.env, ZARVIS_HOME: home } })
+  const files = ['working', 'blocked', 'tasks'].map((d) => path.join(home, d, `${ID}.json`))
+  run('start', { prompt: 'go' })
+  run('set', { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'ls' } })
+  await fsp.mkdir(path.dirname(files[2]), { recursive: true })
+  await fsp.writeFile(files[2], '{"sessionId":"x","tasks":[]}')
+  const read = () => Promise.all(files.map((f) => fsp.readFile(f, 'utf8')))
+  const before = await read()
+  run('idle', { hook_event_name: 'SessionStart', source: 'compact' })
+  assert.deepEqual(await read(), before)
+  await fsp.rm(home, { recursive: true, force: true })
+})

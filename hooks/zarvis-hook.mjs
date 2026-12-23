@@ -468,6 +468,8 @@ async function main() {
     }
   } else if (mode === 'idle') {
     if (agentId) return // a subagent's lifecycle event says nothing about the visible session
+    // Compaction starts the "session" again in the middle of a turn: nothing has started or finished.
+    if (payload.hook_event_name === 'SessionStart' && payload.source === 'compact') return
     let tail = null
     if (typeof payload.transcript_path === 'string' && payload.hook_event_name !== 'SessionStart') {
       try {
