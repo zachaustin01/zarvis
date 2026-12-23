@@ -7,7 +7,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { runEvent, parseArgs } from '../lib/events-cli.mjs'
-import { KINDS, buildEvent, appendEvent, readEvents, maybeTrim, eventsFile, autoEventsFor, logAutoEvents, autoEventsEnabled } from '../lib/events.mjs'
+import { buildEvent, appendEvent, readEvents, maybeTrim, eventsFile, autoEventsFor, logAutoEvents, autoEventsEnabled } from '../lib/events.mjs'
 import { startServer } from './helpers/server.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -234,5 +234,5 @@ test('CLI: --auto that cannot save exits 2', async () => {
 test('CLI: usage names every built-in kind', async () => {
   const errors = []
   await runEvent([], { home: tmp(), env: {}, log: () => {}, err: (s) => errors.push(s) })
-  for (const kind of KINDS) assert.match(errors.join('\n'), new RegExp(`[ |]${kind}\\|`))
+  for (const kind of ['push', 'pr', 'info', 'done', 'warn']) assert.match(errors.join('\n'), new RegExp(`[ |]${kind}\\|`))
 })
