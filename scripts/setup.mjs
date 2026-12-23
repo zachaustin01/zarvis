@@ -43,6 +43,7 @@ import { addAntigravityHooks, hasAntigravityHooks, removeAntigravityHooks } from
 import { parseFlags } from '../lib/cli.mjs'
 import { SKILL_NAMES, isRendered, renderSkill, skillSource, CLONE_DIR } from '../lib/skills.mjs'
 import { writeFileKeeping } from '../lib/write-file.mjs'
+import { zarvisHome } from '../lib/files.mjs'
 import {
   SKILL_MODES, PLUGIN_DIRS_ENV, SENTINEL, pluginPaths, pluginEnvSource, withPluginEnv, withoutPluginEnv,
   detectPolicy, planManifest, planFile, applyFile, pruneEmpty, pluginHooksText, existingPluginRoot,
@@ -55,7 +56,7 @@ const ANTIGRAVITY_HOOK_PATH = fileURLToPath(new URL('../hooks/zarvis-antigravity
 
 export { renderSkill as render }
 
-const ZARVIS_HOME = process.env.ZARVIS_HOME || path.join(os.homedir(), '.zarvis')
+const ZARVIS_HOME = zarvisHome()
 const VERSION = JSON.parse(await fsp.readFile(new URL('../package.json', import.meta.url), 'utf8')).version
 
 const SKILLS = SKILL_NAMES.map((name) => ({ name, source: skillSource(CLONE_DIR, name) }))

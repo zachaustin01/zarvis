@@ -35,7 +35,8 @@ import { visibleRows, resumedParks } from './lib/lifecycle.mjs'
 import { readTags } from './lib/project-tags.mjs'
 import { createUsageScanner } from './lib/usage.mjs'
 import { costsReport } from './lib/costs-cli.mjs'
-import { liveDeps } from './lib/roster-cli.mjs'
+import { liveDeps } from './lib/world.mjs'
+import { writeAtomic } from './lib/files.mjs'
 import { normalizeRange, normalizeProvider } from './lib/costs.mjs'
 import { inspectWorkspace, invalidateWorkspace, isGitStatusEnabled, gitFor, liveBranch } from './lib/git-status.mjs'
 import {
@@ -223,10 +224,7 @@ const writeRoster = coalesce(async () => {
   const w = await latest()
   const text = renderRoster(await treeOf(w), w.claims, Date.now(), w.resources)
   if (text === lastRoster) return
-  await fsp.mkdir(ZARVIS_HOME, { recursive: true })
-  const tmp = `${ROSTER_FILE}.${process.pid}.tmp`
-  await fsp.writeFile(tmp, text)
-  await fsp.rename(tmp, ROSTER_FILE)
+  await writeAtomic(ROSTER_FILE, text)
   lastRoster = text
 })
 
