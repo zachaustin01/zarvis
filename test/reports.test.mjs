@@ -360,3 +360,18 @@ test('a later turn replaces an extracted report, never one the session wrote', a
   assert.equal((await readReport(home, id)).done, 'by hand')
   await fsp.rm(home, { recursive: true, force: true })
 })
+
+test('Antigravity: only a new turn clears the report, not each model call', async () => {
+  const home = await makeTempHome()
+  process.env.ZARVIS_HOME = home
+  const id = 'aaaaaaaa-2222-4222-8222-222222222222'
+  const invoke = (invocationNum) => handleAntigravityHook('pre_invocation', { conversationId: id, invocationNum })
+  await invoke(0)
+  await writeReport(home, id, { status: 'checkpoint', done: 'mid-turn' })
+  await invoke(1)
+  assert.ok(await readReport(home, id))
+  await invoke(0) // the next prompt
+  assert.equal(await readReport(home, id), null)
+  delete process.env.ZARVIS_HOME
+  await fsp.rm(home, { recursive: true, force: true })
+})

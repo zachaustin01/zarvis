@@ -494,9 +494,11 @@ export async function handleHook(mode, payload) {
   }
 
   if (mode === 'pre_invocation') {
-    // Turn started: session is working, clear previous blocked markers and stale report
-    await Promise.all([clearMarker(file), clearMarker(path.join(home, 'reports', `${id}.json`))])
+    // Fires before every model call, not once a turn. A turn is new when the model-call count restarts
+    // (`invocationNum` is 0) or the last one ended; only then is the report from the finished turn stale.
     let prev = await readJson(workFile)
+    await clearMarker(file)
+    if (payload.invocationNum === 0 || prev?.state !== 'working') await clearMarker(path.join(home, 'reports', `${id}.json`))
 
     // First prompt / swarm worker assignment role registration
     await ensureRoleTag(payload, id, rolesDir)
