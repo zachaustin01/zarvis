@@ -1,6 +1,6 @@
-# Session tools: links, schedule, costs, claims, resource locks, events
+# Session tools: links, reports, schedule, costs, claims, resource locks, events, cues
 
-[← README](../README.md)
+[← Docs](README.md)
 
 ## Session links
 
@@ -30,7 +30,7 @@ an asset upload), PRs or MRs opened via `Bash` / `run_command` (`gh pr create`, 
 (`ArtifactMetadata.UserFacing: true`) are pinned to its card automatically by the hook on `PostToolUse`, with no
 `npm run link` call. They count toward the 8-link limit like any other link. An `Artifact` chip is labelled with the page's `<title>` (HTML) or first `# heading` (Markdown), else `Artifact<n>.<type>`; standalone `.html` reports and user-facing Antigravity artifacts use `<title>` / first `# heading`, falling back to the file name. Off with `ZARVIS_AUTO_LINKS=0` or `"autoLinks": false` in `~/.zarvis/state.json`.
 
-**Read-only PR/MR & CI observer.** Pinned `PR #<n>` (GitHub) and `MR !<n>` (GitLab) links on non-done sessions are polled asynchronously via read-only `gh api` / `glab api` GET endpoints every `ZARVIS_SCM_POLL_SEC` seconds (default `60`; disable with `ZARVIS_SCM_POLL=0` or `"scmPoll": false` in `~/.zarvis/state.json`), writing a minimal-facts snapshot to `~/.zarvis/scm-cache.json` and rendering compact status pills beside link chips (`CI fail`, `conflict`, `changes`, `N threads`, `draft`, `CI pending`, `ready`, `merged`, `closed`). Only `github.com` and `gitlab.com` are queried by default; self-managed hosts require explicit opt-in via `ZARVIS_SCM_HOSTS` (comma-separated) or `scmAllowedHosts` in `~/.zarvis/state.json`. Transitions to `ci_failed`, `conflicts`, `changes_requested`, `ready_to_merge`, `merged`, or `closed` emit deduplicated ticker events.
+**Read-only PR/MR & CI observer.** Pinned `PR #<n>` (GitHub) and `MR !<n>` (GitLab) links on non-done sessions are polled asynchronously via read-only `gh api` / `glab api` GET endpoints every `ZARVIS_SCM_POLL_SEC` seconds (default `60`; disable with `ZARVIS_SCM_POLL=0` or `"scmPoll": false` in `~/.zarvis/state.json`), writing a minimal-facts snapshot to `~/.zarvis/scm-cache.json` and rendering compact status pills beside link chips (`CI fail`, `conflict`, `changes`, `N threads`, `draft`, `CI pending`, `ready`, `merged`, `closed`). Only `github.com` and `gitlab.com` are queried by default; self-managed hosts require explicit opt-in via `ZARVIS_SCM_HOSTS` (comma-separated) or `scmAllowedHosts` in `~/.zarvis/state.json` (`npm run scm -- allow-host <host>`). Transitions to `ci_failed`, `conflicts`, `changes_requested`, `ready_to_merge`, `merged`, or `closed` emit deduplicated ticker events.
 
 ## Structured worker reports
 
@@ -91,14 +91,16 @@ cache write), the model mix, the session count, the manager / worker split and a
 attached to it**, parked ones included. The same numbers, for an agent or a terminal:
 
 ```bash
-npm run costs -- [--range today|7d|30d|all] [--group project|manager] [--project <name>] [--manager <name|id>] [--top N] [--json]
+npm run costs -- [--range today|7d|30d|all] [--provider all|anthropic|gcp] [--group project|manager] [--project <name>] [--manager <name|id>] [--top N] [--json]
 ```
 
-**Honesty.** Dollars are tokens x the published per-model API list price. If you are on a subscription that is not
+**Honesty.** Dollars are tokens x the published per-model API list price, for Claude models and for the Gemini
+models Antigravity uses (`--provider anthropic|gcp` keeps one). If you are on a subscription that is not
 what you are billed, so the view says "API-equivalent estimate" everywhere. A model with no price in the table is
 **unpriced**: its tokens are shown, its cost is left out of the dollars and flagged, never guessed. Not modelled: the Batch API
 discount, fast-mode premiums, the US data-residency multiplier, server-tool fees. Prices live in `lib/pricing.mjs`
-(source: <https://platform.claude.com/docs/en/about-claude/pricing>, checked 2026-12-22); override or add models in
+(sources: <https://platform.claude.com/docs/en/about-claude/pricing>, checked 2026-12-22, and
+<https://ai.google.dev/pricing>, checked 2026-11-18); override or add models in
 `~/.zarvis/pricing.json` (honours `ZARVIS_HOME`), per million tokens:
 
 ```json
@@ -113,7 +115,9 @@ tier (over 100k tokens per request) is priced per request.
 Transcripts repeat messages (streaming, resumes), so each is counted once by message id + request id; a resumed session's
 replay of earlier messages belongs to the session that started first. Files are read incrementally and cached by path,
 mtime and size, so only the first scan of a big history is slow (it runs in the background at server start; the view shows
-partial numbers while it finishes). Days are local days. Nothing is written to Claude's files.
+partial numbers while it finishes). Antigravity usage comes from the transcripts under the `brain/` folders in
+`~/.gemini`, with a subagent's spend counted in its root conversation. Days are local days. Nothing is written to
+the agents' files.
 
 **Projects.** Every session already has a project: the repo folder it runs in (worktrees roll up to their repo). To override:
 
@@ -148,7 +152,8 @@ holder's side: if the only sharer is the holder's own manager (the `parent=` of 
 role's parent), the holder's whole-tree git does not ask because of that share. A subagent's calls
 count as its parent session's, so they never conflict with it.
 
-**Ask, never deny.** The hook never blocks anything on its own. On any internal error (an unreadable
+**Ask, never deny.** The claim guard never blocks anything on its own; only the opt-in
+[checkout write policy](behaviour.md#behaviour-notes) can be set to deny. On any internal error (an unreadable
 claim file, a bad payload) or after a 400 ms self-timeout it prints nothing and exits 0, which changes
 nothing about the tool call. It does only file reads on the hot path; the one exception is a single
 `ps -o lstart=` call when a claim is created or another session's claim is being judged, to tell a

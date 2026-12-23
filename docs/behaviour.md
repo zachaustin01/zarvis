@@ -1,6 +1,6 @@
 # Behaviour notes, context use and updating
 
-[← README](../README.md)
+[← Docs](README.md)
 
 ## Behaviour notes
 
@@ -97,8 +97,8 @@
 - Markers are dropped if the session record is archived/deleted, the session has no record or
   transcript, or the marker is older than 12 h (`ZARVIS_MAX_AGE_HOURS`; 7 days for a finished worker, above).
 - Terminal-only sessions (no desktop record) are listed but cannot be opened.
-- Env: `ZARVIS_HOME`, `ZARVIS_PORT`, `ZARVIS_DESKTOP_SESSIONS`, `ZARVIS_CLI_PROJECTS`, `ZARVIS_DRY_OPEN=1`, `ZARVIS_GIT_STATUS=0` (disables local git workspace telemetry; also `"gitStatus": false` in `~/.zarvis/state.json`)
-  (report the link instead of opening it).
+- Local git status on checkouts is off with `ZARVIS_GIT_STATUS=0`; every variable is listed in
+  [Configuration](configuration.md#environment-variables).
 - Files under `~/.zarvis/` that several processes change (`state.json`, links, project tags, schedules, cues,
   notifications, background tasks) are updated under a `<file>.lock` and replaced atomically. If `state.json`, a links
   file, `projects.json`, `schedules.json` or `cues.json` is not valid JSON, nothing writes over it: fix or remove it by

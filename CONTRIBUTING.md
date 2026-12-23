@@ -9,7 +9,24 @@ npm start      # the dashboard
 npm test       # node --test, no test dependencies
 ```
 
-Needs Node >= 22.13. See [Quick start](README.md#quick-start) and [Test](README.md#test) in the README. CI runs `npm test` on Linux and macOS, and `node --check` on every `.js` and `.mjs` file, for every PR.
+Needs Node >= 22.13, and nothing to install. CI runs `npm test` on Linux (Node 22.13 and 24) and macOS (Node 24), and `node --check` on every `.js` and `.mjs` file, for every PR.
+
+## Where things live
+
+| Path | Holds |
+|---|---|
+| `server.mjs` | HTTP server and live payload |
+| `hooks/` | The Claude Code and Antigravity hooks |
+| `lib/` | The logic: one module per concern, `*-cli.mjs` for each command, `cli.mjs` for shared flag parsing |
+| `scripts/` | Thin entry points for the `npm run` commands, and `setup.mjs` |
+| `public/` | The dashboard: plain ES modules and CSS, no build step |
+| `skills/` | The role skills setup installs; `{{ZARVIS_DIR}}` becomes the clone path |
+| `test/` | `node --test` suites; `test/helpers/` for a sandboxed server and a minimal DOM |
+| `docs/` | Documentation; start at [docs/README.md](docs/README.md) |
+
+The [architecture guide](docs/architecture.md) has the data flow, every module and every state file.
+
+A new command goes in `lib/<name>-cli.mjs` with a thin `scripts/<name>.mjs`, parses its flags with `parseFlags` and runs inside `runCli` (both in `lib/cli.mjs`), so `--help`, `--flag=value` and exit codes behave like the others.
 
 ## Do not run `npm run setup` from a working clone
 
@@ -46,7 +63,7 @@ If you already ran setup from the wrong clone, run `npm run setup` again from th
 - **Zero dependencies.** No `dependencies`, `devDependencies`, bundlers or CDN scripts. Use Node built-ins and plain browser JS.
 - **Tests use temp dirs only.** Never read or write the real `~/.zarvis`, `~/.claude/settings.json` or `~/.claude` transcripts. Create a dir with `fs.mkdtemp` under `os.tmpdir()` and pass it in (`ZARVIS_HOME` etc., or an explicit `--settings` path). New code that touches those locations must take the path as a parameter or env override so it can be tested this way. A test that needs a running server starts it with `startServer` from `test/helpers/server.mjs`, which sandboxes it and picks the port.
 - **No personal data in the repo.** No real home paths, usernames, emails, session ids, tokens or transcripts, in code, tests, fixtures or docs. Use placeholders like `/opt/zarvis/...` or `/home/user/...`.
-- **Hooks must never break a session.** The hook is fail-safe and fast; keep it that way. How hooks and the installer work: [The hook](docs/hook.md). Skills, roles and the roster: [Roles](docs/roles-and-roster.md#roles) and [Roster](docs/roles-and-roster.md#roster).
+- **Hooks must never break a session.** The hook is fail-safe and fast; keep it that way. How hooks and the installer work: [Hooks](docs/hook.md). Skills, roles and the roster: [Roles](docs/roles-and-roster.md#roles) and [Roster](docs/roles-and-roster.md#roster).
 
 ## UI rules (`public/`)
 
@@ -63,7 +80,9 @@ If you already ran setup from the wrong clone, run `npm run setup` again from th
 - [ ] Tests use temp dirs only
 - [ ] No personal paths, emails or tokens
 - [ ] UI changes follow the rules above
-- [ ] README updated if behaviour, env vars or commands changed
+- [ ] README, `docs/` and `CHANGELOG.md` updated if behaviour, env vars or commands changed
+
+Participation is covered by the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Reporting security issues
 

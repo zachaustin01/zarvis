@@ -1,9 +1,14 @@
-# The hook
+# Hooks
 
-[← README](../README.md)
+[← Docs](README.md)
 
-Blocked state is not visible anywhere in Claude's files, so it comes from an opt-in hook. Without
-it the queue is always empty. `npm run setup` adds it to `~/.claude/settings.json`:
+Blocked state is not visible anywhere in the agents' files, so it comes from opt-in hooks. Without them the queue
+is always empty. There is one script per platform: `hooks/zarvis-hook.mjs` for Claude Code and
+`hooks/zarvis-antigravity-hook.mjs` for [Antigravity](#antigravity).
+
+## Claude Code
+
+`npm run setup` adds the hook to `~/.claude/settings.json`:
 
 - Only Zarvis's own entries are added. Your other hooks and settings are kept as they are.
 - The previous file is backed up beside it (`settings.json.zarvis-backup-<time>`) first, and an
@@ -19,7 +24,7 @@ it the queue is always empty. `npm run setup` adds it to `~/.claude/settings.jso
 - After updating Zarvis or moving the clone, run `npm run doctor` (add `--json` for machine output, or `--fix` / `--fix --dry-run` to safely clean stale `~/.zarvis/` locks, dead-PID claims, and ghost interface role tags without touching `~/.claude` or `~/.gemini`).
 
 `npm run uninstall-hook` takes the entries out again. Setup is the one time Zarvis writes to
-Claude files (the settings and the skills below), and only when you run it. Doing it by hand
+Claude files (the settings and the role skills), and only when you run it. Doing it by hand
 instead, the entries are:
 
 ```json
@@ -50,3 +55,22 @@ Try it without the hook by piping a fake payload (use a real `cliSessionId` from
 ```bash
 echo '{"session_id":"<cliSessionId>","cwd":"/path/to/repo","message":"Claude needs your permission to use Bash"}' | node hooks/zarvis-hook.mjs set
 ```
+
+## Antigravity
+
+`npm run setup` adds a `zarvis` entry to `~/.gemini/config/hooks.json` and leaves other entries alone. It calls
+`hooks/zarvis-antigravity-hook.mjs` with one mode per event:
+
+| Event | Mode | Does |
+|---|---|---|
+| `SessionStart` | `session_start` | Registers the session as idle |
+| `PreInvocation` | `pre_invocation` | Marks it working and reads a role tag from the first prompt |
+| `PreToolUse` (all tools) | `pre_tool_use` | Refreshes the marker and runs the [checkout claim](session-tools.md#checkout-claims) guard |
+| `PostToolUse` (all tools) | `post_tool_use` | Refreshes the marker; adds push / PR events, card links and schedules |
+| `Stop` | `stop` | Marks it idle, waiting on your answer, or still working while background commands run |
+
+The hook always prints JSON and exits 0. To `PreToolUse` it answers `{"decision":"allow"}`, or the claim guard's
+`ask` (or `deny`, under the checkout write policy) with the reason.
+
+To write the entry by hand, use the shape `buildAntigravityHookConfig` returns in
+`lib/antigravity-hook-config.mjs`. `npm run setup -- --antigravity-only --dry-run` prints it.

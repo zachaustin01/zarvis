@@ -124,7 +124,7 @@ be deferred again, so load them before calling.
 
 - Message or steer a session.
 - Start a manager for a project that has none, with the role tag `[zarvis: role=manager]` as the
-  start of its first prompt. Only when the user asks. Start it on Sonnet: pass `model: "claude-sonnet-5-5"` to
+  start of its first prompt. Only when the user asks. Start it on Sonnet: pass `model: "claude-sonnet-5-6"` to
   `start_session` (a fresh start only; the app ignores a model more expensive than yours, and the manager then
   inherits yours) unless the user names another
   model. A manager coordinates, and Opus roughly doubles its cost for it.

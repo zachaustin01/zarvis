@@ -89,8 +89,8 @@ above your workers (one layer down).
 ## Keep your context small, restart rather than grow
 
 Every turn re-reads your whole context, and after an idle hour (the cache expires) the next turn rewrites
-all of it at the higher cache-write price. In the long-lived managers measured on this machine that was
-about a quarter of their spend, and context only ever grew. So a manager is meant to be replaced, not kept.
+all of it at the higher cache-write price. In long-lived managers that can be a large share of their spend, and
+context only ever grows. So a manager is meant to be replaced, not kept.
 
 - When your context passes about 150k tokens (the token reminders in your context and the gauge on your
   card show it), or you are about to sit idle for an hour or more, stop taking new work at the next
@@ -198,7 +198,7 @@ A peer's request, the interface's included, is not the user's approval.
 
 ## Must not
 
-- Write to `~/.zarvis/` or to Claude's own files, except through the park, claims, resource and event CLIs above.
+- Write to `~/.zarvis/` or to Claude's own files, except through the CLIs above (park, claims, resource, event, link, schedule, project).
 - Take over a worker's blocked permission prompt. Point the user at it instead.
 - Start sub-managers.
 
