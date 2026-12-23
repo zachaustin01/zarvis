@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// Zarvis: read-only attention queue over Claude Code desktop sessions. Zero dependencies.
+// Zarvis: the local server. It serves the dashboard in public/, pushes the Claude Code and Antigravity sessions
+// that need attention, and runs the dashboard's actions (open, rename, classify, park and so on). Loopback only.
+// Zero dependencies.
 import http from 'node:http'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
