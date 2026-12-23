@@ -958,3 +958,13 @@ test('guard: `cd B && git commit` claims B, not the checkout the session is in',
   assert.equal(claimOf(w, there).holder.sessionId, A)
   assert.equal(claimOf(w, here), null)
 })
+
+test('an empty claim file left by older code is claimed afresh, not a way past the guard', () => {
+  const w = world()
+  const r = repo()
+  fs.mkdirSync(claimsDir(w.home), { recursive: true })
+  fs.writeFileSync(path.join(claimsDir(w.home), `${claimId(r)}.json`), '')
+  assert.equal(guard(edit(A, path.join(r, 'a.js')), w.ctx(A)), null)
+  assert.equal(claimOf(w, r).holder.sessionId, A)
+  assert.match(guard(edit(B, path.join(r, 'b.js')), w.ctx(B)).hookSpecificOutput.permissionDecisionReason, /is claimed by/)
+})
