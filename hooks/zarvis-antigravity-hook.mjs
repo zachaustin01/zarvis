@@ -33,6 +33,7 @@ import {
   writeMarker,
   endTurn,
   mayPublish,
+  resultStamp,
 } from '../lib/hook-common.mjs'
 import { questionMarker, stateMarker } from '../lib/markers.mjs'
 import { isSafeId, readHead, readJson, readTail, zarvisHome } from '../lib/files.mjs'
@@ -458,8 +459,14 @@ export async function handleHook(mode, payload) {
   const workFile = path.join(workingDir, `${id}.json`)
 
   if (mode === 'session_start') {
-    // Initial session life: write an idle marker until first prompt, clear stale auto-schedules
-    await writeMarker(workFile, buildAntigravityWorking(payload, null, Date.now(), 'idle'))
+    // Initial session life: write an idle marker until first prompt, clear stale auto-schedules. Starting finishes
+    // no turn, so the marker keeps the last finished result, or says there is none.
+    const prev = await readJson(workFile)
+    await writeMarker(workFile, {
+      ...buildAntigravityWorking(payload, { promptAt: prev?.promptAt }, Date.now(), 'idle'),
+      ...(prev?.lastText ? { lastText: prev.lastText } : {}),
+      ...resultStamp({ hook_event_name: 'SessionStart' }, prev),
+    })
     try {
       await (await import('../lib/schedule.mjs')).cleanupSessionSchedules(home, id)
     } catch { /* best effort */ }

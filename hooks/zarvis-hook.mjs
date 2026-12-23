@@ -17,7 +17,7 @@
  *                                                       ended on a question for the user (see askedQuestion), a blocked
  *                                                       marker with kind "question" is written instead. The idle marker
  *                                                       keeps the turn's wrap_up recap and last text (lib/review.mjs),
- *                                                       and `resultAt`, when that turn finished (see resultStamp)
+ *                                                       and `resultAt`, when that turn finished (see resultStamp in lib/hook-common.mjs)
  *   SessionEnd                               -> `done`   both markers off (and the background-task and link files); an idle
  *                                                       worker keeps its idle marker, report and links (not on /clear)
  *   SubagentStop                             -> `agentstop` blocked marker off if that subagent owned it
@@ -62,9 +62,12 @@ import {
   summaryLine,
   writeMarker,
   endTurn,
+  resultStamp,
 } from '../lib/hook-common.mjs'
 import { questionMarker, stateMarker } from '../lib/markers.mjs'
 import { isSafeId, readJson, readTail, zarvisHome } from '../lib/files.mjs'
+
+export { resultStamp } // defined with the other shared hook rules; tests import it from here
 
 /** One-line summary of a tool_use input. */
 export function summarizeInput(name, input) {
@@ -301,19 +304,6 @@ export function mergeNotification(prev, next) {
 
 /** The working (or idle) marker for a payload; see stateMarker. `extra` adds fields: the idle marker's recap and last text. */
 export const buildWorking = (payload, prev, now = Date.now(), state = 'working', extra = {}) => stateMarker(sessionOf(payload), prev, now, state, extra)
-
-/**
- * Which finished result an idle marker holds (lib/review.mjs, acknowledge). Every Stop is a new one, so it gets a new
- * `resultAt`. A SessionStart finishes nothing: it keeps the idle marker's stamp, or says `noResult` when there is none
- * to keep (the app had shut the session down, or it was mid-turn). Exported for tests.
- */
-export function resultStamp(payload, prev, now = Date.now()) {
-  if (payload.hook_event_name !== 'SessionStart') return { resultAt: now }
-  if (prev?.state !== 'idle') return { noResult: true }
-  if (prev.noResult) return { noResult: true }
-  const at = prev.resultAt || prev.at // a marker an older hook wrote has only its own time
-  return at ? { resultAt: at } : {}
-}
 
 /**
  * The role tag for a UserPromptSubmit payload, or null. Exported for tests. Only a tag at the very

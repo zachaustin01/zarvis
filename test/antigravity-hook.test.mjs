@@ -165,6 +165,7 @@ test('Antigravity hook lifecycle end-to-end writes and clears markers', async ()
     assert.equal(working.length, 1)
     assert.equal(working[0].sessionId, ID)
     assert.equal(working[0].state, 'idle')
+    assert.equal(working[0].noResult, true, 'no turn has finished yet')
 
     // 2. PreInvocation with role tag -> working marker & roles/ registered
     await handleHook('pre_invocation', {
@@ -192,6 +193,12 @@ test('Antigravity hook lifecycle end-to-end writes and clears markers', async ()
     assert.equal(working[0].state, 'idle')
     const blocked = await readMarkers(path.join(home, 'blocked'))
     assert.equal(blocked.length, 0)
+
+    // 5. A restart finishes nothing: the finished result keeps its stamp
+    const { resultAt } = working[0]
+    await handleHook('session_start', basePayload)
+    working = await readMarkers(path.join(home, 'working'))
+    assert.deepEqual([working[0].resultAt, working[0].noResult], [resultAt, false])
   } finally {
     process.env.ZARVIS_HOME = prevHome
   }
