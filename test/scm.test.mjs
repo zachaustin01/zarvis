@@ -444,3 +444,23 @@ test('checks are still read when the pull request itself is unchanged (304), so 
     await fsp.rm(w.home, { recursive: true, force: true })
   }
 })
+
+test('a failed checks or reviews request keeps the last known answer, so ci_failed is not announced twice', async () => {
+  const review = [{ user: { login: 'r' }, state: 'CHANGES_REQUESTED' }]
+  const answers = { pr: openPr, checks: checkRuns('completed', 'failure'), reviews: review }
+  const w = await watch(answers)
+  try {
+    assert.equal((await w.poll()).status, 'ci_failed')
+    answers.checks = new Error('HTTP 502')
+    answers.reviews = new Error('HTTP 502')
+    const during = await w.poll()
+    assert.equal(during.status, 'ci_failed')
+    assert.deepEqual(during.failingChecks, ['unit'])
+    assert.equal(during.changesRequested, true)
+    answers.checks = checkRuns('completed', 'failure')
+    await w.poll()
+    assert.deepEqual(w.events, ['ci_failed'])
+  } finally {
+    await fsp.rm(w.home, { recursive: true, force: true })
+  }
+})
