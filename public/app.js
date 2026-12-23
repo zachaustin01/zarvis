@@ -1,10 +1,10 @@
 'use strict'
-import { paginate, clampPage, pageOfIndex, pageFlags, flagElsewhere, wheelFlip, wheelGesture, pageLabel, fitCount, windowAround, ctxGauge, clockText, pushSample, sparkPoints, ifaceRing, loopDelay, IFACE_C, dialDash, waitDial, hookDial, projectGauges, railGauges, reactorCounts, reactorArcs, reactorState, reactorText, TICKER_MAX, TICKER_SLIDE_MS, TICKER_LIST_MAX, fuseVars, glowState, isOverdue, canBeOverdue, attention, tabTitle, faviconState, snapshot, diffEvents, mergeTicker, evTime, evClock, evParts, evImportant, groupByDay, evKindClass, safeUrl, safeDecode } from '/fx.js'
-import { buildCommands, search as paletteSearch, keepHighlight, stepHighlight } from '/palette.js'
-import { ZOOMS, DEFAULT_ZOOM, zoomOf, stepZoom, trackGeom, posPct, slidePct, slideClock, cullTicks, minGap, nextAfter, countdown, isSoon, axisMarks, lanesPerPage, lanePage, NOW_PCT } from '/schedule.js'
-import { RANGES as COST_RANGES, DEFAULT_RANGE, rangeOf, stepRange, usd, tok, mixSegments, dayBars, dayLabel, share, stepIndex, modelLabel, PROVIDERS as COST_PROVIDERS, DEFAULT_PROVIDER, providerOfChoice, pricingAttribution } from '/costs.js'
-import { nextView, hideParked, hideDone, ROLE_FILTERS, toggleRole, resolveRole, HARNESS_FILTERS, toggleHarness, resolveHarness, harnessOf, chipProjects, resolveProjects, toggleProject, parseProjects, hiddenParked, ago, filterRows, hiddenBlocked, filterTreeByProject, cycleProject, projectHue } from '/projects.js'
-import { LANES, splitLanes, parseLanes, lanesActive, laneSlices, followLanes, turnLane, laneElsewhere, hopLane, shownRange } from '/lanes.js'
+import { paginate, clampPage, pageOfIndex, pageFlags, flagElsewhere, wheelFlip, wheelGesture, pageLabel, fitCount, windowAround, ctxGauge, clockText, pushSample, sparkPoints, ifaceRing, loopDelay, IFACE_C, dialDash, waitDial, hookDial, projectGauges, railGauges, reactorCounts, reactorArcs, reactorState, reactorText, TICKER_MAX, TICKER_SLIDE_MS, TICKER_LIST_MAX, fuseVars, glowState, isOverdue, canBeOverdue, attention, tabTitle, faviconState, snapshot, diffEvents, mergeTicker, evTime, evClock, evParts, evImportant, groupByDay, evKindClass, safeUrl, safeDecode } from './fx.js'
+import { buildCommands, search as paletteSearch, keepHighlight, stepHighlight } from './palette.js'
+import { ZOOMS, DEFAULT_ZOOM, zoomOf, stepZoom, trackGeom, posPct, slidePct, slideClock, cullTicks, minGap, nextAfter, countdown, isSoon, axisMarks, lanesPerPage, lanePage, NOW_PCT } from './schedule.js'
+import { RANGES as COST_RANGES, DEFAULT_RANGE, rangeOf, stepRange, usd, tok, mixSegments, dayBars, dayLabel, share, stepIndex, modelLabel, PROVIDERS as COST_PROVIDERS, DEFAULT_PROVIDER, providerOfChoice, pricingAttribution } from './costs.js'
+import { nextView, hideParked, hideDone, ROLE_FILTERS, toggleRole, resolveRole, HARNESS_FILTERS, toggleHarness, resolveHarness, harnessOf, chipProjects, resolveProjects, toggleProject, parseProjects, hiddenParked, ago, filterRows, hiddenBlocked, filterTreeByProject, cycleProject, projectHue } from './projects.js'
+import { LANES, splitLanes, parseLanes, lanesActive, laneSlices, followLanes, turnLane, laneElsewhere, hopLane, shownRange } from './lanes.js'
 const $ = (s) => document.querySelector(s)
 const OVERDUE_MS = 5 * 60 * 1000
 let queue = []
@@ -104,7 +104,8 @@ function visibleResources() {
   return resources.filter((r) => (!r.holder && !r.queue.length) || [r.holder, ...r.queue].some((e) => e && cur.includes(byId.get(e.sessionId))))
 }
 const ckItems = () => visibleClaims().map((c) => ({ sessionId: `ck:${c.id}`, ck: c, name: c.holder.name, role: 'checkout' }))
-const items = () => (view === 'tree' ? [...nodes, ...ckItems()] : view === 'parked' ? parkedList : ifaceFirst())
+/** The rows j/k and the session keys act on. Schedule and Costs have their own selections, so they hold none. */
+const items = () => (view === 'tree' ? [...nodes, ...ckItems()] : view === 'parked' ? parkedList : view === 'queue' ? ifaceFirst() : [])
 /** The selected session row; undefined on a checkout card, so park / done / rename / classify never act on one. */
 const selRow = () => items().find((x) => x.sessionId === sel && !x.ck)
 /** A search matches name, title, project, park reason and handoff note, done sessions included; no search keeps all (applyTree hides done ones). */
@@ -573,7 +574,7 @@ function applyTree() {
   nodes = flatten(tree)
   parkedList = [...flatten(full), ...(full.archived || [])].filter((n) => n.parked && !n.done).sort((a, b) => b.parked.parkedAt - a.parked.parkedAt)
   if (view === 'parked') renderParked()
-  else renderTree()
+  else if (view === 'tree') renderTree()
 }
 
 function setView(v) {
@@ -2223,8 +2224,8 @@ function toggleAllProjects() {
 }
 const startRename = () => (selRow() ? ((renaming = sel), render()) : toast('Select a session to rename'))
 const startClassify = () => {
-  const r = selRow()
-  if (!r) return toast('Select a session to classify')
+  const r = view === 'costs' ? csDrill && csItems()[csSel] : selRow()
+  if (!r) return toast(view === 'costs' ? 'Open a row first (Enter), then select a session to classify' : 'Select a session to classify')
   awaitingRole = true
   const hint = r.suggested ? `c confirm (${r.suggested}) · ` : ''
   toast(`Classify: ${hint}i interface · m manager · w worker · x clear`)
@@ -2478,6 +2479,7 @@ function closePalette(restore = true) {
 
 /** Select a session the way clicking its row does; widen the view first when a filter or the view itself hides it. */
 function jumpToSession(id) {
+  if (view === 'schedule' || view === 'costs') setView('queue') // neither lists sessions
   const visible = () => items().some((x) => x.sessionId === id)
   if (!visible()) {
     const row = paletteSessions().find((x) => x.sessionId === id)
@@ -3119,7 +3121,6 @@ function flipSched(dir) {
 /** Jump to the session that owns a lane, the way the palette does: it switches to the view that shows the session. */
 function openOwner(id) {
   if (!paletteSessions().some((x) => x.sessionId === id)) return toast('That session is not listed (done, archived or gone)')
-  if (view === 'schedule') setView('queue')
   jumpToSession(id)
 }
 

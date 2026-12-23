@@ -522,8 +522,9 @@ test('owner: wiring - chip on the lane, jump through the palette\'s code, clock 
   assert.match(app, /function ownerHtml\(o\)/)
   assert.match(app, /\(session gone\)/)
   assert.match(app, /e\.target\.closest\('\.sc-own\[data-s\]'\)/)
-  // the jump reuses jumpToSession, leaving the Schedule view first so a visible queue row cannot keep us here
-  assert.match(app, /function openOwner\(id\) \{[^}]*setView\('queue'\)[^}]*jumpToSession\(id\)/s)
+  // the jump reuses jumpToSession, which leaves the Schedule view first
+  assert.match(app, /function openOwner\(id\) \{[^}]*jumpToSession\(id\)/s)
+  assert.match(app, /function jumpToSession\(id\) \{\n  if \(view === 'schedule' \|\| view === 'costs'\) setView\('queue'\)/)
   assert.match(app, /view === 'schedule' && \['j', 'k', 'ArrowDown', 'ArrowUp', 'Enter'\]\.includes\(e\.key\)/)
   assert.match(app, /if \(e\.type === 'schedule'\) return selectLane\(e\.ref\.name\)/)
   assert.match(app, /function clockChip\(id\)/)
