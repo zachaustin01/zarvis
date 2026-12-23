@@ -511,3 +511,20 @@ test('--fix --prune-orphans keeps every parked/done entry when the session recor
     }
   }
 })
+
+test('a clone path with $, a quote or a backtick is not reported as a missing hook script', async (t) => {
+  const { root, opts } = await makeTempEnv(t)
+  const cloneDir = path.join(root, process.platform === 'win32' ? 'cl$one `x`' : 'cl$one `x` "y"')
+  const hook = path.join(cloneDir, 'hooks', 'zarvis-hook.mjs')
+  await fsp.mkdir(path.dirname(hook), { recursive: true })
+  await fsp.writeFile(hook, '')
+  await fsp.writeFile(opts.claudeSettings, JSON.stringify(addHooks({}, hook)))
+  const c = findCheck(await runDoctorChecks({ ...opts, cloneDir }), 'claude-hooks')
+  assert.doesNotMatch(c.detail, /missing hook script/)
+  assert.equal(c.status, 'ok', c.detail)
+
+  await fsp.rm(hook)
+  await fsp.writeFile(opts.claudeSettings, JSON.stringify(addHooks({}, hook)))
+  const gone = findCheck(await runDoctorChecks({ ...opts, cloneDir }), 'claude-hooks')
+  assert.equal(gone.status, 'fail')
+})
