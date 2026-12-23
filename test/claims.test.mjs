@@ -985,6 +985,7 @@ test('guard: the starting checkout stays guarded unless a `cd` certainly leaves 
     'cd "$(git rev-parse --show-toplevel)" && git commit -m x',
     'cd "`git rev-parse --show-toplevel`" && git reset --hard',
     'cd $REPO && git commit -m x',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax, not a template
     'cd ${REPO} && git commit -m x',
     'cd - && git commit -m x',
     'git -C "$REPO" commit -m x',
