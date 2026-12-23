@@ -9,11 +9,11 @@ const dir = new URL('../scripts/', import.meta.url)
 // `--json` larger than the pipe buffer (64-128 KB) came out cut off. The CLI entry points set
 // process.exitCode instead and let Node exit once the output is written.
 test('CLI entry points set process.exitCode instead of calling process.exit after their output', () => {
-  const scripts = fs.readdirSync(dir).filter((f) => f.endsWith('.mjs') && f !== 'setup.mjs')
+  const scripts = fs.readdirSync(dir).filter((f) => f.endsWith('.mjs'))
   assert.ok(scripts.length >= 10)
   for (const f of scripts) {
     const src = fs.readFileSync(new URL(f, dir), 'utf8')
-    assert.doesNotMatch(src, /process\.exit\(await /, `${f} calls process.exit(await ...)`)
+    assert.doesNotMatch(src, /process\.exit\([^)]/, `${f} calls process.exit()`)
   }
 })
 

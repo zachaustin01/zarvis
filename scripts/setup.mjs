@@ -472,11 +472,9 @@ export async function run(argv = process.argv.slice(2), log = console.log, { det
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  run().then(
-    (code) => process.exit(code),
-    (err) => {
-      console.error(`zarvis setup: ${err.message}`)
-      process.exit(1)
-    }
-  )
+  // exitCode, not process.exit(): a piped --dry-run can be larger than the pipe buffer
+  process.exitCode = await run().catch((err) => {
+    console.error(`zarvis setup: ${err.message}`)
+    return 1
+  })
 }

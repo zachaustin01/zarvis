@@ -329,3 +329,14 @@ test('a flag with a missing value stops setup before anything is written', async
     }
   }
 })
+
+test('a piped --dry-run larger than the pipe buffer arrives in full', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-setup-'))
+  t.after(() => fsp.rm(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'settings.json')
+  await fsp.writeFile(file, JSON.stringify({ note: 'x'.repeat(400 * 1024) }))
+  const r = await runScript(t, ['--dry-run', '--settings', file])
+  assert.equal(r.code, 0)
+  assert.ok(r.stdout.length > 400 * 1024)
+  assert.match(r.stdout, /zarvis-worker[^\n]*SKILL\.md\n$/, 'the last line is there')
+})
