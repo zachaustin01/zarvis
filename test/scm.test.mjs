@@ -300,9 +300,9 @@ test('wake-on-PR parking: WAKE_TYPES, cleanPark, isWakeReady, and npm run park -
         { sessionId: 'local_m', cliSessionId: 'manager-0001', title: 'Manager', cwd: '/opt/repo' },
         { sessionId: 'local_w', cliSessionId: 'worker-0001', title: 'Worker', cwd: '/opt/repo' },
       ],
-      sessions: [],
+      antigravity: [],
       roles: { 'manager-0001': { role: 'manager' }, 'worker-0001': { role: 'worker', parent: 'manager-0001' } },
-      blocked: [],
+      markers: [],
       working: [],
     }
     const logs = []

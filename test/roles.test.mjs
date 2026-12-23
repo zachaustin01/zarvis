@@ -417,7 +417,7 @@ test('Claude hook auto-promotes untagged session to manager on worker spawn (Pre
     deps: {
       records: [rec(2), rec(3)],
       roles: { [untaggedMgr]: promoted, [workerId]: { role: 'worker', parent: untaggedMgr } },
-      blocked: [],
+      markers: [],
       working: [],
     },
     stateFile,

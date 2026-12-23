@@ -5,7 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { runPark, parseArgs, find } from '../lib/park-cli.mjs'
+import { runPark, parseArgs } from '../lib/park-cli.mjs'
+import { find } from '../lib/cli.mjs'
 import { readState, setDone } from '../lib/state.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -25,7 +26,7 @@ function world(extra = {}) {
       [id(OTHER_MGR)]: { role: 'manager' },
       [id(OTHER_W)]: { role: 'worker', parent: id(OTHER_MGR) },
     },
-    blocked: [],
+    markers: [],
     working: [],
     ...extra,
   }
@@ -95,7 +96,7 @@ test('--by is required and ids must be plain', async () => {
 
 test('refuses a blocked or working worker unless --force; idle and stale markers are fine', async () => {
   const w = world({
-    blocked: [{ sessionId: id(W), at: NOW - 1000 }],
+    markers: [{ sessionId: id(W), at: NOW - 1000 }],
   })
   const h = await harness(w)
   const r = await h.run(park(W, MGR))
@@ -106,7 +107,7 @@ test('refuses a blocked or working worker unless --force; idle and stale markers
   const busy = await harness(world({ working: [{ sessionId: id(W), state: 'working', at: NOW - 5000, seen: NOW - 5000 }] }))
   assert.match((await busy.run(park(W, MGR))).err[0], /is working/)
 
-  const calm = await harness(world({ working: [{ sessionId: id(W), state: 'idle', at: NOW - 5000, seen: NOW - 5000 }], blocked: [{ sessionId: id(W), at: NOW - 13 * 3600 * 1000 }] }))
+  const calm = await harness(world({ working: [{ sessionId: id(W), state: 'idle', at: NOW - 5000, seen: NOW - 5000 }], markers: [{ sessionId: id(W), at: NOW - 13 * 3600 * 1000 }] }))
   assert.equal((await calm.run(park(W, MGR))).code, 0, 'idle and long-stale markers do not block')
   const quiet = await harness(world({ working: [{ sessionId: id(W), state: 'working', at: NOW - 3600e3, seen: NOW - 3600e3 }] }))
   assert.equal((await quiet.run(park(W, MGR))).code, 0, 'a working marker quiet for an hour is stale')
@@ -232,7 +233,7 @@ test('a worker can park and unpark itself (requiring --note and ignoring own wor
       [id(OTHER_W)]: { role: 'worker', parent: id(OTHER_MGR) },
     },
     working: [{ sessionId: id(W), state: 'working', at: NOW - 2000, seen: NOW - 10 }],
-    blocked: [{ sessionId: id(W), at: NOW - 1000 }],
+    markers: [{ sessionId: id(W), at: NOW - 1000 }],
   })
   const h = await harness(w)
 
@@ -377,7 +378,7 @@ test('done-children marks a manager\'s open and parked workers done, refuses bus
   assert.match((await base.run(['done-children', id(W), '--by', id(MGR)])).err[0], /unexpected argument/)
 
   // Refuses when any child is blocked or working unless --force
-  const busy = await harness(makeWorld({ blocked: [{ sessionId: id(W2), at: NOW - 500 }] }))
+  const busy = await harness(makeWorld({ markers: [{ sessionId: id(W2), at: NOW - 500 }] }))
   const refused = await busy.run(['done-children', '--by', id(MGR)])
   assert.equal(refused.code, 1)
   assert.match(refused.err[0], /still has 1 busy worker \(“S7” .* is blocked\)/)
@@ -414,7 +415,7 @@ for (const parentRole of ['unclassified', 'worker', 'manager']) {
     if (parentRole === 'worker') roles[id(PARENT)] = { role: 'worker', parent: id(MGR) }
     if (parentRole === 'manager') roles[id(PARENT)] = { role: 'manager' }
     const sessions = [PARENT, CHILD, SIB].map((n) => ({ sessionId: id(n), title: `A${n}`, cwd: `/agy/${n}`, runtime: 'antigravity' }))
-    const h = await harness(world({ sessions, roles }))
+    const h = await harness(world({ antigravity: sessions, roles }))
 
     const r = await h.run(park(CHILD, PARENT))
     assert.equal(r.code, 0, r.err.join('\n'))
@@ -447,12 +448,12 @@ test('a non-manager parent may not park or mark done a busy subagent, even with 
   assert.equal((await m.run(park(W, MGR, ['--force']))).code, 0)
 })
 
-test('recognizes Antigravity sessions via world.sessions in runPark and via scanAntigravitySessions in liveDeps (#15)', async () => {
+test('recognizes Antigravity sessions via world.antigravity in runPark and via scanAntigravitySessions in liveDeps (#15)', async () => {
   const AGY_MGR = 8
   const AGY_W = 9
   const w = {
     records: [],
-    sessions: [
+    antigravity: [
       { sessionId: id(AGY_MGR), title: 'Agy Coordinator', cwd: '/r/agy', runtime: 'antigravity' },
       { sessionId: id(AGY_W), title: 'Agy Worker', cwd: '/r/agy-wt', runtime: 'antigravity' },
     ],
@@ -460,7 +461,7 @@ test('recognizes Antigravity sessions via world.sessions in runPark and via scan
       [id(AGY_MGR)]: { role: 'manager' },
       [id(AGY_W)]: { role: 'worker', parent: id(AGY_MGR) },
     },
-    blocked: [],
+    markers: [],
     working: [{ sessionId: id(AGY_W), state: 'idle', cwd: '/r/agy-wt-fresh', at: NOW - 5000, seen: NOW - 5000 }],
   }
   const h = await harness(w)
@@ -515,12 +516,12 @@ test('recognizes Antigravity sessions via world.sessions in runPark and via scan
     const probe = await new Promise((resolve, reject) =>
       execFile(
         process.execPath,
-        ['--input-type=module', '-e', 'import { liveDeps } from "./lib/park-cli.mjs"; console.log(JSON.stringify(await liveDeps()))'],
+        ['--input-type=module', '-e', 'import { liveDeps } from "./lib/world.mjs"; console.log(JSON.stringify(await liveDeps()))'],
         { cwd: ROOT, env },
         (error, stdout, stderr) => (error ? reject(new Error(stderr || error.message)) : resolve(JSON.parse(stdout))),
       ),
     )
-    const found = probe.sessions.find((s) => s.sessionId === id(AGY_W))
+    const found = probe.antigravity.find((s) => s.sessionId === id(AGY_W))
     assert.ok(found, 'liveDeps() includes scanned Antigravity session')
     assert.equal(found.title, 'Ship issue 15')
 

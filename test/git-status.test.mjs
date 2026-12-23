@@ -202,12 +202,12 @@ test('park-cli refuses done/done-children on dirty held worktrees unless --force
       { sessionId: 'local_mgr', cliSessionId: mgrId, title: 'Manager', cwd: base, createdAt: now - 10000, lastActivityAt: now - 1000 },
       { sessionId: 'local_wrk', cliSessionId: wrkId, title: 'Worker', cwd: repo, createdAt: now - 10000, lastActivityAt: now - 1000 },
     ],
-    sessions: [],
+    antigravity: [],
     roles: {
       [mgrId]: { role: 'manager', parent: '' },
       [wrkId]: { role: 'worker', parent: mgrId },
     },
-    blocked: [],
+    markers: [],
     working: [],
   }
 
