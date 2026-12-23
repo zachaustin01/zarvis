@@ -832,6 +832,8 @@ let notifOpen = false
 let notifItems = []
 let notifUnread = 0
 let notifNewestId = ''
+let notifPage = 0
+const notifFresh = new Set() // unread when first shown: stays highlighted until the drawer closes
 let notifSeeded = false
 let desktopAlerts = false
 let notifMute = {}
@@ -891,13 +893,14 @@ function renderNotifDrawer() {
       return btn
     }))
   }
+  $('#notifPager').hidden = true
   if (!notifItems.length) {
     list.replaceChildren(Object.assign(document.createElement('div'), { className: 'nd-empty', textContent: 'No actionable alerts' }))
     return
   }
-  list.replaceChildren(...notifItems.map((n) => {
+  const rows = notifItems.map((n) => {
     const row = document.createElement('div')
-    row.className = `nd-item${n.read ? '' : ' unread'}`
+    row.className = `nd-item${n.read && !notifFresh.has(n.id) ? '' : ' unread'}`
     const main = document.createElement('div')
     main.className = 'nd-main'
     const r1 = document.createElement('div')
@@ -914,7 +917,7 @@ function renderNotifDrawer() {
     ttl.textContent = n.title
     const dt = document.createElement('div')
     dt.className = 'nd-dt'
-    dt.textContent = n.detail || n.sessionName || ''
+    dt.textContent = n.detail || n.sessionName || '\u00a0' // never empty: the pager needs rows of one height
     main.append(r1, ttl, dt)
     const clr = document.createElement('button')
     clr.type = 'button'
@@ -935,8 +938,43 @@ function renderNotifDrawer() {
     row.append(main, clr)
     row.addEventListener('click', () => openNotifItem(n))
     return row
-  }))
-  while (list.scrollHeight > list.clientHeight + 1 && list.children.length > 1) list.lastElementChild.remove()
+  })
+  showNotifPage(list, rows)
+}
+
+// Nothing scrolls: the drawer shows as many alerts as fit and pages through the rest. Only a shown alert counts as read.
+function showNotifPage(list, rows) {
+  const pager = $('#notifPager')
+  list.replaceChildren(...rows)
+  let per = rows.length
+  if (list.scrollHeight > list.clientHeight + 1) {
+    pager.hidden = false // it takes height, so measure with it in place
+    const pad = parseFloat(getComputedStyle(list).paddingTop) + parseFloat(getComputedStyle(list).paddingBottom)
+    per = Math.max(1, Math.floor((list.clientHeight - pad) / rows[0].offsetHeight))
+  }
+  const pages = Math.ceil(rows.length / per)
+  notifPage = clampPage(notifPage, pages)
+  const from = notifPage * per
+  const to = Math.min(rows.length, from + per)
+  list.replaceChildren(...rows.slice(from, to))
+  pager.hidden = pages < 2
+  $('#notifRange').textContent = `${from + 1}–${to} of ${rows.length}`
+  $('#notifNewer').disabled = notifPage === 0
+  $('#notifOlder').disabled = notifPage === pages - 1
+  markShownNotificationsRead(notifItems.slice(from, to))
+}
+
+async function markShownNotificationsRead(shown) {
+  if (!notifOpen || document.hidden) return
+  const ids = shown.filter((n) => !n.read).map((n) => n.id)
+  if (!ids.length) return
+  for (const id of ids) notifFresh.add(id)
+  const { ok, data } = await post('/api/notifications/read', { ids })
+  if (ok) {
+    notifItems = Array.isArray(data.notifications) ? data.notifications : notifItems
+    notifUnread = Number(data.unreadCount || 0)
+    paintNotifBadge()
+  }
 }
 
 async function fetchNotifications() {
@@ -954,17 +992,6 @@ async function fetchNotifications() {
   }
 }
 
-async function markLoadedNotificationsRead(items) {
-  const unreadIds = (items || []).filter((n) => !n.read).map((n) => n.id)
-  if (!unreadIds.length) return
-  const { ok, data } = await post('/api/notifications/read', { ids: unreadIds })
-  if (ok) {
-    notifItems = Array.isArray(data.notifications) ? data.notifications : notifItems
-    notifUnread = Number(data.unreadCount || 0)
-    paintNotifBadge()
-  }
-}
-
 async function setNotifDrawer(open) {
   notifOpen = open
   const drawer = $('#notifDrawer')
@@ -974,12 +1001,13 @@ async function setNotifDrawer(open) {
     if (reduceMotion.matches) drawer.classList.add('on')
     else requestAnimationFrame(() => drawer.classList.add('on'))
     paintNotifBadge()
+    notifPage = 0
     renderNotifDrawer()
-    const items = await fetchNotifications()
-    if (items && notifOpen) await markLoadedNotificationsRead(items)
+    await fetchNotifications()
   } else {
     drawer.classList.remove('on')
     drawer.hidden = true
+    notifFresh.clear()
     paintNotifBadge()
   }
 }
@@ -1003,20 +1031,28 @@ function fireBrowserNotifications(items) {
 }
 
 function handleSseNotifications(d) {
+  const changed = notifUnread !== Number(d.unreadNotifications || 0)
   notifUnread = Number(d.unreadNotifications || 0)
   paintNotifBadge()
   const incomingNewest = d.newestNotificationId || ''
   if (notifSeeded && incomingNewest && incomingNewest !== notifNewestId) {
     fetchNotifications().then((items) => {
       if (items) fireBrowserNotifications(items)
-      if (items && notifOpen) markLoadedNotificationsRead(items)
     })
-  }
+  } else if (changed && notifOpen) fetchNotifications() // resolved alerts, or another tab marked some read
   notifNewestId = incomingNewest
   notifSeeded = true
 }
 
 $('#notifBtn')?.addEventListener('click', (e) => { e.stopPropagation(); setNotifDrawer(!notifOpen) })
+// A mouse click leaves the button focused, and a focused button takes Enter (see the key handler) long after the
+// pointer has moved on. Drop that focus; a keyboard press (detail 0) keeps it. Capture: some buttons stop propagation.
+// (:focus-visible cannot tell them apart: it starts matching as soon as any key is pressed.)
+document.addEventListener('click', (e) => { if (e.detail) e.target.closest?.('#notifDrawer button, #notifBtn')?.blur() }, true)
+$('#notifNewer')?.addEventListener('click', () => { notifPage--; renderNotifDrawer() })
+$('#notifOlder')?.addEventListener('click', () => { notifPage++; renderNotifDrawer() })
+// What arrived while the tab was hidden has not been seen yet.
+document.addEventListener('visibilitychange', () => { if (notifOpen && !document.hidden) renderNotifDrawer() })
 $('#notifClose')?.addEventListener('click', () => setNotifDrawer(false))
 $('#notifClearAll')?.addEventListener('click', async () => {
   const { ok, data } = await post('/api/notifications/clear', { all: true })
@@ -1346,6 +1382,13 @@ $('#projbar').addEventListener('click', (e) => {
   }
 })
 
+// An empty Queue with no hook signal at all usually means the hooks are not installed; say what to do about it.
+// `absent` also covers "every session has ended", so the line is conditional.
+function noHooksHint() {
+  if (hookStatus !== 'absent') return ''
+  return '<p class="empty-hint">No hook signal yet. If sessions are running, run <code>npm run setup</code> in the Zarvis folder, restart those sessions, then check with <code>npm run doctor</code>.</p>'
+}
+
 function render() {
   renderInner()
   paginateList()
@@ -1367,7 +1410,7 @@ function renderInner() {
     side.innerHTML = resourcesSection()
     document.querySelector('.wrap').classList.toggle('has-side', Boolean(side.innerHTML))
     const emptyMsg = !queue.length ? 'Nothing waiting on you.' : activeProjects().length ? `Nothing in ${projectsWord()}.` : 'Nothing matches the active filters.'
-    list.innerHTML = `<div class="empty">${emptyMsg}</div>`
+    list.innerHTML = `<div class="empty">${emptyMsg}${queue.length ? '' : noHooksHint()}</div>`
     return
   }
   if (!vq.some((r) => r.sessionId === sel)) sel = vq[0].sessionId
@@ -1379,7 +1422,7 @@ function renderInner() {
   document.querySelector('.wrap').classList.toggle('has-side', iface.length > 0 || Boolean(res))
   side.innerHTML = (iface.length ? heading('Interface') + iface.map((r) => ringHtml(r, now)).join('') : '') + res
   if (useLanes()) list.innerHTML = sharedWarnHtml(rest) + lanesHtml(rest, now)
-  else list.innerHTML = sharedWarnHtml(rest) + sectioned(rest, now) || (iface.length ? '<div class="empty">Nothing else waiting on you.</div>' : '')
+  else list.innerHTML = sharedWarnHtml(rest) + sectioned(rest, now) || (iface.length ? `<div class="empty">Nothing else waiting on you.${noHooksHint()}</div>` : '')
   restoreRename(renameSnap)
 }
 
@@ -1739,7 +1782,7 @@ addEventListener('resize', () => {
   clearTimeout(resizeTick)
   resizeTick = setTimeout(() => {
     const room = `${innerWidth}x${innerHeight}`
-    if (room !== lastAvail) { lastAvail = room; render(); renderSchedule(true); renderCosts(true); fitHelp(); renderRail(true); if (palette) renderPalette(true) }
+    if (room !== lastAvail) { lastAvail = room; render(); renderSchedule(true); renderCosts(true); fitHelp(); renderRail(true); if (palette) renderPalette(true); if (notifOpen) renderNotifDrawer() }
   }, 120)
 })
 
@@ -2530,6 +2573,8 @@ window.addEventListener('keydown', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (pick || parking || palette) return
+  // Enter and Space press the focused Notification Center button; they must not open the selected session instead.
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('#notifDrawer button, #notifBtn')) return
   if (e.metaKey || e.ctrlKey || e.altKey) return
   if (renaming && view === 'costs') {
     if (e.key === 'Enter') { e.preventDefault(); commitCostRename() }

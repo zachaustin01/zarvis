@@ -6,7 +6,7 @@
 
 Every session is the **interface** (one), a **project manager**, or a **worker** (one layer under a
 manager). The tree is Zarvis's own registry (`~/.zarvis/state.json`), not the app's spawn links.
-Press `t` for the role tree, `h` for the queue.
+Press `t` for the role tree, `q` or `1` for the queue.
 
 - Tag by hand: `c`, then `i` / `m` / `w` / `x` (clear). In the tree, `Shift+C` makes every
   unclassified session a worker. From a terminal, use `npm run role` (see below).
