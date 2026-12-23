@@ -7,6 +7,9 @@ import { SOURCES, addJob, readJobs, upsertAutoJob, removeAutoJob, cleanupSession
 import { importAntigravitySidecars, importSchedules } from '../lib/schedule-import.mjs'
 import { autoSchedulesAntigravity, handleHook } from '../hooks/zarvis-antigravity-hook.mjs'
 import { autoSchedulesClaude } from '../hooks/zarvis-hook.mjs'
+import { sleepSeconds } from '../lib/timers.mjs'
+import { cronAt, describeCron } from '../lib/cron.mjs'
+import { scheduleView } from '../lib/schedule-view.mjs'
 import { tmpDir } from './helpers/tmp.mjs'
 
 
@@ -385,4 +388,113 @@ test('Antigravity keeps schedules with the same opening, and each post_tool_use 
   // With no id at all, a numbered job is found by name, cron and note
   await call('post_tool_use', undefined, 3)
   assert.deepEqual(await ids(), [`${sid}/task-1`])
+})
+
+const TIMER_SID = '77777777-7777-4777-8777-777777777777'
+const T0 = new Date(2026, 10, 25, 10, 0, 20).getTime()
+const MIN = 60000
+const claude = (tool_name, tool_input, tool_response, extra = {}) => ({ session_id: TIMER_SID, tool_name, tool_input, tool_response, ...extra })
+const bgSleep = (command, id = 'bg1', extra = {}) => claude('Bash', { command, run_in_background: true, ...extra }, { backgroundTaskId: id })
+const runHook = (mode, payload, home) =>
+  new Promise((resolve, reject) => {
+    const child = execFile('node', [path.resolve('hooks/zarvis-hook.mjs'), mode], { env: { ...process.env, ZARVIS_HOME: home } }, (err) => (err ? reject(err) : resolve()))
+    child.stdin.end(JSON.stringify(payload))
+  })
+
+test('sleepSeconds accepts only a command that does nothing but sleep', () => {
+  for (const [cmd, sec] of [
+    ['sleep 1620; echo', 1620],
+    ['sleep 1620', 1620],
+    ['sleep 27m && echo "check CI; then (maybe) merge"', 1620],
+    ["  sleep 1h 30m\necho 'done & dusted'", 5400],
+    ['sleep 90; printf "%s\\n" "$NAME"; true;', 90],
+    ['sleep 60; npm test', 0],
+    ['sleep 60 && echo ok && git push', 0],
+    ['sleep 60; echo "$(git push)"', 0],
+    ['sleep 60; echo `date`', 0],
+    ['sleep 60; echo hi > out.txt', 0],
+    ['sleep 60 || echo no', 0],
+    ['sleep 60 & echo', 0],
+    ['until grep -q DONE out; do sleep 5; done', 0],
+    ['sleep infinity', 0],
+    ['sleep $N; echo', 0],
+    ['sleep', 0],
+    ['echo; sleep 60', 0],
+    [undefined, 0],
+  ]) assert.equal(sleepSeconds(cmd), sec, String(cmd))
+})
+
+test('a background sleep is a one-shot timer that expires when it fires', async () => {
+  const home = tmpDir('zarvis-sleep-')
+  await autoSchedulesClaude(bgSleep('sleep 1620; echo', 'bg1'), home, T0)
+  const [job] = await readJobs(home)
+  assert.deepEqual([job.name, job.cron, job.note, job.externalId, job.oneShot, job.owner.session], ['Wake-up timer', '27 10 25 11 *', 'sleep 1620; echo', 'bg1', true, TIMER_SID])
+
+  const view = await scheduleView(home, { now: T0 })
+  const shown = view.jobs.find((j) => j.name === 'Wake-up timer')
+  assert.equal(shown.next, new Date(2026, 10, 25, 10, 27).getTime())
+  assert.equal(shown.runs.length, 1)
+  assert.equal(shown.desc, 'Nov 25, 10:27')
+  assert.equal((await scheduleView(home, { now: T0 + 28 * MIN })).jobs.some((j) => j.name === 'Wake-up timer'), false)
+
+  // A second timer is a second job, named by its description when it has one.
+  await autoSchedulesClaude(bgSleep('sleep 10m', 'bg2'), home, T0)
+  await autoSchedulesClaude(bgSleep('sleep 10m', 'bg3', { description: 'Recheck CI' }), home, T0)
+  assert.deepEqual((await readJobs(home)).map((j) => j.name), ['Wake-up timer', 'Wake-up timer (2)', 'Recheck CI'])
+})
+
+test('sleeps that are not timers stay off the schedule', async () => {
+  const home = tmpDir('zarvis-sleep-no-')
+  await autoSchedulesClaude(claude('Bash', { command: 'sleep 300; echo' }, {}), home, T0) // foreground
+  await autoSchedulesClaude(bgSleep('sleep 300; npm test'), home, T0)
+  await autoSchedulesClaude(bgSleep('sleep 20; echo'), home, T0) // too short
+  await autoSchedulesClaude(bgSleep('sleep 9999999'), home, T0) // a keep-alive
+  await autoSchedulesClaude({ ...bgSleep('sleep 300; echo'), agent_id: 'sub1' }, home, T0)
+  assert.deepEqual(await readJobs(home), [])
+})
+
+test('stopping a background sleep takes its timer off the schedule, by TaskStop or the Stop list', async () => {
+  const home = tmpDir('zarvis-sleep-stop-')
+  await runHook('work', { ...bgSleep('sleep 1620; echo', 'bg1'), hook_event_name: 'PostToolUse' }, home)
+  await runHook('work', { ...bgSleep('sleep 1700; echo', 'bg2'), hook_event_name: 'PostToolUse' }, home)
+  await runHook('work', { ...bgSleep('sleep 1800; echo', 'bg3'), hook_event_name: 'PostToolUse' }, home)
+  assert.deepEqual((await readJobs(home)).map((j) => j.externalId), ['bg1', 'bg2', 'bg3'])
+  await runHook('work', { ...claude('TaskStop', { task_id: 'bg1' }, {}), hook_event_name: 'PostToolUse' }, home)
+  assert.deepEqual((await readJobs(home)).map((j) => j.externalId), ['bg2', 'bg3'])
+  await runHook('idle', { session_id: TIMER_SID, hook_event_name: 'Stop', background_tasks: [{ id: 'bg3', type: 'shell', status: 'running', command: 'sleep 1800; echo' }] }, home)
+  assert.deepEqual((await readJobs(home)).map((j) => j.externalId), ['bg3'])
+  await runHook('done', { session_id: TIMER_SID, hook_event_name: 'SessionEnd' }, home)
+  assert.deepEqual(await readJobs(home), [])
+})
+
+test('ScheduleWakeup keeps one pending timer per session and stop removes it', async () => {
+  const home = tmpDir('zarvis-wakeup-')
+  const wake = (input, resp) => autoSchedulesClaude(claude('ScheduleWakeup', input, resp), home, T0)
+  await wake({ delaySeconds: 1200, reason: 'Watching the CI run', prompt: '/loop check CI' }, { scheduledFor: T0 + 21 * MIN, clampedDelaySeconds: 1200, wasClamped: false })
+  const [job] = await readJobs(home)
+  assert.deepEqual([job.name, job.note, job.expiresAt, job.oneShot], ['Watching the CI run', '/loop check CI', T0 + 21 * MIN, true])
+
+  await wake({ delaySeconds: 1800, reason: 'Still building', prompt: '<<autonomous-loop-dynamic>>' }) // no response object: use the delay
+  let jobs = await readJobs(home)
+  assert.deepEqual(jobs.map((j) => [j.name, j.note, j.cron]), [['Still building', 'Still building', cronAt(T0 + 30 * MIN)]])
+
+  await wake({ delaySeconds: 120, reason: 'Refused' }, 'Error: `prompt` is required when `stop` is not true.')
+  jobs = await readJobs(home)
+  assert.deepEqual(jobs.map((j) => j.name), ['Still building'])
+
+  await wake({ stop: true }, {})
+  assert.deepEqual(await readJobs(home), [])
+})
+
+test('a CronCreate with recurring: false expires at its first run; a recurring one does not', async () => {
+  const home = tmpDir('zarvis-cron-once-')
+  await autoSchedulesClaude(claude('CronCreate', { cron: '30 14 25 11 *', prompt: 'Check the deploy', recurring: false }, { id: 'c1' }), home, T0)
+  await autoSchedulesClaude(claude('CronCreate', { cron: '7 * * * *', prompt: 'Hourly check', recurring: true }, { id: 'c2' }), home, T0)
+  const names = async (now) => (await scheduleView(home, { now })).jobs.map((j) => j.name).filter((n) => /Check the deploy|Hourly check/.test(n))
+  assert.deepEqual(await names(T0), ['Check the deploy', 'Hourly check'])
+  assert.deepEqual(await names(new Date(2026, 10, 25, 14, 31).getTime()), ['Hourly check'])
+})
+
+test('describeCron reads a pinned date as a date', () => {
+  assert.equal(describeCron('5 9 3 1 *'), 'Jan 3, 09:05')
 })
