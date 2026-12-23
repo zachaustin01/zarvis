@@ -7,6 +7,7 @@ import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { runEvent, parseArgs } from '../lib/events-cli.mjs'
 import { buildEvent, appendEvent, readEvents, maybeTrim, eventsFile, autoEventsFor, logAutoEvents, autoEventsEnabled } from '../lib/events.mjs'
+import { autoLinksFor } from '../lib/links.mjs'
 import { startServer } from './helpers/server.mjs'
 import { tmpDir } from './helpers/tmp.mjs'
 import { cli as runCli } from './helpers/fixtures.mjs'
@@ -236,4 +237,12 @@ test('CLI: usage names every built-in kind', async () => {
   const errors = []
   await runEvent([], { home: tmp(), env: {}, log: () => {}, err: (s) => errors.push(s) })
   for (const kind of ['push', 'pr', 'info', 'done', 'warn']) assert.match(errors.join('\n'), new RegExp(`[ |]${kind}\\|`))
+})
+
+test('`gh api` / `glab api` on the collection opens a request only when it sends a body or says POST', () => {
+  const texts = (command) => autoEventsFor({ tool_name: 'Bash', tool_input: { command }, tool_response: '' }).map((e) => e.text)
+  for (const list of ['gh api repos/o/r/pulls', 'gh api repos/o/r/pulls --paginate -q .[].number', 'glab api projects/1/merge_requests']) assert.deepEqual(texts(list), [], list)
+  for (const post of ['gh api repos/o/r/pulls --input body.json', 'gh api repos/o/r/pulls -ftitle=x', 'gh api repos/o/r/pulls --field=title=x', 'gh api -X POST repos/o/r/pulls']) assert.deepEqual(texts(post), ['opened a PR'], post)
+  assert.deepEqual(texts('glab api projects/1/merge_requests -F title=x'), ['opened an MR'])
+  assert.deepEqual(autoLinksFor({ tool_name: 'Bash', tool_input: { command: 'gh api repos/o/r/pulls' }, tool_response: 'https://github.com/o/r/pull/1' }), [])
 })
