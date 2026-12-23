@@ -118,3 +118,15 @@ test('the 2s tree poll rewrites Roles only when it changed, and waits while the 
   document.hidden = false
   assert.equal(fetched(), before)
 })
+
+test('typing more repaints the palette highlight even when the results stay the same', async () => {
+  await app.key('q')
+  await app.push({ queue: [session('zebra')] })
+  await app.key('k', { metaKey: true })
+  const type = (value) => app.el('#palIn').fire('input', { target: { value } })
+  type('@ze')
+  assert.match(app.html('#palList'), /<mark>z<\/mark><mark>e<\/mark>bra/)
+  type('@zeb')
+  assert.match(app.html('#palList'), /<mark>z<\/mark><mark>e<\/mark><mark>b<\/mark>ra/)
+  await app.key('k', { metaKey: true })
+})

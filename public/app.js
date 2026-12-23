@@ -2484,7 +2484,7 @@ function renderPalette(force) {
   palette.key = h.key
   palette.idx = h.idx
   palette.entries = entries
-  const sig = JSON.stringify([entries.map((e) => [e.key, e.label, e.type === 'session' ? [e.ref.state, e.ref.project, e.ref.branch || e.ref.worktree, e.ref.role, !!e.ref.parked, e.ref.parked?.reason, (e.ref.links || []).map((l) => l.url).join(' ')] : e.type === 'schedule' ? [e.ref.desc, e.ref.next, e.ref.owner?.name, e.ref.owner?.gone] : e.ref.key]), h.idx])
+  const sig = JSON.stringify([palette.q, entries.map((e) => [e.key, e.label, e.type === 'session' ? [e.ref.state, e.ref.project, e.ref.branch || e.ref.worktree, e.ref.role, !!e.ref.parked, e.ref.parked?.reason, (e.ref.links || []).map((l) => l.url).join(' ')] : e.type === 'schedule' ? [e.ref.desc, e.ref.next, e.ref.owner?.name, e.ref.owner?.gone] : e.ref.key]), h.idx])
   if (!force && sig === palette.sig) return // a live push that changes nothing visible leaves the list alone
   palette.sig = sig
   const list = $('#palList')
