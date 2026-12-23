@@ -4,7 +4,6 @@ import http from 'node:http'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { readMarkers, hookStatus, WORKING_DIR, ZARVIS_HOME } from './lib/markers.mjs'
 import { classify, childrenOf, foldScheduledRuns, roleMarker, rolePrompt, isNewSessionRole, NO_ROLE } from './lib/roles.mjs'
@@ -25,6 +24,7 @@ import { collectRows, cwdsOf, enrichAgyMeta, nameFn, withHolderLinks, agyParentP
 import { contextOf, contextWindow, workerWarnTokens, applyWorkerWarn } from './lib/context.mjs'
 import { appVersion } from './lib/version.mjs'
 import { coalesce } from './lib/coalesce.mjs'
+import { DRY_OPEN, openUrl, openPath, openNewSession, openAntigravitySession } from './lib/open.mjs'
 import { roleRegistry } from './lib/registry.mjs'
 import { readState, setOverlay, setRole, parkSession, unparkSession, setDone, setAcked } from './lib/state.mjs'
 import { readClaims, claimView } from './lib/claims.mjs'
@@ -56,7 +56,6 @@ const HOST = '127.0.0.1' // loopback only, by design
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public')
 const MAX_AGE_MS = (Number(process.env.ZARVIS_MAX_AGE_HOURS) || DEFAULT_MAX_AGE_MS / 3600000) * 3600000
 const WORKING_MAX_AGE_MS = (Number(process.env.ZARVIS_WORKING_MAX_AGE_MIN) || DEFAULT_WORKING_MAX_AGE_MS / 60000) * 60000
-const DRY_OPEN = process.env.ZARVIS_DRY_OPEN === '1' // report the URL instead of opening it
 const OS_NOTIFICATIONS = process.env.ZARVIS_OS_NOTIFICATIONS === '1'
 const KEYSTROKES_ALLOWED = process.env.ZARVIS_KEYSTROKES === '1' || process.env.ZARVIS_MAC_AUTOMATION === '1' || process.argv.includes('--keystrokes')
 const KEYSTROKES_FORBIDDEN = process.env.ZARVIS_KEYSTROKES === '0' || process.env.ZARVIS_MAC_AUTOMATION === '0'
@@ -342,131 +341,6 @@ async function currentEvents(snapshot) {
   return events.map((e) => (names[e.sessionId] ? { ...e, name: names[e.sessionId] } : e))
 }
 
-function openUrl(url) {
-  if (DRY_OPEN) return Promise.resolve()
-  const [cmd, args] =
-    process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : ['xdg-open', [url]]
-  return new Promise((resolve, reject) => execFile(cmd, args, { timeout: 10000 }, (err) => (err ? reject(err) : resolve())))
-}
-
-function copyToClipboard(text) {
-  if (!text || DRY_OPEN) return Promise.resolve()
-  return new Promise((resolve) => {
-    if (process.platform === 'darwin') {
-      const p = execFile('pbcopy', [], () => resolve())
-      p.stdin.end(text)
-    } else {
-      resolve()
-    }
-  })
-}
-
-function openAntigravity(folder) {
-  if (DRY_OPEN) return Promise.resolve()
-  const [cmd, args] =
-    process.platform === 'darwin'
-      ? ['open', folder ? ['-a', 'Antigravity', folder] : ['-a', 'Antigravity']]
-      : process.platform === 'win32'
-      ? ['cmd.exe', ['/c', 'start', 'antigravity', ...(folder ? [folder] : [])]]
-      : ['antigravity', folder ? [folder] : []]
-  return new Promise((resolve, reject) => execFile(cmd, args, { timeout: 10000 }, (err) => (err ? reject(err) : resolve())))
-}
-
-function openNewAntigravitySession(prompt, folder, allowKeystrokes = false) {
-  if (DRY_OPEN) return Promise.resolve({ ok: true, keystrokesUsed: Boolean(allowKeystrokes), keystrokeFailed: false })
-  if (process.platform === 'darwin' && allowKeystrokes) {
-    return new Promise((resolve) => {
-      // 1. Copy prompt to macOS clipboard first
-      const cp = execFile('pbcopy', [], () => {
-        // 2. Activate Antigravity, send Cmd+N (key code 45) to start a New Conversation, then Cmd+V (key code 9) to paste prompt
-        const script = `
-tell application "Antigravity" to activate
-delay 0.5
-tell application "System Events"
-  tell process "Antigravity"
-    key code 45 using {command down}
-${prompt ? `    delay 0.5\n    key code 9 using {command down}` : ''}
-  end tell
-end tell
-`
-        execFile('osascript', ['-e', script], { timeout: 10000 }, (err) => {
-          if (err) {
-            // Fallback to open -a Antigravity if AppleScript keystroke permission is not enabled
-            openAntigravity(folder).then(
-              () => resolve({ ok: true, keystrokesUsed: true, keystrokeFailed: true }),
-              () => resolve({ ok: true, keystrokesUsed: true, keystrokeFailed: true })
-            )
-          } else {
-            resolve({ ok: true, keystrokesUsed: true, keystrokeFailed: false })
-          }
-        })
-      })
-      if (prompt) cp.stdin.end(prompt)
-      else cp.stdin.end()
-    })
-  }
-  return Promise.all([
-    openAntigravity(folder),
-    copyToClipboard(prompt),
-  ]).then(() => ({ ok: true, keystrokesUsed: false, keystrokeFailed: false }))
-}
-
-function openAndSearchAntigravitySession(title, folder, allowKeystrokes = false) {
-  if (DRY_OPEN) return Promise.resolve({ ok: true, keystrokesUsed: Boolean(allowKeystrokes), keystrokeFailed: false })
-  if (process.platform === 'darwin' && allowKeystrokes) {
-    return new Promise((resolve) => {
-      // 1. Copy search title to macOS clipboard
-      const cp = execFile('pbcopy', [], () => {
-        // 2. Activate Antigravity, send Cmd+K (key code 40) to open search,
-        //    Cmd+V (key code 9) to paste title, then Enter (key code 36) to select it
-        const script = `
-tell application "Antigravity" to activate
-delay 0.4
-tell application "System Events"
-  tell process "Antigravity"
-    key code 40 using {command down}
-${title ? `    delay 0.35\n    key code 9 using {command down}\n    delay 0.35\n    key code 36` : ''}
-  end tell
-end tell
-`
-        execFile('osascript', ['-e', script], { timeout: 10000 }, (err) => {
-          if (err) {
-            // Fallback to open -a Antigravity if AppleScript keystroke permission is not enabled
-            openAntigravity(folder).then(
-              () => resolve({ ok: true, keystrokesUsed: true, keystrokeFailed: true }),
-              () => resolve({ ok: true, keystrokesUsed: true, keystrokeFailed: true })
-            )
-          } else {
-            resolve({ ok: true, keystrokesUsed: true, keystrokeFailed: false })
-          }
-        })
-      })
-      if (title) cp.stdin.end(title)
-      else cp.stdin.end()
-    })
-  }
-  return Promise.all([
-    openAntigravity(folder),
-    copyToClipboard(title),
-  ]).then(() => ({ ok: true, keystrokesUsed: false, keystrokeFailed: false }))
-}
-
-async function openNewSession(link, runtime, folder, prompt, allowKeystrokes = false) {
-  if (DRY_OPEN) return { ok: true, keystrokesUsed: Boolean(allowKeystrokes), keystrokeFailed: false }
-  if (runtime === 'antigravity') {
-    return openNewAntigravitySession(prompt, folder, allowKeystrokes)
-  }
-  await openUrl(link)
-  return { ok: true, keystrokesUsed: false, keystrokeFailed: false }
-}
-
-/** Open a file with its default app, or show it in the file manager (`reveal`). */
-function openPath(file, mode) {
-  const [cmd, args] =
-    process.platform === 'darwin' ? ['open', mode === 'reveal' ? ['-R', file] : [file]] : process.platform === 'win32' ? ['explorer', [mode === 'reveal' ? `/select,${file}` : file]] : ['xdg-open', [mode === 'reveal' ? path.dirname(file) : file]]
-  return new Promise((resolve, reject) => execFile(cmd, args, { timeout: 10000 }, (err) => (err ? reject(err) : resolve())))
-}
-
 /** `folder` if it is an absolute path to a directory still on this machine, else ''. */
 async function usableFolder(folder) {
   if (typeof folder !== 'string' || !path.isAbsolute(folder)) return ''
@@ -731,7 +605,7 @@ const server = http.createServer(async (req, res) => {
       let searchRes = { ok: true, keystrokesUsed: false, keystrokeFailed: false }
       if (isAgy) {
         const title = (row.title || row.name || row.sessionId || '').replace(/\r?\n/g, ' ').trim()
-        searchRes = await openAndSearchAntigravitySession(title, row.folder, allowKeystrokes)
+        searchRes = await openAntigravitySession(title, row.folder, allowKeystrokes)
       } else {
         await openUrl(row.link)
       }
@@ -760,7 +634,7 @@ const server = http.createServer(async (req, res) => {
       if (!real) return send(res, 404, { error: 'file not found' })
       // A symlink named report.html could point at a script: the real target must be a plain document too. Shift-click always shows it in the file manager.
       const mode = reveal === true || plan.mode !== 'open' || modeFor(real) !== 'open' ? 'reveal' : 'open'
-      if (!DRY_OPEN) await openPath(real, mode)
+      await openPath(real, mode)
       return send(res, 200, { ok: true, mode, dryRun: DRY_OPEN })
     }
     if (req.method === 'POST' && url.pathname === '/api/new') {
