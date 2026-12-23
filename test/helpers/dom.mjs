@@ -4,7 +4,8 @@
 class El {
   constructor(tag = 'div') {
     this.tagName = tag.toUpperCase()
-    this.innerHTML = ''
+    this.writes = 0 // how many times innerHTML was set
+    this.html = ''
     this.textContent = ''
     this.value = ''
     this.className = ''
@@ -24,6 +25,8 @@ class El {
     }
     this.style = { setProperty(k, v) { this[k] = v } }
   }
+  get innerHTML() { return this.html }
+  set innerHTML(v) { this.html = v; this.writes++ }
   addEventListener(type, fn, capture) { (this.listeners[type] ||= []).push({ fn, capture: capture === true }) }
   /** Run this element's listeners for `type`. */
   fire(type, event = {}) {

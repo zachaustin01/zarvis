@@ -103,3 +103,18 @@ test('only a row that needs you and may be overdue is marked to escalate', async
   const marked = [...app.html('#list').matchAll(/data-id="(\w+)"[^>]*data-esc="1"/g)].map((m) => m[1])
   assert.deepEqual(marked, ['late'])
 })
+
+test('the 2s tree poll rewrites Roles only when it changed, and waits while the tab is hidden', async () => {
+  await app.key('t')
+  const poll = async () => { for (const i of app.intervals) if (i.ms === 2000) i.fn(); await app.settle() }
+  await poll()
+  const writes = app.el('#list').writes
+  await poll()
+  assert.equal(app.el('#list').writes, writes)
+  const fetched = () => app.calls.filter((c) => c.path === '/api/tree').length
+  const before = fetched()
+  document.hidden = true
+  await poll()
+  document.hidden = false
+  assert.equal(fetched(), before)
+})

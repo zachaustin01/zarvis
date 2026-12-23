@@ -291,6 +291,15 @@ function crumbBase(r) {
   return parts.join(' › ')
 }
 
+const painted = new WeakMap()
+/** Write an element's HTML only when it differs from what was last written; true when it did. */
+function setHtml(el, html) {
+  if (painted.get(el) === html) return false
+  painted.set(el, html)
+  el.innerHTML = html
+  return true
+}
+
 const heading = (text) => `<div class="hd sec">${text}</div>`
 const SECTION = { working: 'Working', idle: 'Idle', ready_for_review: 'Ready for review', blocked: 'Needs you', parked_blocked: 'Blocked, parked', waiting_on_child: 'Waiting on a worker', unknown: 'No signal' }
 const hasReadyPr = (r) => (Array.isArray(r.pr) ? r.pr : []).some((p) => p.status === 'ready_to_merge')
@@ -507,39 +516,42 @@ function treeRow(r, depth) {
 }
 
 function renderTree() {
-  renderTreeInner()
-  paginateList()
+  if (renderTreeInner()) paginateList() // the 2s poll mostly changes nothing
 }
+/** Draws the Roles view; true when anything on screen changed. */
 function renderTreeInner() {
-  renderBar()
+  const barChanged = renderBar()
   const ck = claimsSection() + resourcesSection()
-  $('#side').innerHTML = ck
+  const sideChanged = setHtml($('#side'), ck)
   document.querySelector('.wrap').classList.toggle('has-side', Boolean(ck))
   const t = tree
   const part = (title, rows) => (rows.length ? heading(title) + rows.map((r) => treeRow(r, 0)).join('') : '')
   const mgr = t.managers.map((m) => treeRow(m, 0) + m.children.map((c) => treeRow(c, 1)).join('')).join('')
   const renameSnap = snapRename()
-  $('#list').innerHTML =
+  const listChanged = setHtml(
+    $('#list'),
     part('Interface', t.interface) + (mgr ? heading('Project managers') + mgr : '') + part('Workers without a manager', t.orphans) + part('Unclassified', t.unclassified) ||
-    `<div class="empty">${hiddenParkedN ? `Everything here is parked (${hiddenParkedN} hidden) · v shows them, p lists them` : 'No sessions.'}</div>`
+      `<div class="empty">${hiddenParkedN ? `Everything here is parked (${hiddenParkedN} hidden) · v shows them, p lists them` : 'No sessions.'}</div>`,
+  )
   const all = items()
   if (!all.some((r) => r.sessionId === sel) && all.length) sel = (nodes[0] || all[0]).sessionId
   restoreRename(renameSnap)
+  return barChanged || sideChanged || listChanged
 }
 
 const when = (ms) => new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ` · ${ago(ms)}`
 
 /** The Parked view: every parked session with its reason, who parked it, when, and its handoff note. */
 function renderParked() {
-  renderParkedInner()
-  paginateList()
+  if (renderParkedInner()) paginateList()
 }
 function renderParkedInner() {
-  renderBar()
-  $('#side').innerHTML = ''
+  const barChanged = renderBar()
+  const sideChanged = setHtml($('#side'), '')
   document.querySelector('.wrap').classList.remove('has-side')
   const renameSnap = snapRename()
-  $('#list').innerHTML =
+  const listChanged = setHtml(
+    $('#list'),
     parkedList
       .map((r) => {
         const p = r.parked
@@ -555,9 +567,11 @@ function renderParkedInner() {
           `<span class="go">ENTER ↵ OPEN · u UNPARK</span></div>`
         )
       })
-      .join('') || `<div class="empty">${activeProjects().length ? `Nothing parked in ${projectsWord()}.` : 'Nothing parked.'}</div>`
+      .join('') || `<div class="empty">${activeProjects().length ? `Nothing parked in ${projectsWord()}.` : 'Nothing parked.'}</div>`,
+  )
   if (!parkedList.some((r) => r.sessionId === sel) && parkedList.length) sel = parkedList[0].sessionId
   restoreRename(renameSnap)
+  return barChanged || sideChanged || listChanged
 }
 
 /** Re-filter the server's tree for the current search and draw whichever tree-backed view is open. */
@@ -593,6 +607,7 @@ function setView(v) {
   if (v === 'schedule') { renderBar(); return loadSchedule(true) }
   if (v === 'costs') { renderBar(); csPage = 0; renderCosts(true); return loadCosts(true) } // draw the loading (or last) state now, not after the fetch
   $('#pager').dataset.key = '' // the other view's pager state is stale
+  painted.delete($('#list')) // a new view starts on its first page, so it is redrawn and measured
   if (v !== 'queue') loadTree()
   else render()
 }
@@ -620,7 +635,8 @@ async function loadTree() {
     /* next poll */
   }
 }
-setInterval(loadTree, 2000)
+setInterval(() => { if (!document.hidden) loadTree() }, 2000)
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadTree() })
 
 /** Optional "Hand off (fresh worker)" action on high-context worker cards and Parked cards. */
 function handoffBtnHtml(r, forceParked = false) {
@@ -1345,7 +1361,7 @@ function renderBar() {
   const bar = $('#projbar')
   const list = projectList()
   const cur = activeProjects()
-  if (view === 'schedule' || view === 'costs' || (list.length < 2 && !(view === 'queue' && queue.length) && view !== 'tree')) { bar.hidden = true; bar.innerHTML = ''; return }
+  if (view === 'schedule' || view === 'costs' || (list.length < 2 && !(view === 'queue' && queue.length) && view !== 'tree')) { bar.hidden = true; return setHtml(bar, '') }
   bar.hidden = false
   const counts = (e) => `${e.blocked ? `<b class="nd">${e.blocked}</b>` : ''}${e.working ? `<b class="rn">${e.working}</b>` : ''}`
   const all = list.reduce((a, e) => ({ blocked: a.blocked + e.blocked, working: a.working + e.working }), { blocked: 0, working: 0 })
@@ -1354,7 +1370,8 @@ function renderBar() {
   const hiddenWhat = view === 'parked' ? 'parked' : 'blocked'
   const hiddenWhere = view === 'queue' && (roleFilter || hideSubagents || harnessFilter) ? 'outside the filters' : 'in other projects'
   const hiddenSubagentsN = view === 'queue' && hideSubagents ? queue.filter((r) => r.role !== 'interface' && r.spawnedFrom && (!cur.length || cur.includes(r.project)) && (!roleFilter || r.role === roleFilter) && (!harnessFilter || harnessOf(r) === harnessFilter)).length : 0
-  bar.innerHTML =
+  return setHtml(
+    bar,
     `<span class="chip${cur.length ? '' : ' on'}" data-p="">All ${counts(all)}</span>` +
     list.map((e) => `<span class="chip${cur.includes(e.project) ? ' on' : ''}" data-p="${esc(e.project)}" style="--ph:${projectHue(e.project)}" title="Click: only ${esc(e.project)} · Shift or ⌘-click: add it to the filter or take it out">${esc(e.project)} ${counts(e)}</span>`).join('') +
     (hiddenN ? `<span class="chip hid" data-p="" title="Show all projects">${hiddenN} ${hiddenWhat} ${hiddenWhere}</span>` : '') +
@@ -1365,7 +1382,8 @@ function renderBar() {
     (view === 'queue' && useLanes() ? `<span class="chip ls${laneScroll ? ' on' : ''}" data-ls="1" title="Each lane scrolls instead of turning pages">scroll</span>` : '') +
     (view === 'tree' ? `<span class="chip pv${showParked ? ' on' : ''}" data-v="parked" title="v toggles">parked ${showParked ? 'shown' : filter.trim() ? 'shown (searching)' : `hidden${hiddenParkedN ? ` (${hiddenParkedN})` : ''}`} <kbd>v</kbd></span>` : '') +
     (view === 'tree' ? `<span class="chip dv${showDone ? ' on' : ''}" data-dv="1" title="D toggles · shows sessions marked done and active in the last 7 days; / searches older ones">done ${showDone ? (filter.trim() ? 'shown (searching)' : 'shown · last 7d') : filter.trim() ? 'shown (searching)' : `hidden${hiddenDoneN ? ` (${hiddenDoneN})` : ''}`} <kbd>D</kbd></span>` : '') +
-    '<span class="ap g">g pick project · ⇧-click adds · G all</span>'
+    '<span class="ap g">g pick project · ⇧-click adds · G all</span>',
+  )
 }
 $('#projbar').addEventListener('click', (e) => {
   const c = e.target.closest('.chip')
@@ -1408,10 +1426,11 @@ function renderInner() {
   const renameSnap = snapRename()
   keptScroll = snapScroll()
   if (!vq.length) {
-    side.innerHTML = resourcesSection()
-    document.querySelector('.wrap').classList.toggle('has-side', Boolean(side.innerHTML))
+    const res = resourcesSection()
+    setHtml(side, res)
+    document.querySelector('.wrap').classList.toggle('has-side', Boolean(res))
     const emptyMsg = !queue.length ? 'Nothing waiting on you.' : activeProjects().length ? `Nothing in ${projectsWord()}.` : 'Nothing matches the active filters.'
-    list.innerHTML = `<div class="empty">${emptyMsg}${queue.length ? '' : noHooksHint()}</div>`
+    setHtml(list, `<div class="empty">${emptyMsg}${queue.length ? '' : noHooksHint()}</div>`)
     return
   }
   if (!vq.some((r) => r.sessionId === sel)) sel = vq[0].sessionId
@@ -1421,9 +1440,9 @@ function renderInner() {
   // The left column: the interface ring, then any held or queued resource locks under it (the ring takes ~240px).
   const res = resourcesSection(iface.length ? 500 : 260)
   document.querySelector('.wrap').classList.toggle('has-side', iface.length > 0 || Boolean(res))
-  side.innerHTML = (iface.length ? heading('Interface') + iface.map((r) => ringHtml(r, now)).join('') : '') + res
-  if (useLanes()) list.innerHTML = sharedWarnHtml(rest) + lanesHtml(rest, now)
-  else list.innerHTML = sharedWarnHtml(rest) + sectioned(rest, now) || (iface.length ? `<div class="empty">Nothing else waiting on you.${noHooksHint()}</div>` : '')
+  setHtml(side, (iface.length ? heading('Interface') + iface.map((r) => ringHtml(r, now)).join('') : '') + res)
+  if (useLanes()) setHtml(list, sharedWarnHtml(rest) + lanesHtml(rest, now))
+  else setHtml(list, sharedWarnHtml(rest) + sectioned(rest, now) || (iface.length ? `<div class="empty">Nothing else waiting on you.${noHooksHint()}</div>` : ''))
   restoreRename(renameSnap)
 }
 
@@ -1591,7 +1610,7 @@ function scrollLanes() {
     }
     const el = kids[li][ids[li].indexOf(follow)]
     if (el && (!was || follow !== followed || was.seen === follow)) reveal(b, el)
-    b.addEventListener('scroll', () => renderPager(), { passive: true })
+    b.onscroll = () => renderPager() // a redraw that changed nothing keeps the element: don't stack listeners
   })
   followed = follow
   keptScroll = []
@@ -3182,7 +3201,6 @@ let csPaged = { pages: 1, page: 0, starts: [0] }
 let csFollow = false // the next draw moves to the page that holds the selected row
 let csSig = ''
 let csTimer = 0
-let csHtml = { sum: '', list: '', foot: '' }
 
 async function loadCosts(force) {
   if (view !== 'costs' || (document.hidden && !force)) return
@@ -3309,7 +3327,7 @@ function renderCosts(force) {
   $('#csGroup').innerHTML = ['project', 'manager'].map((g) => `<button type="button" data-g="${g}" class="${g === costGroup ? 'on' : ''}" aria-pressed="${g === costGroup}">${g}</button>`).join('')
   $('#csProvider').innerHTML = COST_PROVIDERS.map((p) => `<button type="button" data-p="${p.id}" class="${p.id === costProvider ? 'on' : ''}" aria-pressed="${p.id === costProvider}">${p.label}</button>`).join('')
   $('#csRange').innerHTML = COST_RANGES.map((r) => `<button type="button" data-r="${r.id}" class="${r.id === costRange ? 'on' : ''}" aria-pressed="${r.id === costRange}">${r.label}</button>`).join('')
-  if (!costs) { setHtml('sum', $('#csSum'), '<span class="cs-kv cs-wait">Reading transcripts…</span>'); $('#csEmpty').hidden = true; return }
+  if (!costs) { setHtml($('#csSum'), '<span class="cs-kv cs-wait">Reading transcripts…</span>'); $('#csEmpty').hidden = true; return }
   if (csDrill && !csGroups().some((p) => p.key === csDrill) && !csBuckets().some((p) => p.key === csDrill)) csDrill = ''
   const items = csItems()
   csSel = stepIndex(csSel, items.length, 0)
@@ -3331,22 +3349,15 @@ function renderCosts(force) {
   const approx = costs.approx?.length ? `<span class="cs-note">Priced by model family (approximate): ${esc(costs.approx.map((a) => `${a.model} as ${a.as}`).join(', '))}</span>` : ''
   const chips = !proj && costGroup === 'manager' ? csBuckets().filter((g) => g.cost || g.totalTokens).map((g) => `<span class="lk lkc cs-bk" role="button" tabindex="-1" data-k="${esc(g.key)}" title="${esc(`${g.sessions} session${g.sessions === 1 ? '' : 's'} not under any manager (${'workers with no manager'}). Click: list them`)}"><span>${esc(g.name.toLowerCase())} ${esc(usd(g.cost))} · ${g.sessions}</span></span>`).join('') : ''
   const scan = costs.scanning ? `<span class="cs-warn cs-scan">Still reading transcripts (${costs.scanning.done}/${costs.scanning.total}): numbers are partial and fill in.</span>` : ''
-  setHtml('sum', $('#csSum'), head + (chips ? `<span class="cs-chips">${chips}</span>` : '') + warn + approx + scan)
+  setHtml($('#csSum'), head + (chips ? `<span class="cs-chips">${chips}</span>` : '') + warn + approx + scan)
   const max = proj ? Math.max(0, ...items.map((s) => s.cost)) : Math.max(0, ...csGroups().map((p) => p.cost))
   const dayMax = Math.max(0, ...csGroups().flatMap((p) => p.days.map((d) => d.cost)))
-  setHtml('list', $('#csList'), items.map((x, i) => (proj ? sessionRowHtml(x, i, max, proj.kind === 'unclassified' || proj.kind === 'unmanaged') : groupRowHtml(x, i, max, dayMax))).join(''))
+  setHtml($('#csList'), items.map((x, i) => (proj ? sessionRowHtml(x, i, max, proj.kind === 'unclassified' || proj.kind === 'unmanaged') : groupRowHtml(x, i, max, dayMax))).join(''))
   $('#csEmpty').hidden = items.length > 0
   const pr = costs.pricing
   const attr = pricingAttribution(pr, costProvider)
-  setHtml('foot', $('#csFoot'), `Cost = tokens x per-model API list price: ${esc(attr)}${pr.overridden?.length ? `; overridden in ~/.zarvis/pricing.json: ${esc(pr.overridden.join(', '))}` : ''}. It is not what a subscription bills. Subagent tokens count for their session; repeated transcript lines count once.`)
+  setHtml($('#csFoot'), `Cost = tokens x per-model API list price: ${esc(attr)}${pr.overridden?.length ? `; overridden in ~/.zarvis/pricing.json: ${esc(pr.overridden.join(', '))}` : ''}. It is not what a subscription bills. Subagent tokens count for their session; repeated transcript lines count once.`)
   paginateCosts()
-}
-
-/** Write an element's HTML only when it changed. */
-function setHtml(slot, el, html) {
-  if (csHtml[slot] === html) return
-  csHtml[slot] = html
-  el.innerHTML = html
 }
 
 function paginateCosts() {

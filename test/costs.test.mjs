@@ -557,7 +557,7 @@ test('wiring: $ opens Costs, v groups, - = range, Esc backs out, palette command
   assert.match(html, /API-equivalent estimate, not a bill/)
   // the page follows the UI rules: paginate() not scrollbars, change-only writes, effects outside #list, reduced motion respected (no animation here)
   assert.match(app, /paginate\(heights, kids\.map\(\(\) => false\), avail\)/)
-  assert.match(app, /function setHtml\(slot, el, html\) \{\n  if \(csHtml\[slot\] === html\) return/)
+  assert.match(app, /function setHtml\(el, html\) \{\n  if \(painted\.get\(el\) === html\) return false/)
   assert.doesNotMatch(css.slice(css.indexOf('Costs view')).replace(/\.lane-body\.scroll\{[^}]*\}/, ''), /overflow(-[xy])?:\s*(auto|scroll)|animation:|transition:/)
   assert.match(app, /if \(view === 'costs'\) return \/\/ so does the Costs view/) // a push never redraws it
   assert.match(readme, /## Costs/)

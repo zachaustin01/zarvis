@@ -290,7 +290,7 @@ test('pagination: nothing scrolls, lists page by measured height, page keys do n
   assert.doesNotMatch(paged, /overflow(-[xy])?:\s*(auto|scroll)/) // no element may scroll
   assert.doesNotMatch(paged, /scrollbar-width/)
   assert.doesNotMatch(app, /scrollIntoView/) // nothing to scroll to
-  for (const fn of ['renderTree', 'renderParked', 'render']) assert.match(app, new RegExp(`function ${fn}\\(\\) \\{\\n(  \\w+\\(\\)\\n)+  paginateList\\(\\)`)) // every list view is paged
+  for (const fn of ['renderTree', 'renderParked', 'render']) assert.match(app, new RegExp(`function ${fn}\\(\\) \\{\\n[^}]*paginateList\\(\\)`)) // every list view is paged
   assert.match(app, /paginate\(heights, heads, avail, extras\)/) // the selection never moves a page break
   assert.match(app, /e\.key === 'PageDown' \|\| e\.key === '\]'/)
   assert.match(app, /e\.key === 'PageUp' \|\| e\.key === '\['/)
@@ -381,7 +381,7 @@ test('l switches the queue between three lanes and the single list: remembered, 
   assert.match(app, /else if \(c && c\.dataset\.ln\) toggleLanesKey\(\)/)
   // Lanes take the same filtered rows as the list, in the same j/k order they are drawn in.
   assert.match(app, /useLanes\(\) \? splitLanes\(rest, sectionOf\)\.flat\(\) : rest/)
-  assert.match(app, /if \(useLanes\(\)\) list\.innerHTML = sharedWarnHtml\(rest\) \+ lanesHtml\(rest, now\)/)
+  assert.match(app, /if \(useLanes\(\)\) setHtml\(list, sharedWarnHtml\(rest\) \+ lanesHtml\(rest, now\)\)/)
   assert.match(app, /if \(view === 'queue' && \$\('#list > \.lanes'\)\) return laneScroll \? scrollLanes\(\) : paginateLanes\(\)/)
   assert.match(app, /laneElsewhere\(laneInfo\.pages, laneUrgency\(\), laneAt\)/)
   assert.match(app, /followLanes\(pages, ids, laneAt, renaming \|\| sel, laneAnchors\)/)
