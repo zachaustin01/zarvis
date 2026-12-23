@@ -9,7 +9,8 @@
  *                                                       restarts `promptAt` and clears the last report (one the app injects,
  *                                                       such as a <task-notification>, keeps both)
  *   PreToolUse / PermissionDenied            -> `resume` blocked marker off, working on
- *   PostToolUse                              -> `work`   working marker refreshed (clock kept); a successful `git push` /
+ *   PostToolUse                              -> `work`   working marker refreshed (clock kept), blocked marker off if this is the
+ *                                                       call that was waiting; a successful `git push` /
  *                                                       `gh pr create` also appends a ticker event (see autoEvents); SendUserFile / Artifact
  *                                                       publish pin a link chip (see autoLinks)
  *   Stop / SessionStart                      -> `idle`   blocked marker off, working marker says idle; but if the turn
@@ -252,6 +253,11 @@ export function buildQuestionMarker(payload, q, now = Date.now()) {
     command: q.ask,
     transcriptPath: typeof payload.transcript_path === 'string' ? payload.transcript_path : '',
   }
+}
+
+/** Whether this PostToolUse payload is the tool call the blocked marker was waiting on. */
+function ranBlockedCall(blocked, payload) {
+  return Boolean(blocked?.tool) && blocked.tool === payload.tool_name && blocked.command === summarizeInput(blocked.tool, payload.tool_input)
 }
 
 /** Build the marker for a Notification payload. Exported for tests. */
@@ -525,12 +531,12 @@ async function main() {
     } else if (!agentId && spawnsWorker(payload)) {
       await writeRoleTag(rolesDir, id, { sessionId: id, role: 'manager', parent: '', at: Date.now() })
     }
-    if (mode !== 'work') {
-      // Another agent's tool call must not clear a prompt it did not raise; the raising agent's own
-      // next event (it got its answer) does, and so does a new prompt.
-      const blocked = await readJson(file)
-      if (mode === 'start' || !blocked || (blocked.agentId || '') === agentId) await clearMarker(file)
-    }
+    // Another agent's tool call must not clear a prompt it did not raise; the raising agent's own
+    // next event (it got its answer) does, and so does a new prompt. After a tool ran (`work`), only
+    // the very call that was waiting counts: parallel calls finish while another still waits.
+    const blocked = await readJson(file)
+    const sameAgent = (blocked?.agentId || '') === agentId
+    if (mode === 'work' ? sameAgent && ranBlockedCall(blocked, payload) : mode === 'start' || !blocked || sameAgent) await clearMarker(file)
     await writeAtomic(workFile, buildWorking(payload, prev))
     if (mode === 'work') {
       await runAutoEvents(payload, home)

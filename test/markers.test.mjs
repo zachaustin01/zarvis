@@ -343,3 +343,17 @@ test('hook: SessionStart after compaction leaves a working session, its prompt a
   assert.deepEqual(await read(), before)
   await fsp.rm(home, { recursive: true, force: true })
 })
+
+test('hook: PostToolUse clears the prompt only for the call that was waiting', async () => {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-post-'))
+  const run = (mode, extra) => spawnSync('node', [HOOK, mode], { input: JSON.stringify({ session_id: ID, tool_name: 'Bash', tool_input: { command: 'rm -r x' }, ...extra }), env: { ...process.env, ZARVIS_HOME: home } })
+  const blocked = async () => (await readMarkers(path.join(home, 'blocked'))).length
+  run('set', { hook_event_name: 'PermissionRequest' })
+  run('work', { tool_input: { command: 'ls' } }) // a parallel call
+  run('work', { tool_name: 'Read' })
+  run('work', { agent_id: 'agent-1' }) // a subagent running the same command
+  assert.equal(await blocked(), 1)
+  run('work', {})
+  assert.equal(await blocked(), 0)
+  await fsp.rm(home, { recursive: true, force: true })
+})
