@@ -36,3 +36,13 @@ test('server: pages and API answers refuse to be framed', async () => {
     assert.equal(res.headers.get('content-security-policy'), "frame-ancestors 'none'", p)
   }
 })
+
+test('server: a change posted here shows in the tree at once, though the tree is served from the last scan', async () => {
+  const id = 'aaaaaaaa-1111-4111-8111-00000000000a'
+  const post = (path, body) => fetch(server.base + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: server.base }, body: JSON.stringify(body) })
+  assert.equal((await post('/api/classify', { sessionId: id, role: 'manager' })).status, 200)
+  const tree = await (await fetch(`${server.base}/api/tree`)).json()
+  assert.deepEqual(tree.managers.map((m) => m.sessionId), [id])
+  assert.equal((await post('/api/rename', { sessionId: id, name: 'Renamed' })).status, 200)
+  assert.equal((await (await fetch(`${server.base}/api/tree`)).json()).managers[0].name, 'Renamed')
+})

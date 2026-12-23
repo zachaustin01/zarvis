@@ -56,6 +56,7 @@ const HOST = '127.0.0.1' // loopback only, by design
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public')
 const MAX_AGE_MS = (Number(process.env.ZARVIS_MAX_AGE_HOURS) || DEFAULT_MAX_AGE_MS / 3600000) * 3600000
 const WORKING_MAX_AGE_MS = (Number(process.env.ZARVIS_WORKING_MAX_AGE_MIN) || DEFAULT_WORKING_MAX_AGE_MS / 60000) * 60000
+const ROW_LIMITS = { home: ZARVIS_HOME, maxAgeMs: MAX_AGE_MS, workingMaxAgeMs: WORKING_MAX_AGE_MS }
 const OS_NOTIFICATIONS = process.env.ZARVIS_OS_NOTIFICATIONS === '1'
 const KEYSTROKES_ALLOWED = process.env.ZARVIS_KEYSTROKES === '1' || process.env.ZARVIS_MAC_AUTOMATION === '1' || process.argv.includes('--keystrokes')
 const KEYSTROKES_FORBIDDEN = process.env.ZARVIS_KEYSTROKES === '0' || process.env.ZARVIS_MAC_AUTOMATION === '0'
@@ -93,38 +94,26 @@ async function readDesktopAndState() {
   return { records, deleted, state }
 }
 
-/** One consistent read of the filesystem sources that every per-tick projection shares. */
+/** One consistent read of the filesystem sources: a world (lib/tree.mjs). */
 async function readWorldSnapshot() {
-  const [markers, working, { records, deleted, state }] = await Promise.all([
+  const [markers, working, { records, deleted, state }, tasks, tags, links, reports] = await Promise.all([
     readMarkers(),
     readMarkers(WORKING_DIR),
     readDesktopAndState(),
-  ])
-  return { markers, working, records, deleted, state }
-}
-
-/** One world (lib/tree.mjs) from the sources, plus what was read with it. */
-async function withLookups(snapshot) {
-  const [tasks, roles, tags, links, reports] = await Promise.all([
     readAllTasks(ZARVIS_HOME),
-    roleRegistry(snapshot.state),
     readTags(ZARVIS_HOME),
     readAllLinks(ZARVIS_HOME), // posted with `npm run link` / `npm run report`; re-validated on read
     readAllReports(ZARVIS_HOME),
   ])
-  return { ...snapshot, tasks, roles, tags, links, reports, scmCache: scmObserver.getCache() }
+  return { markers, working, records, deleted, state, tasks, tags, links, reports, roles: await roleRegistry(state), scmCache: scmObserver.getCache() }
 }
 
-const ROW_LIMITS = { home: ZARVIS_HOME, maxAgeMs: MAX_AGE_MS, workingMaxAgeMs: WORKING_MAX_AGE_MS }
-async function allRows(snapshot) {
-  return buildRows(await withLookups(snapshot ?? (await readWorldSnapshot())), ROW_LIMITS)
-}
-
-/** The role tree (lib/tree.mjs buildTree) from a fresh read. */
-async function currentTree(snapshot) {
-  const world = await withLookups(snapshot ?? (await readWorldSnapshot()))
-  return buildTree(world, await buildRows(world, ROW_LIMITS))
-}
+// The last scan's world with its rows, claims and resources: the stream, /api/tree and roster.md all show this one.
+let world = null
+const latest = async () => (world || (await tick()), world)
+/** A scan that starts after this call, for a request that acts on what it reads. */
+const refreshed = async () => (await tick(), world)
+const treeOf = (w) => (w.tree ||= buildTree(w, w.rows))
 
 // --- git workspace telemetry: cached read-only probes refreshed asynchronously off the 1s tick() loop ---
 const claimLastWrite = new Map() // root -> lastWrite seen, to invalidate cached git status when a claim advances
@@ -231,8 +220,8 @@ const ROSTER_FILE = path.join(ZARVIS_HOME, 'roster.md')
 const ROSTER_CMD = `node "${path.join(path.dirname(fileURLToPath(import.meta.url)), 'scripts', 'roster.mjs')}"`
 let lastRoster = ''
 const writeRoster = coalesce(async () => {
-  const snap = await readWorldSnapshot()
-  const text = renderRoster(await currentTree(snap), await currentClaims(snap), Date.now(), await currentResources(snap))
+  const w = await latest()
+  const text = renderRoster(await treeOf(w), w.claims, Date.now(), w.resources)
   if (text === lastRoster) return
   await fsp.mkdir(ZARVIS_HOME, { recursive: true })
   const tmp = `${ROSTER_FILE}.${process.pid}.tmp`
@@ -240,13 +229,6 @@ const writeRoster = coalesce(async () => {
   await fsp.rename(tmp, ROSTER_FILE)
   lastRoster = text
 })
-
-/** Resolve full server-side metadata for a session id (for handoff, review, or cue launch). */
-async function resolveHandoffTarget(sessionId) {
-  if (!sessionId || typeof sessionId !== 'string') return null
-  const world = await withLookups(await readWorldSnapshot())
-  return handoffTarget(world, await buildRows(world, ROW_LIMITS), sessionId)
-}
 
 // --- costs: computed on demand from the transcripts, never in the 1s push loop. One scanner keeps a per-file cache
 // (path + mtime + size, read incrementally), so only the first pass over a big history is slow; the server starts it in
@@ -324,57 +306,61 @@ async function unparkResumed(snap) {
 }
 
 const tick = coalesce(scan)
+const tickAndLog = () => tick().catch((e) => console.error('scan failed:', e.message))
 
 async function scan() {
-  try {
-    const scanStart = Date.now() // before the markers are read: a marker written after this shows up next scan as new
-    const snap = await readWorldSnapshot()
-    await unparkResumed(snap).catch((e) => console.error('auto-unpark failed:', e.message))
-    const [rows, version, claims, resources, events] = await Promise.all([
-      allRows(snap),
-      appVersion(PUBLIC),
-      currentClaims(snap),
-      currentResources(snap),
-      currentEvents(snap),
-    ])
-    const now = Date.now()
-    const candidates = [
-      ...diffActionableNotifications({
-        prevRows: lastAllRows,
-        prevAt: lastAllRowsAt,
-        nextRows: rows,
-        now,
-        blockedAfterSec: notifyBlockedAfterSec(snap.state),
-      }),
-      // A resource whose holder is gone while someone waits: tell the head of the queue it may take it.
-      ...freeNotifications(resources, now),
-    ]
-    // `current`: these are all the conditions that hold now, so a cleared alert stays cleared only while its own does.
-    const appended = await appendNotifications(ZARVIS_HOME, candidates, { now, current: true }).catch(() => null)
-    let notifs = appended?.notifications ?? (await readNotifications(ZARVIS_HOME))
-    if (appended?.added.length && OS_NOTIFICATIONS && clients.size === 0) {
-      for (const item of appended.added.slice(0, 3)) sendOsNotification(item).catch(() => {})
-    }
-    const over = resolvedBlockedIds(notifs, { rows, markers: snap.markers, before: scanStart })
-    const { confirmed: resolved, next } = confirmMisses(missedBlocks, over, { startedAt: scanStart, now: Date.now() })
-    missedBlocks = next
-    if (resolved.length) {
-      const res = await markNotificationsRead(ZARVIS_HOME, { ids: resolved }).catch(() => null)
-      if (res) notifs = res.notifications
-    }
-    lastAllRows = rows
-    lastAllRowsAt = scanStart
-    lastQueue = visibleRows(rows)
-    lastVersion = version
-    lastHook = hookStatus([...snap.markers, ...snap.working])
-    lastClaims = claims
-    lastResources = resources
-    lastEvents = events
-    syncNotificationMeta(notifs)
-    pushIfChanged()
-  } catch (e) {
-    console.error('scan failed:', e.message)
+  const scanStart = Date.now() // before the markers are read: a marker written after this shows up next scan as new
+  const snap = await readWorldSnapshot()
+  await unparkResumed(snap).catch((e) => console.error('auto-unpark failed:', e.message))
+  const [rows, version, claims, resources, events] = await Promise.all([
+    buildRows(snap, ROW_LIMITS),
+    appVersion(PUBLIC),
+    currentClaims(snap),
+    currentResources(snap),
+    currentEvents(snap),
+  ])
+  world = { ...snap, rows, claims, resources }
+  const now = Date.now()
+  const candidates = [
+    ...diffActionableNotifications({
+      prevRows: lastAllRows,
+      prevAt: lastAllRowsAt,
+      nextRows: rows,
+      now,
+      blockedAfterSec: notifyBlockedAfterSec(snap.state),
+    }),
+    // A resource whose holder is gone while someone waits: tell the head of the queue it may take it.
+    ...freeNotifications(resources, now),
+  ]
+  // `current`: these are all the conditions that hold now, so a cleared alert stays cleared only while its own does.
+  const appended = await appendNotifications(ZARVIS_HOME, candidates, { now, current: true }).catch(() => null)
+  let notifs = appended?.notifications ?? (await readNotifications(ZARVIS_HOME))
+  if (appended?.added.length && OS_NOTIFICATIONS && clients.size === 0) {
+    for (const item of appended.added.slice(0, 3)) sendOsNotification(item).catch(() => {})
   }
+  const over = resolvedBlockedIds(notifs, { rows, markers: snap.markers, before: scanStart })
+  const { confirmed: resolved, next } = confirmMisses(missedBlocks, over, { startedAt: scanStart, now: Date.now() })
+  missedBlocks = next
+  if (resolved.length) {
+    const res = await markNotificationsRead(ZARVIS_HOME, { ids: resolved }).catch(() => null)
+    if (res) notifs = res.notifications
+  }
+  lastAllRows = rows
+  lastAllRowsAt = scanStart
+  lastQueue = visibleRows(rows)
+  lastVersion = version
+  lastHook = hookStatus([...snap.markers, ...snap.working])
+  lastClaims = claims
+  lastResources = resources
+  lastEvents = events
+  syncNotificationMeta(notifs)
+  pushIfChanged()
+}
+
+/** After a change made here: the stream and roster.md show it before the request is answered. */
+async function refreshAll() {
+  await tickAndLog()
+  await writeRoster().catch((e) => console.error('roster failed:', e.message))
 }
 
 const server = http.createServer(async (req, res) => {
@@ -387,7 +373,7 @@ const server = http.createServer(async (req, res) => {
   }
   try {
     if (req.method === 'GET' && url.pathname === '/api/queue') {
-      await tick()
+      await tickAndLog()
       return send(res, 200, payload())
     }
     // /api/events is the live stream for an EventSource (Accept: text/event-stream) and the pushed events as JSON for anything else.
@@ -404,7 +390,8 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/open') {
       const { sessionId, keystrokes: clientKeystrokes } = await readJson(req)
       // The link is rebuilt server-side from the queue; the client never supplies a URL.
-      const row = (await allRows()).find((r) => r.sessionId === sessionId) || findInTree(await currentTree(), sessionId)
+      const w = await refreshed()
+      const row = w.rows.find((r) => r.sessionId === sessionId) || findInTree(await treeOf(w), sessionId)
       if (!row) return send(res, 404, { error: 'not in queue' })
       if (!row.link) return send(res, 409, { error: 'terminal session: no desktop app session to open' })
       const isAgy = row.runtime === 'antigravity'
@@ -451,7 +438,7 @@ const server = http.createServer(async (req, res) => {
       // A new session in the selected row's repo, or a plain new session with nothing selected.
       // As with open, the folder comes from the queue on this side; the client never sends a path,
       // and the prompt is only ever a role tag built here from a validated role.
-      const row = sessionId ? (await allRows()).find((r) => r.sessionId === sessionId) : null
+      const row = sessionId ? (await refreshed()).rows.find((r) => r.sessionId === sessionId) : null
       const folder = await usableFolder(row?.folder)
       const marker = roleMarker(role, parent)
       // Managers and the interface also get one line saying where to learn the job; only the tag is parsed.
@@ -482,7 +469,8 @@ const server = http.createServer(async (req, res) => {
       if ((mode === 'handoff' || mode === 'review') && (!sessionId || typeof sessionId !== 'string')) {
         return send(res, 400, { error: 'sessionId is required' })
       }
-      const target = sessionId ? await resolveHandoffTarget(sessionId) : null
+      const w = sessionId ? await refreshed() : null
+      const target = w && typeof sessionId === 'string' ? await handoffTarget(w, w.rows, sessionId) : null
       if (sessionId && !target) return send(res, 404, { error: 'session not found' })
 
       let folder = ''
@@ -554,17 +542,17 @@ const server = http.createServer(async (req, res) => {
       }))
       return send(res, 200, out)
     }
-    if (req.method === 'GET' && url.pathname === '/api/tree') return send(res, 200, await currentTree())
+    if (req.method === 'GET' && url.pathname === '/api/tree') return send(res, 200, await treeOf(await latest()))
     if (req.method === 'POST' && url.pathname === '/api/classify') {
       const { sessionId, role, parent } = await readJson(req)
       await setRole(sessionId, role || NO_ROLE, parent || '') // empty = the `x` key: explicitly no role
-      await Promise.all([tick(), writeRoster().catch((e) => console.error('roster failed:', e.message))])
+      await refreshAll()
       return send(res, 200, { ok: true })
     }
     if (req.method === 'POST' && url.pathname === '/api/rename') {
       const { sessionId, name } = await readJson(req)
       await setOverlay(sessionId, name)
-      await tick()
+      await tickAndLog()
       return send(res, 200, { ok: true })
     }
     if (req.method === 'POST' && ['/api/park', '/api/unpark', '/api/done'].includes(url.pathname)) {
@@ -572,7 +560,7 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/api/park') await parkSession(body.sessionId, body)
       else if (url.pathname === '/api/unpark') await unparkSession(body.sessionId)
       else await setDone(body.sessionId, body.done !== false)
-      await Promise.all([tick(), writeRoster().catch((e) => console.error('roster failed:', e.message))])
+      await refreshAll()
       return send(res, 200, { ok: true })
     }
     // "I've seen it" on a Ready for review card (`ack: false` takes it back). The server decides what may be
@@ -581,13 +569,13 @@ const server = http.createServer(async (req, res) => {
       const { sessionId, ack, resultAt } = await readJson(req)
       if (ack === false) await setAcked(sessionId, null)
       else {
-        const row = (await allRows()).find((r) => r.sessionId === sessionId)
+        const row = (await refreshed()).rows.find((r) => r.sessionId === sessionId)
         if (!row) return send(res, 404, { error: 'not in queue' })
         if (!row.readyForReview && !row.acknowledged) return send(res, 409, { error: 'only a session ready for review can be acknowledged' })
         if (resultAt !== undefined && resultAt !== row.resultAt) return send(res, 409, { error: 'it has a newer result: look again' })
         await setAcked(sessionId, ackEntry(row))
       }
-      await Promise.all([tick(), writeRoster().catch((e) => console.error('roster failed:', e.message))])
+      await refreshAll()
       return send(res, 200, { ok: true })
     }
     if (req.method === 'GET') {
@@ -603,9 +591,9 @@ const server = http.createServer(async (req, res) => {
 })
 
 await scmObserver.init().catch(() => {})
-await tick()
+await tickAndLog()
 refreshGitTelemetry().catch(() => {})
-setInterval(tick, 1000).unref?.()
+setInterval(tickAndLog, 1000).unref?.()
 setInterval(() => refreshGitTelemetry().catch((e) => console.error('git telemetry failed:', e.message)), 20_000).unref?.()
 scmObserver.start()
 writeRoster().catch(() => {})
