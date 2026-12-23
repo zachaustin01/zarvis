@@ -6,8 +6,9 @@ const session = (sessionId, over = {}) => ({ sessionId, name: sessionId, title: 
 
 const tree = { interface: [], managers: [], orphans: [], unclassified: [], archived: [] }
 const alerts = { notifications: [], unreadCount: 0 }
+let doneReply = { ok: true }
 let costsReply = { status: 500, error: 'boom' }
-const app = await boot({ routes: { '/api/tree': tree, '/api/notifications': alerts, '/api/costs': () => costsReply }, storage: { 'zarvis.desktopAlerts': '1' } })
+const app = await boot({ routes: { '/api/tree': tree, '/api/notifications': alerts, '/api/costs': () => costsReply, '/api/done': () => doneReply }, storage: { 'zarvis.desktopAlerts': '1' } })
 
 test('keys that act on the selected session do nothing in Schedule and Costs, which show no session', async () => {
   await app.push({ queue: [session('one')] })
@@ -137,4 +138,13 @@ test('a failed /api/costs reply does not end the Costs polling', async () => {
   assert.ok([...app.timers.values()].some((t) => t.ms === 15000))
   await app.key('q')
   costsReply = { projects: [], managers: [] }
+})
+
+test('an undo the server refuses says so', async () => {
+  await app.push({ queue: [session('zed')] })
+  await app.key('d')
+  doneReply = { status: 500, error: 'disk full' }
+  await app.key('z')
+  assert.equal(app.toast(), 'disk full')
+  doneReply = { ok: true }
 })

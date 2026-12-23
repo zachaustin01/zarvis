@@ -2017,9 +2017,12 @@ async function ackSel() {
   const next = at < 0 ? null : ready[at + 1] || ready[at - 1]
   if (next) sel = next.sessionId
   await lifecycle('/api/ack', { sessionId, resultAt }, `Acknowledged “${name}”`, async () => {
-    await post('/api/ack', { sessionId, ack: false })
-    sel = sessionId
-    render()
+    const res = await post('/api/ack', { sessionId, ack: false })
+    if (res.ok) {
+      sel = sessionId
+      render()
+    }
+    return res
   })
 }
 
@@ -2027,8 +2030,8 @@ async function undoLast() {
   if (!undo) return toast('Nothing to undo')
   const { label, run } = undo
   undo = null
-  await run()
-  toast(`Undid: ${label}`)
+  const { ok, data } = await run()
+  toast(ok ? `Undid: ${label}` : data.error || `Could not undo: ${label}`)
   loadTree()
 }
 
