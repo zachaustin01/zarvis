@@ -396,3 +396,51 @@ test('scm --json without a subcommand lists the hosts', async (t) => {
   assert.equal(await runScmCli(['--json'], { home, env: {}, log: (s) => out.push(s), errLog: () => {} }), 0)
   assert.ok(JSON.parse(out[0]).allowed.includes('github.com'))
 })
+
+// A GitHub PR behind a fake `gh`: a matching ETag answers 304, `answers` can be changed between polls, and a section
+// set to an Error makes its request fail.
+function fakeGitHub(answers) {
+  const calls = []
+  const execFileFn = async (cmd, args) => {
+    calls.push(args.join(' '))
+    const path = args.find((a) => a.startsWith('repos/'))
+    const key = path.includes('/check-runs') ? 'checks' : path.includes('/reviews') ? 'reviews' : 'pr'
+    const answer = answers[key]
+    if (answer instanceof Error) throw answer
+    const body = JSON.stringify(answer)
+    const etag = `"${key}-${body.length}-${[...body].reduce((n, c) => (n * 31 + c.charCodeAt(0)) | 0, 0)}"`
+    if (args.includes(`If-None-Match: ${etag}`)) return { stdout: 'HTTP/2 304\r\n\r\n' }
+    return { stdout: ['HTTP/2 200', `ETag: ${etag}`, '', body].join('\r\n') }
+  }
+  return { execFileFn, calls }
+}
+
+const PR_URL = 'https://github.com/acme/app/pull/7'
+const openPr = { state: 'open', draft: false, mergeable: true, head: { sha: 'abc' } }
+const checkRuns = (status, conclusion) => ({ check_runs: [{ name: 'unit', status, conclusion }] })
+
+async function watch(answers, { start = 1_700_000_000_000 } = {}) {
+  const home = await mkHome()
+  const gh = fakeGitHub(answers)
+  const events = []
+  const clock = { now: start }
+  const observer = createScmObserver({ home, env: {}, execFileFn: gh.execFileFn, readStateFn: async () => ({}), readLinksFn: async () => ({ 'session-1': [{ url: PR_URL }] }), onTransition: async (t) => events.push(t.status), nowFn: () => (clock.now += 1000) })
+  const poll = async () => {
+    await observer.pollOnce()
+    return prSummariesForLinks([{ url: PR_URL }], observer.getCache())[0]
+  }
+  return { home, gh, events, clock, poll }
+}
+
+test('checks are still read when the pull request itself is unchanged (304), so pending does not stick', async () => {
+  const answers = { pr: openPr, checks: checkRuns('in_progress', null), reviews: [] }
+  const w = await watch(answers)
+  try {
+    assert.equal((await w.poll()).ci, 'pending')
+    answers.checks = checkRuns('completed', 'success')
+    assert.equal((await w.poll()).ci, 'pass')
+    assert.equal((await w.poll()).status, 'ready_to_merge', 'all three answering 304 keeps the facts')
+  } finally {
+    await fsp.rm(w.home, { recursive: true, force: true })
+  }
+})
