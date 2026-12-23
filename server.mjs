@@ -652,13 +652,12 @@ async function tick() {
     const scanStart = Date.now() // before the markers are read: a marker written after this shows up next scan as new
     const snap = await readWorldSnapshot()
     await unparkResumed(snap).catch((e) => console.error('auto-unpark failed:', e.message))
-    const [rows, version, claims, resources, events, currentNotifs] = await Promise.all([
+    const [rows, version, claims, resources, events] = await Promise.all([
       allRows(snap),
       appVersion(PUBLIC),
       currentClaims(snap),
       currentResources(snap),
       currentEvents(snap),
-      readNotifications(ZARVIS_HOME),
     ])
     const now = Date.now()
     const candidates = [
@@ -672,15 +671,11 @@ async function tick() {
       // A resource whose holder is gone while someone waits: tell the head of the queue it may take it.
       ...freeNotifications(resources, now),
     ]
-    let notifs = currentNotifs
-    if (candidates.length) {
-      const res = await appendNotifications(ZARVIS_HOME, candidates, { now }).catch(() => null)
-      if (res) {
-        notifs = res.notifications
-        if (res.added.length && OS_NOTIFICATIONS && clients.size === 0) {
-          for (const item of res.added.slice(0, 3)) sendOsNotification(item).catch(() => {})
-        }
-      }
+    // `current`: these are all the conditions that hold now, so a cleared alert stays cleared only while its own does.
+    const appended = await appendNotifications(ZARVIS_HOME, candidates, { now, current: true }).catch(() => null)
+    let notifs = appended?.notifications ?? (await readNotifications(ZARVIS_HOME))
+    if (appended?.added.length && OS_NOTIFICATIONS && clients.size === 0) {
+      for (const item of appended.added.slice(0, 3)) sendOsNotification(item).catch(() => {})
     }
     const over = resolvedBlockedIds(notifs, { rows, markers: snap.markers, before: scanStart })
     const { confirmed: resolved, next } = confirmMisses(missedBlocks, over, { startedAt: scanStart, now: Date.now() })

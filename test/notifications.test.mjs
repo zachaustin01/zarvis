@@ -225,3 +225,31 @@ test('server: /api/notifications* endpoints, SSE unreadNotifications, and reques
     ])
   }
 })
+
+test('a cleared or evicted alert stays gone while its condition holds, and alerts again once it has ended', async () => {
+  const home = await tmp()
+  try {
+    const item = (key, at = 1000) => ({ kind: 'wake_ready', sessionId: 'sess-1', title: key, dedupeKey: key, at })
+    const tick = (items, max) => appendNotifications(home, items, { current: true, ...(max ? { max } : {}) })
+
+    await tick([item('wake:a')])
+    await clearNotifications(home, { all: true })
+    assert.equal((await tick([item('wake:a')])).added.length, 0)
+    assert.equal((await tick([item('wake:a')])).notifications.length, 0)
+    // A one-off append (the resource CLI) respects the clear and does not end other conditions.
+    await appendNotifications(home, [item('resource:x')])
+    assert.equal((await appendNotifications(home, [item('wake:a')])).added.length, 0)
+
+    await tick([])
+    assert.equal((await tick([item('wake:a')])).added.length, 1, 'the condition ended and came back')
+
+    // More conditions than the list holds: the ones pushed out are not added again every tick.
+    await clearNotifications(home, { all: true })
+    await tick([])
+    const three = [item('k:1', 3000), item('k:2', 2000), item('k:3', 1000)]
+    assert.deepEqual((await tick(three, 2)).added.map((n) => n.dedupeKey), ['k:1', 'k:2'])
+    assert.equal((await tick(three, 2)).added.length, 0)
+  } finally {
+    await fsp.rm(home, { recursive: true, force: true })
+  }
+})
