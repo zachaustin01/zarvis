@@ -5,6 +5,11 @@ version has been tagged yet.
 
 ## Unreleased
 
+### Upgrading
+
+After `git pull`, run `npm run setup` again (add `--mode plugin` if you use plugin mode): the role skills changed, and
+until you do `doctor` warns that the installed ones are outdated. Then restart the server.
+
 ### Added
 
 - Documentation: architecture, command line, configuration and troubleshooting guides, an index, a screenshot, this
@@ -16,20 +21,26 @@ version has been tagged yet.
   instead of taking the next flag as the value.
 - `scm` refuses unknown flags and extra arguments; `setup` refuses `--claude-only` with `--antigravity-only`.
 - `event --auto on|off` exits 2 if it cannot save.
-- A session folder that cannot be read is now an error, not "no sessions".
+- A session folder that cannot be read is now an error, not "no sessions". While a scan fails the dashboard shows the
+  reason, `/api/queue` and `/api/tree` carry it as `scanError`, and the server logs it once.
 - The dashboard, server and `doctor` code is split into smaller modules.
 
 ### Fixed
 
 - **Server:** refuses to be framed; answers 413 to an oversized request; says plainly that the port is in use; never
-  runs two scans at once; does not mistake a reused process id for a live holder.
+  runs two scans at once; does not mistake a reused process id for a live holder; answers 400, not 500, to a POST body
+  that is not a JSON object.
 - **Dashboard:** keys in Schedule and Costs no longer act on the hidden Queue selection; a live update no longer
-  ends a rename; a failed request no longer stops Costs polling or reports a successful Undo.
+  ends a rename; a failed request no longer stops Costs polling or reports a successful Undo; clearing a role in Costs
+  says the session is unclassified; the second key of `c` no longer classifies a session the selection moved to.
 - **Notifications:** cleared alerts stay cleared while their condition holds.
-- **PR and CI status:** merged pull requests are no longer polled, and a failed request keeps the last answer.
+- **PR and CI status:** merged pull requests are no longer polled, a failed request keeps the last answer, and a
+  token with an expiry date is no longer taken for a failed sign-in.
 - **Hooks:** the blocked state clears when the approved call completes; merge requests are logged; hand-set settings
-  survive state writes; role tags, run records and claim files are written whole.
-- **Claims:** a `cd` before a git command is followed when deciding which checkout it writes.
+  survive state writes; role tags, run records and claim files are written whole; listing pull requests with `gh api`
+  is not reported as opening one.
+- **Claims:** a `cd` before a git command is followed when deciding which checkout it writes; where the target cannot
+  be known (`$(…)`, a variable, `cd -`), the current checkout stays guarded.
 - **Antigravity:** sessions have their working directory, stay working until fully idle, and report long and
   encoded workspace paths.
 - **Doctor:** will not prune parked or done entries when it cannot read the session records.

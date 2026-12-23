@@ -118,7 +118,7 @@ The API serves the bundled page. It is not a stable interface.
 | Route | Purpose |
 |---|---|
 | `GET /api/events` | Live stream (`Accept: text/event-stream`), or recent events as JSON |
-| `GET /api/queue`, `/api/tree`, `/api/claims`, `/api/resources` | Current rows, role tree, checkouts, locks |
+| `GET /api/queue`, `/api/tree`, `/api/claims`, `/api/resources` | Current rows, role tree, checkouts, locks; `queue` and `tree` add `scanError` while a scan fails |
 | `GET /api/schedule`, `/api/costs`, `/api/cues`, `/api/prompts`, `/api/version`, `/api/notifications` | Data for the views and the palette |
 | `POST /api/open`, `/api/open-link`, `/api/new`, `/api/handoff` | Open a session or a posted file, start a new session |
 | `POST /api/classify`, `/api/rename`, `/api/park`, `/api/unpark`, `/api/done`, `/api/ack` | Change Zarvis's own state |
