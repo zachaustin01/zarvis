@@ -406,3 +406,8 @@ test('view keys: every key the docs give for a view switches to it', async () =>
     }
   }
 })
+
+test('every palette command has a handler', async () => {
+  const { RUN } = await import('../public/palette-ui.js')
+  assert.deepEqual(COMMANDS.map((c) => c.id).filter((id) => typeof RUN[id] !== 'function'), [])
+})

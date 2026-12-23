@@ -25,7 +25,7 @@ const NOW = 1_800_000_000_000
 
 const worker = (over = {}) => ({ sessionId: W, role: 'worker', managerId: M, state: 'idle', since: NOW - 1000, parked: null, done: false, report: null, pr: [], tasks: { count: 0, items: [] }, ...over })
 const one = (row, roles) => annotateReview([row], { roles })[0]
-// The queue's section, as public/app.js sectionOf decides it from the server's fields.
+// The queue's section, as public/state.js sectionOf decides it from the server's fields.
 const section = (r) => (r.state === 'blocked' && r.parked ? 'parked_blocked' : r.readyForReview ? 'ready_for_review' : r.state)
 
 // --- the issue's test table ---
