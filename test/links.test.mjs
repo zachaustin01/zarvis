@@ -529,3 +529,11 @@ test('Claude zarvis-hook.mjs work mode auto-pins PR URLs and HTML reports end-to
     { url: fileUrlOf(report), label: 'Weekly Summary' },
   ])
 })
+
+test('a file URL with a bare % names the file with that character, and can be opened', () => {
+  assert.equal(cleanUrl('file:///tmp/100%.html'), 'file:///tmp/100%25.html')
+  assert.equal(cleanUrl('file:///tmp/100%25.html'), 'file:///tmp/100%25.html')
+  assert.deepEqual(openPlan('file:///tmp/100%.html'), { path: '/tmp/100%.html', mode: 'open' })
+  assert.deepEqual(parseLink({ url: 'file:///tmp/100%.html' }), { url: 'file:///tmp/100%25.html', label: '100%.html' })
+  assert.equal(cleanUrl('file:///tmp/%e9.html'), '', 'escapes that are not UTF-8 name no file')
+})
