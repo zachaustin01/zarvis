@@ -305,3 +305,27 @@ test('the manager skill tells managers to tag workers, set a Reporting line in e
   assert.match(text, /Reporting: user review/)
   assert.match(text, /Batch review feedback/)
 })
+
+const SETUP = fileURLToPath(new URL('../scripts/setup.mjs', import.meta.url))
+
+/** Run the real script with a throwaway HOME and cwd. */
+async function runScript(t, args) {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-setup-home-'))
+  t.after(() => fsp.rm(home, { recursive: true, force: true }))
+  const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home }
+  const res = await new Promise((resolve) => {
+    execFile(process.execPath, [SETUP, ...args], { cwd: home, env, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ code: err?.code ?? 0, stdout, stderr }))
+  })
+  return { ...res, home }
+}
+
+test('a flag with a missing value stops setup before anything is written', async (t) => {
+  for (const flag of ['--settings', '--skills-dir', '--antigravity-hooks', '--antigravity-skills-dir', '--plugin-dir']) {
+    for (const args of [[flag, '--dry-run'], [flag]]) {
+      const r = await runScript(t, args)
+      assert.equal(r.code, 1, args.join(' '))
+      assert.match(r.stderr, new RegExp(`zarvis setup: ${flag} needs a value`))
+      assert.deepEqual(await fsp.readdir(r.home), [], `${args.join(' ')} wrote nothing`)
+    }
+  }
+})

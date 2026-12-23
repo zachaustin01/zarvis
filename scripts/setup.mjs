@@ -91,21 +91,27 @@ function parseArgs(argv) {
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
+    // A missing value must stop the run: `--settings --dry-run` would otherwise install for real.
+    const value = () => {
+      const v = argv[++i]
+      if (!v || v.startsWith('--')) throw new Error(`${a} needs a value`)
+      return v
+    }
     if (a === 'install' || a === 'uninstall') args.mode = a
     else if (a === '--mode' || a.startsWith('--mode=')) {
       const v = a === '--mode' ? argv[++i] || '' : a.slice('--mode='.length)
       if (!SKILL_MODES.includes(v)) throw new Error(`--mode must be ${SKILL_MODES.join(', ')} (got ${v || 'nothing'})`)
       args.skillMode = v
     } else if (a === '--plugin-dir') {
-      args.pluginDir = argv[++i] || ''
-      args.pluginDirExplicit = Boolean(args.pluginDir)
+      args.pluginDir = value()
+      args.pluginDirExplicit = true
     }
     else if (a === '--write-env') args.writeEnv = true
     else if (a === '--dry-run') args.dryRun = true
-    else if (a === '--settings') args.settings = argv[++i] || ''
-    else if (a === '--skills-dir') args.skillsDir = argv[++i] || ''
-    else if (a === '--antigravity-hooks') args.antigravityHooks = argv[++i] || ''
-    else if (a === '--antigravity-skills-dir') args.antigravitySkillsDir = argv[++i] || ''
+    else if (a === '--settings') args.settings = value()
+    else if (a === '--skills-dir') args.skillsDir = value()
+    else if (a === '--antigravity-hooks') args.antigravityHooks = value()
+    else if (a === '--antigravity-skills-dir') args.antigravitySkillsDir = value()
     else if (a === '--claude-only') args.claudeOnly = true
     else if (a === '--antigravity-only') args.antigravityOnly = true
     else throw new Error(`unknown argument: ${a}`)
