@@ -60,6 +60,8 @@ const VERSION = JSON.parse(await fsp.readFile(new URL('../package.json', import.
 
 const SKILLS = SKILL_NAMES.map((name) => ({ name, source: skillSource(CLONE_DIR, name) }))
 
+const USAGE = 'usage: npm run setup -- [install|uninstall] [--dry-run] [--mode skills|plugin|auto] [--write-env] [--claude-only|--antigravity-only] [--settings <file>] [--skills-dir <dir>] [--plugin-dir <dir>] [--antigravity-hooks <file>] [--antigravity-skills-dir <dir>]'
+
 function parseArgs(argv) {
   const args = {
     mode: 'install',
@@ -271,7 +273,14 @@ const showEnv = (v) => JSON.stringify(v ?? null)
  * @param {{ detect?: typeof detectPolicy, env?: NodeJS.ProcessEnv, silentHooks?: () => Promise<{ silent: boolean }> }} [opts] injectable for tests
  */
 export async function run(argv = process.argv.slice(2), log = console.log, { detect = detectPolicy, env, silentHooks } = {}) {
-  const args = parseArgs(argv)
+  let args
+  try {
+    args = parseArgs(argv)
+  } catch (err) {
+    if (!err.help) throw err
+    log(USAGE)
+    return 0
+  }
   const install = args.mode === 'install'
   // The process environment describes the real Claude Code setup (Claude Code exports its settings env block into
   // every shell it runs, CLAUDE_CODE_PLUGIN_DIRS included). A custom --settings file is a sandbox, so it never sees
