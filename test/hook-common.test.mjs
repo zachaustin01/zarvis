@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import fs from 'node:fs'
 import { Readable } from 'node:stream'
 import {
   GUARD_TIMEOUT_MS,
@@ -13,6 +14,7 @@ import {
   parseRoleTag,
   claimFirstPrompt,
   writeRoleTag,
+  writeScheduledRun,
   buildClaimsContext,
   runAutoEvents,
   runAutoLinks,
@@ -119,4 +121,20 @@ test('runAutoEvents logs a GitLab merge request, by subcommand or API', async ()
   }
   assert.deepEqual(readEvents(home).map((e) => e.text), ['opened an MR', 'opened an MR'])
   await fsp.rm(home, { recursive: true, force: true })
+})
+
+test('a role tag or run record cut off half way leaves no file to block the next write', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zarvis-halfwrite-'))
+  const write = fs.writeFileSync
+  const cut = t.mock.method(fs, 'writeFileSync', (target, data, opts) => {
+    write(target, '{', opts)
+    throw new Error('killed')
+  })
+  await writeRoleTag(dir, 'session-0001', { role: 'worker' })
+  await writeScheduledRun(dir, 'session-0002', { task: 'nightly' })
+  assert.deepEqual(fs.readdirSync(dir), [])
+  cut.mock.restore()
+  await writeRoleTag(dir, 'session-0001', { role: 'worker' })
+  await writeRoleTag(dir, 'session-0001', { role: 'manager' })
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'session-0001.json'), 'utf8')), { role: 'worker' })
 })
