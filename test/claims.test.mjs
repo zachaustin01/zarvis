@@ -127,7 +127,10 @@ test('git commands claim: plain, git -C from elsewhere, chained, env prefixed', 
 test('gitInvocations: the shell forms it understands, and the directory each runs in', () => {
   const g = (cmd, cwd = '/w') => gitInvocations(cmd, cwd).map((i) => [i.dir, i.sub])
   assert.deepEqual(g('git status'), [['/w', 'status']])
-  assert.deepEqual(g('cd x && git add -A; git commit -m "a && git push"'), [['/w', 'add'], ['/w', 'commit']])
+  assert.deepEqual(g('cd x && git add -A; git commit -m "a && git push"'), [['/w/x', 'add'], ['/w/x', 'commit']])
+  assert.deepEqual(g('(cd /b && git pull); git add .'), [['/b', 'pull'], ['/w', 'add']])
+  assert.deepEqual(g('echo $(cd -P ../b && git rev-parse HEAD) && git commit'), [['/b', 'rev-parse'], ['/w', 'commit']])
+  assert.deepEqual(g('cd "$D" && git push; cd - ; git push'), [['/w', 'push'], ['/w', 'push']])
   assert.deepEqual(g('git -C /other -c core.x=1 --no-pager log'), [['/other', 'log']])
   assert.deepEqual(g('git -C sub -C deeper pull', '/w'), [['/w/sub/deeper', 'pull']])
   assert.deepEqual(g('echo $(git rev-parse HEAD) && /usr/bin/git fetch'), [['/w', 'rev-parse'], ['/w', 'fetch']])
@@ -946,4 +949,13 @@ test('createClaim: a write cut off half way leaves no claim file to disable the 
   })
   assert.throws(() => createClaim(file, { v: 1 }), /killed/)
   assert.deepEqual(fs.readdirSync(dir), [])
+})
+
+test('guard: `cd B && git commit` claims B, not the checkout the session is in', () => {
+  const w = world()
+  const here = repo()
+  const there = repo()
+  guard(bash(A, `cd ${there} && git commit -m x`, here), w.ctx(A))
+  assert.equal(claimOf(w, there).holder.sessionId, A)
+  assert.equal(claimOf(w, here), null)
 })
