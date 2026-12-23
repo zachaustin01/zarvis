@@ -973,9 +973,11 @@ test('an empty claim file left by older code is claimed afresh, not a way past t
   assert.match(guard(edit(B, path.join(r, 'b.js')), w.ctx(B)).hookSpecificOutput.permissionDecisionReason, /is claimed by/)
 })
 
-test('guard: a `cd` to somewhere the text cannot name stays in this checkout, so the claim still asks', () => {
+// The session holds `here`; `B` is another checkout. Each command may still write `here`, so each must ask.
+test('guard: the starting checkout stays guarded unless a `cd` certainly leaves it', () => {
   const w = world()
   const here = repo()
+  const B_DIR = repo()
   guard(bash(A, 'git add .', here), w.ctx(A))
   const commands = [
     'cd $(git rev-parse --show-toplevel) && git commit -m x',
@@ -986,6 +988,70 @@ test('guard: a `cd` to somewhere the text cannot name stays in this checkout, so
     'cd ${REPO} && git commit -m x',
     'cd - && git commit -m x',
     'git -C "$REPO" commit -m x',
+    'cd B; cd -; git commit',
+    "cd B && cd '$OLDPWD' && git commit",
+    'cd B; cd $REPO; git commit',
+    "cd B && git -C '$REPO' commit",
+    'cd B && git -C /nonexistent commit',
+    'false && cd B; git commit',
+    'true || cd B; git commit',
+    'true || cd B && git commit',
+    'if false; then cd B; fi; git commit',
+    'case x in y) cd B;; esac; git commit',
+    'f() { cd B; }; git commit',
+    '(cd B); git commit',
+    'cd B | cat; git commit',
+    'cd B | git commit',
+    'cd B & git commit',
+    'cd /nonexistent || git commit',
+    'cd B || git commit',
+    'cd ../rep?; git commit',
+    'cat <<EOF\ncd B\nEOF\ngit commit',
+    "cat <<'EOF' > notes\nit's done\nEOF\ngit add . && git commit -m x",
+    '# cd B\ngit commit',
+    "# don't forget\ngit commit",
+    'true # && cd B\ngit commit',
+    'cd B; pushd HERE; git commit',
+    'cd B && pushd HERE && git commit',
+    'cd B\ngit commit',
+    'true && \\\n git commit',
   ]
-  for (const command of commands) assert.match(guard(bash(B, command, here), w.ctx(B))?.hookSpecificOutput.permissionDecisionReason ?? 'no ask', /is claimed by/, command)
+  for (const written of commands) {
+    const command = written.replace(/\bB\b/g, B_DIR).replace(/\bHERE\b/g, here)
+    for (const f of fs.readdirSync(claimsDir(w.home))) if (f !== `${claimId(here)}.json`) fs.rmSync(path.join(claimsDir(w.home), f))
+    assert.match(guard(bash(B, command, here), w.ctx(B))?.hookSpecificOutput.permissionDecisionReason ?? 'no ask', /is claimed by/, written)
+  }
+})
+
+test('guard: a globbed `cd` or `-C` also guards the checkouts it can match', () => {
+  for (const written of ['cd GLOB; git commit', 'cd GLOB && git commit', 'git -C GLOB commit']) {
+    const w = world()
+    const here = repo()
+    const there = repo()
+    guard(bash(A, 'git add .', there), w.ctx(A))
+    const command = written.replace('GLOB', `${there.slice(0, -1)}?`)
+    assert.match(guard(bash(B, command, here), w.ctx(B))?.hookSpecificOutput.permissionDecisionReason ?? 'no ask', /is claimed by/, written)
+  }
+})
+
+test('guard: a certain `cd` or `-C` claims the other checkout only', () => {
+  const commands = [
+    'cd B && git commit -m x',
+    'cd B && git add . && git commit -m x',
+    'cd B &&\n  git commit -m x',
+    'cd B \\\n  && git commit -m x',
+    'cd B && git commit -m x 2>&1',
+    'cd B && git commit -m "$(cat <<\'EOF\'\nit\'s done; cd -\nEOF\n)"',
+    'cd B && git commit -m x # then push',
+    'git -C B commit -m x',
+    'git status; git -C B commit -m x',
+  ]
+  for (const written of commands) {
+    const w = world()
+    const here = repo()
+    const there = repo()
+    guard(bash(A, written.replace(/\bB\b/g, there), here), w.ctx(A))
+    assert.equal(claimOf(w, there)?.holder.sessionId, A, written)
+    assert.equal(claimOf(w, here), null, written)
+  }
 })
