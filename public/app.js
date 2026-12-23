@@ -836,6 +836,7 @@ let notifSeeded = false
 let desktopAlerts = false
 let notifMute = {}
 const browserNotifiedIds = new Set()
+const loadedAt = Date.now() // alerts raised before this page opened are in the drawer, not news
 try { desktopAlerts = localStorage.getItem('zarvis.desktopAlerts') === '1' } catch { /* storage blocked */ }
 try { notifMute = JSON.parse(localStorage.getItem('zarvis.notifMute') || '{}') || {} } catch { notifMute = {} }
 
@@ -1013,7 +1014,7 @@ async function setNotifDrawer(open) {
 function fireBrowserNotifications(items) {
   if (!desktopAlerts || !('Notification' in window) || Notification.permission !== 'granted') return
   for (const n of items || []) {
-    if (n.read || notifMute[n.kind] || browserNotifiedIds.has(n.id)) continue
+    if (n.read || n.at < loadedAt || notifMute[n.kind] || browserNotifiedIds.has(n.id)) continue
     browserNotifiedIds.add(n.id)
     try {
       const bn = new Notification(n.title, {

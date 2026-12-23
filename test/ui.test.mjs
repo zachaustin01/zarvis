@@ -5,7 +5,8 @@ import { boot } from './helpers/dom.mjs'
 const session = (sessionId, over = {}) => ({ sessionId, name: sessionId, title: sessionId, project: 'p', branch: 'b', role: 'worker', state: 'working', since: Date.now(), link: 'x', ...over })
 
 const tree = { interface: [], managers: [], orphans: [], unclassified: [], archived: [] }
-const app = await boot({ routes: { '/api/tree': tree } })
+const alerts = { notifications: [], unreadCount: 0 }
+const app = await boot({ routes: { '/api/tree': tree, '/api/notifications': alerts }, storage: { 'zarvis.desktopAlerts': '1' } })
 
 test('keys that act on the selected session do nothing in Schedule and Costs, which show no session', async () => {
   await app.push({ queue: [session('one')] })
@@ -80,4 +81,12 @@ test('a two-key chord is armed only while its hint shows', async () => {
   app.el('#sched').hidden = true
   await app.key('s')
   assert.equal(app.el('#sched').hidden, false, 's is the Schedule view again, not the sub-agents filter')
+})
+
+test('desktop notifications fire for alerts raised since the page opened, not for every old unread one', async () => {
+  const alert = (id, at) => ({ id, at, kind: 'blocked', title: id, read: false, dedupeKey: id })
+  await app.push({ newestNotificationId: 'old' })
+  alerts.notifications = [alert('new', Date.now() + 1000), alert('old', Date.now() - 60000)]
+  await app.push({ newestNotificationId: 'new' })
+  assert.deepEqual(app.notices, ['new'])
 })
