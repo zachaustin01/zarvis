@@ -1034,6 +1034,48 @@ test('guard: a globbed `cd` or `-C` also guards the checkouts it can match', () 
   }
 })
 
+// The session is in `here`, `B` is free, and `A` is claimed by someone else: each command writes `A`.
+test('guard: git pointed elsewhere, or reached through a symlink, still asks about that checkout', () => {
+  const w = world()
+  const a = repo()
+  const b = repo()
+  const here = repo()
+  fs.symlinkSync(path.join(a, 'src'), path.join(b, 'link'))
+  guard(bash(A, 'git add .', a), w.ctx(A))
+  const commands = [
+    'cd B && git --git-dir=A/.git --work-tree=A commit',
+    'cd B && git --git-dir A/.git --work-tree A commit',
+    'cd B && git --work-tree=A commit',
+    'cd B && GIT_DIR=A/.git GIT_WORK_TREE=A git commit',
+    'cd B && env GIT_INDEX_FILE=A/.git/index git commit',
+    'cd B/link && git commit',
+    'git -C B/link commit',
+  ]
+  for (const written of commands) {
+    const command = written.replace(/\bA\b/g, a).replace(/\bB\b/g, b)
+    assert.match(guard(bash(B, command, here), w.ctx(B))?.hookSpecificOutput.permissionDecisionReason ?? 'no ask', /is claimed by/, written)
+  }
+  // A file not made yet, under the link.
+  assert.match(guard(edit(B, path.join(b, 'link', 'new', 'f.js')), w.ctx(B))?.hookSpecificOutput.permissionDecisionReason ?? 'no ask', /is claimed by/)
+})
+
+test('guard: git pointed elsewhere keeps the starting checkout guarded, and `)#` is not a comment', () => {
+  const w = world()
+  const here = repo()
+  const there = repo()
+  guard(bash(A, 'git add .', here), w.ctx(A))
+  const commands = [
+    'cd B && git --git-dir="$D" commit',
+    'cd B && GIT_DIR=$D git commit',
+    'echo $(date)#tag; git commit',
+    'echo $((1+2))#; git commit',
+  ]
+  for (const written of commands) {
+    const command = written.replace(/\bB\b/g, there)
+    assert.match(guard(bash(B, command, here), w.ctx(B))?.hookSpecificOutput.permissionDecisionReason ?? 'no ask', /is claimed by/, written)
+  }
+})
+
 test('guard: a certain `cd` or `-C` claims the other checkout only', () => {
   const commands = [
     'cd B && git commit -m x',

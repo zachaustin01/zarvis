@@ -40,8 +40,8 @@ until you do `doctor` warns that the installed ones are outdated. Then restart t
   survive state writes; role tags, run records and claim files are written whole; listing pull requests with `gh api`
   is not reported as opening one.
 - **Claims:** `cd B && git …` with a literal, existing `B`, and `git -C B`, claim `B` instead of the current checkout.
-  Any other shape of `cd` keeps the current checkout guarded and also guards the directories the command names, so it can
-  ask when it did not need to. Only `git` written out in the command is seen, not git run by a script or `bash -c`.
+  Any other shape of `cd`, and `--git-dir`, `--work-tree` or a `GIT_*=` prefix, keeps the current checkout guarded and
+  also guards the directories the command names, so it can ask when it did not need to. Only `git` written out in the command is seen, not git run by a script or `bash -c`.
 - **Antigravity:** sessions have their working directory, stay working until fully idle, and report long and
   encoded workspace paths.
 - **Doctor:** will not prune parked or done entries when it cannot read the session records.
