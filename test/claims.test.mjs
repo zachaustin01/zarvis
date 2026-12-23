@@ -972,3 +972,20 @@ test('an empty claim file left by older code is claimed afresh, not a way past t
   assert.equal(claimOf(w, r).holder.sessionId, A)
   assert.match(guard(edit(B, path.join(r, 'b.js')), w.ctx(B)).hookSpecificOutput.permissionDecisionReason, /is claimed by/)
 })
+
+test('guard: a `cd` to somewhere the text cannot name stays in this checkout, so the claim still asks', () => {
+  const w = world()
+  const here = repo()
+  guard(bash(A, 'git add .', here), w.ctx(A))
+  const commands = [
+    'cd $(git rev-parse --show-toplevel) && git commit -m x',
+    'cd `git rev-parse --show-toplevel` && git reset --hard',
+    'cd "$(git rev-parse --show-toplevel)" && git commit -m x',
+    'cd "`git rev-parse --show-toplevel`" && git reset --hard',
+    'cd $REPO && git commit -m x',
+    'cd ${REPO} && git commit -m x',
+    'cd - && git commit -m x',
+    'git -C "$REPO" commit -m x',
+  ]
+  for (const command of commands) assert.match(guard(bash(B, command, here), w.ctx(B))?.hookSpecificOutput.permissionDecisionReason ?? 'no ask', /is claimed by/, command)
+})
