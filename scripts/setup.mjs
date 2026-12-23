@@ -40,7 +40,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { addHooks, hasHooks, removeHooks } from '../lib/hook-config.mjs'
 import { addAntigravityHooks, hasAntigravityHooks, removeAntigravityHooks } from '../lib/antigravity-hook-config.mjs'
-import { dqEscape } from '../lib/shell.mjs'
+import { parseFlags } from '../lib/cli.mjs'
+import { SKILL_NAMES, isRendered, renderSkill, skillSource, CLONE_DIR } from '../lib/skills.mjs'
 import { writeFileKeeping } from '../lib/write-file.mjs'
 import {
   SKILL_MODES, PLUGIN_DIRS_ENV, SENTINEL, pluginPaths, pluginEnvSource, withPluginEnv, withoutPluginEnv,
@@ -52,27 +53,12 @@ import { CLI_PROJECTS } from '../lib/sessions.mjs'
 const HOOK_PATH = fileURLToPath(new URL('../hooks/zarvis-hook.mjs', import.meta.url))
 const ANTIGRAVITY_HOOK_PATH = fileURLToPath(new URL('../hooks/zarvis-antigravity-hook.mjs', import.meta.url))
 
-// The shipped skills are templates: {{ZARVIS_DIR}} becomes the absolute path of this clone at install.
-const ZARVIS_DIR = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '')
-const PLACEHOLDER = '{{ZARVIS_DIR}}'
-// The placeholder sits inside double quotes in the skill's commands, so the path is escaped for that.
-export const render = (template, dir = ZARVIS_DIR) => template.split(PLACEHOLDER).join(dqEscape(dir))
-
-/** Is `text` the template rendered for some clone path? (Then it is ours, even if the clone has moved.) */
-function isRendered(text, template) {
-  const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const [head, ...tail] = template.split(PLACEHOLDER).map(esc)
-  if (!tail.length) return text === template
-  return new RegExp(`^${head}([^\\n]+?)${tail.join('\\1')}$`).test(text)
-}
+export { renderSkill as render }
 
 const ZARVIS_HOME = process.env.ZARVIS_HOME || path.join(os.homedir(), '.zarvis')
 const VERSION = JSON.parse(await fsp.readFile(new URL('../package.json', import.meta.url), 'utf8')).version
 
-const SKILLS = ['zarvis-interface', 'zarvis-manager', 'zarvis-worker'].map((name) => ({
-  name,
-  source: fileURLToPath(new URL(`../skills/${name}/SKILL.md`, import.meta.url)),
-}))
+const SKILLS = SKILL_NAMES.map((name) => ({ name, source: skillSource(CLONE_DIR, name) }))
 
 function parseArgs(argv) {
   const args = {
@@ -89,33 +75,25 @@ function parseArgs(argv) {
     pluginDirExplicit: Boolean(process.env.ZARVIS_PLUGIN_DIR),
     writeEnv: false,
   }
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]
-    // A missing value must stop the run: `--settings --dry-run` would otherwise install for real.
-    const value = () => {
-      const v = argv[++i]
-      if (!v || v.startsWith('--')) throw new Error(`${a} needs a value`)
-      return v
-    }
-    if (a === 'install' || a === 'uninstall') args.mode = a
-    else if (a === '--mode' || a.startsWith('--mode=')) {
-      const v = a === '--mode' ? argv[++i] || '' : a.slice('--mode='.length)
-      if (!SKILL_MODES.includes(v)) throw new Error(`--mode must be ${SKILL_MODES.join(', ')} (got ${v || 'nothing'})`)
-      args.skillMode = v
-    } else if (a === '--plugin-dir') {
-      args.pluginDir = value()
-      args.pluginDirExplicit = true
-    }
-    else if (a === '--write-env') args.writeEnv = true
-    else if (a === '--dry-run') args.dryRun = true
-    else if (a === '--settings') args.settings = value()
-    else if (a === '--skills-dir') args.skillsDir = value()
-    else if (a === '--antigravity-hooks') args.antigravityHooks = value()
-    else if (a === '--antigravity-skills-dir') args.antigravitySkillsDir = value()
-    else if (a === '--claude-only') args.claudeOnly = true
-    else if (a === '--antigravity-only') args.antigravityOnly = true
-    else throw new Error(`unknown argument: ${a}`)
+  const unknown = (a) => new Error(`unknown argument: ${a}`)
+  const { opts, args: words } = parseFlags(argv, {
+    values: ['mode', 'plugin-dir', 'settings', 'skills-dir', 'antigravity-hooks', 'antigravity-skills-dir'],
+    flags: ['write-env', 'dry-run', 'claude-only', 'antigravity-only'],
+    missing: { mode: `--mode must be ${SKILL_MODES.join(', ')} (got nothing)` },
+    unknown,
+  })
+  for (const word of words) {
+    if (word !== 'install' && word !== 'uninstall') throw unknown(word)
+    args.mode = word
   }
+  const { mode: skillMode, ...rest } = opts
+  if (skillMode !== undefined) {
+    if (!SKILL_MODES.includes(skillMode)) throw new Error(`--mode must be ${SKILL_MODES.join(', ')} (got ${skillMode || 'nothing'})`)
+    args.skillMode = skillMode
+  }
+  for (const [key, value] of Object.entries(rest)) if (value === '') throw new Error(`--${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)} needs a value`)
+  Object.assign(args, rest)
+  args.pluginDirExplicit ||= Boolean(rest.pluginDir)
 
   if (args.claudeOnly && args.antigravityOnly) throw new Error('--claude-only and --antigravity-only cannot be combined')
 
@@ -175,7 +153,7 @@ async function writeConfigFile(file, data, existed) {
   await fsp.mkdir(path.dirname(file), { recursive: true })
   let backup = ''
   if (existed) {
-    backup = `${file}.zarvis-backup-${new Date().toISOString().replace(/[:.]/g, '-')}`
+    backup = `${file}.zarvis-backup-${stamp()}`
     await fsp.copyFile(file, backup)
   }
   await writeFileKeeping(file, `${JSON.stringify(data, null, 2)}\n`)
@@ -184,9 +162,6 @@ async function writeConfigFile(file, data, existed) {
 
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-')
 
-/**
- * What to do about an installed skill file: { name, dest, action: 'write' | 'remove' | 'none', backup }.
- */
 /** The `name:` in a SKILL.md's frontmatter, or ''. */
 const frontmatterName = (text) => /^---\r?\n(?:[^\n]*\n)*?name:\s*["']?([^"'\n]+?)["']?\s*\r?\n/.exec(text || '')?.[1] || ''
 
@@ -202,6 +177,10 @@ async function zarvisLinkTarget(dir, name) {
   return frontmatterName(text) === name ? target : null
 }
 
+/**
+ * What to do about one installed skill file: { name, dir, dest, action: 'write' | 'remove' | 'none', backup },
+ * plus `shipped` (the text to write) and `link` (a symlinked folder of ours to replace).
+ */
 async function planSkill(mode, skillsDir, { name, source }, { adoptLinks = false } = {}) {
   const dir = path.join(skillsDir, name)
   const dest = path.join(dir, 'SKILL.md')
@@ -209,7 +188,7 @@ async function planSkill(mode, skillsDir, { name, source }, { adoptLinks = false
   if (dirSt?.isSymbolicLink() && adoptLinks) {
     const link = await zarvisLinkTarget(dir, name)
     if (!link) throw new Error(`${dir} is a symlink to something other than Zarvis's ${name} skill; move it aside by hand, nothing was changed`)
-    const shipped = render(await fsp.readFile(source, 'utf8'))
+    const shipped = renderSkill(await fsp.readFile(source, 'utf8'))
     return { name, dir, dest, action: mode === 'install' ? 'write' : 'remove', shipped, backup: false, link }
   }
   for (const p of [dir, dest]) {
@@ -220,7 +199,7 @@ async function planSkill(mode, skillsDir, { name, source }, { adoptLinks = false
   }
   const current = await fsp.readFile(dest, 'utf8').catch((err) => (err.code === 'ENOENT' ? null : Promise.reject(err)))
   const template = await fsp.readFile(source, 'utf8')
-  const shipped = render(template)
+  const shipped = renderSkill(template)
   const ours = current !== null && isRendered(current, template)
   if (mode === 'install') {
     if (current === shipped) return { name, dir, dest, action: 'none', backup: false }
