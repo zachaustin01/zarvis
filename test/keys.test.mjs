@@ -151,9 +151,9 @@ test('ticker: static latest event, a list that opens from the label with an unre
 })
 
 test('the interface keeps a queue row when it has no signal: wired in the server, dimmed in the UI', async () => {
-  const [server, lookup, app] = await Promise.all([read('server.mjs'), read('lib/lookup.mjs'), read('public/app.js')])
+  const [server, tree, lookup, app] = await Promise.all([read('server.mjs'), read('lib/tree.mjs'), read('lib/lookup.mjs'), read('public/app.js')])
   assert.match(lookup, /pinnedRows\(nodes, records, built/)
-  assert.match(server, /collectRows\(/)
+  assert.match(tree, /collectRows\(/)
   assert.doesNotMatch(server, /if \(!markers\.length && !working\.length\) return \[\]/) // no early return that drops it
   assert.match(app, /r\.state === 'unknown' \? ' ns' : ''/)
 })
@@ -241,7 +241,7 @@ test('text colours stay WCAG AA (4.5:1) against the panel background', async () 
 })
 
 test('context gauge: attached server-side (path never sent), shown on rows, tree rows and the interface ring, documented', async () => {
-  const [app, server, queue, readme, css] = await Promise.all([read('public/app.js'), read('server.mjs'), read('lib/queue.mjs'), read('README.md'), read('public/app.css')])
+  const [app, server, queue, readme, css] = await Promise.all([read('public/app.js'), read('lib/tree.mjs'), read('lib/queue.mjs'), read('README.md'), read('public/app.css')])
   assert.match(server, /contextOf\(file, win\)/)
   assert.match(server, /rows\.map\(async \(\{ transcript, \.\.\.r \}\)/) // the transcript path is dropped from the row
   assert.match(server, /ctx: row\?\.ctx \?\? null/)
@@ -322,7 +322,7 @@ test('update app: a banner and a dialog (palette command), version from the serv
 })
 
 test('session links: chips on queue and tree cards re-check the URL, open in a new tab and never trigger the row', async () => {
-  const [app, css, server, hook] = await Promise.all([read('public/app.js'), read('public/app.css'), read('server.mjs'), read('hooks/zarvis-hook.mjs')])
+  const [app, css, server, hook] = await Promise.all([read('public/app.js'), read('public/app.css'), read('lib/tree.mjs'), read('hooks/zarvis-hook.mjs')])
   assert.match(app, /safeUrl\(l\?\.url\)/) // the browser re-validates
   assert.match(app, /<a class="lk" href="\$\{esc\(l\.url\)\}" target="_blank" rel="noopener noreferrer"/)
   assert.match(app, /\$\{cmd\}|cmd \+\n    linksHtml\(r\) \+\n    bgList\(r, now\)/) // inside the measured queue row
@@ -331,7 +331,7 @@ test('session links: chips on queue and tree cards re-check the URL, open in a n
   assert.match(app, /class="lk lkf" data-u=/) // a file link is a button, never an href
   assert.match(app, /closest\('\.q'\) && !e\.target\.closest\('\.lk, \.lkm'\)\) openSel/) // nor a double-click open
   assert.doesNotMatch(css.slice(css.indexOf('.lks{')), /animation/) // chips never animate, so a redraw restarts nothing
-  assert.match(server, /links: links\[n\.sessionId\] \|\| \[\]/)
+  assert.match(server, /links: links\[n\.sessionId\] \|\| \[\]/) // tree nodes
   assert.match(server, /links: links\[r\.sessionId\] \|\| \[\]/)
   assert.match(hook, /'links', `\$\{id\}\.json`/) // SessionEnd removes them
 })

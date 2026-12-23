@@ -66,7 +66,7 @@ test('server: /api/tree sets runtime and link on archived parked sessions, and /
   }
 })
 
-test('server.mjs: tick() uses a single readWorldSnapshot() and archivedParked handles antigravity runtime', async () => {
+test('server.mjs: tick() uses a single readWorldSnapshot()', async () => {
   const src = await fsp.readFile(path.join(ROOT, 'server.mjs'), 'utf8')
   const tickMatch = src.match(/async function scan\(\)\s*\{[\s\S]*?\n\}/)
   assert.ok(tickMatch, 'tick() exists')
@@ -76,10 +76,6 @@ test('server.mjs: tick() uses a single readWorldSnapshot() and archivedParked ha
   assert.doesNotMatch(tickBody, /scanDesktopRecords\(/)
   assert.doesNotMatch(tickBody, /readState\(/)
 
-  assert.match(src, /runtime:\s*n\.runtime\s*\|\|\s*'claude'/)
-  assert.match(src, /n\.runtime === 'antigravity'\s*\?\s*`antigravity:\/\/conversation\/\$\{n\.sessionId\}`\s*:\s*deepLinkFor\(n\.desktopSessionId\)/)
-  assert.match(src, /const agyMeta = enrichAgyMeta\(\{ records, roles, sessions: queue, cwds: allCwds \}\)/)
-  assert.match(src, /classify\(\{ records, roles, cwds: allCwds, sessions: queue, agyMeta, projectOf: projectResolver\(projectTags\) \}\)/)
 })
 
 test('server: /api/tree enriches aged-out Antigravity role-only workers with title and antigravity runtime', async () => {

@@ -6,22 +6,22 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readMarkers, hookStatus, WORKING_DIR, ZARVIS_HOME } from './lib/markers.mjs'
-import { classify, childrenOf, foldScheduledRuns, roleMarker, rolePrompt, isNewSessionRole, NO_ROLE } from './lib/roles.mjs'
+import { roleMarker, rolePrompt, isNewSessionRole, NO_ROLE } from './lib/roles.mjs'
 import { readAllTasks } from './lib/tasks.mjs'
 import { readAllLinks, readLinks, openPlan, modeFor } from './lib/links.mjs'
-import { createScmObserver, prSummariesForLinks } from './lib/scm.mjs'
+import { createScmObserver } from './lib/scm.mjs'
 import { readAllReports } from './lib/reports.mjs'
-import { annotateReview, ackEntry } from './lib/review.mjs'
+import { ackEntry } from './lib/review.mjs'
 import { readJobs } from './lib/schedule.mjs'
 import { scheduleView } from './lib/schedule-view.mjs'
-import { renderRoster, visibleInterfaces } from './lib/roster.mjs'
+import { renderRoster } from './lib/roster.mjs'
 import { promptsOf } from './lib/prompts.mjs'
-import { scanDesktopRecords, scanAntigravitySessions, gitBranchOf, findTranscript } from './lib/sessions.mjs'
-import { newSessionLink, deepLinkFor, splitWorktree, projectPathOf, projectNameOf, initiativeOf, pickRecord, DEFAULT_MAX_AGE_MS, DEFAULT_WORKING_MAX_AGE_MS } from './lib/queue.mjs'
+import { scanDesktopRecords, scanAntigravitySessions } from './lib/sessions.mjs'
+import { newSessionLink, DEFAULT_MAX_AGE_MS, DEFAULT_WORKING_MAX_AGE_MS } from './lib/queue.mjs'
 import { readCues, findCue } from './lib/cues.mjs'
 import { buildHandoffPrompt, buildReviewPrompt, buildCuePrompt, resolveHandoffFolder, resolveReviewFolder, resolveCueFolder, prInfoOf } from './lib/handoff.mjs'
-import { collectRows, cwdsOf, enrichAgyMeta, nameFn, withHolderLinks, agyParentProject, projectResolver } from './lib/lookup.mjs'
-import { contextOf, contextWindow, workerWarnTokens, applyWorkerWarn } from './lib/context.mjs'
+import { withHolderLinks } from './lib/lookup.mjs'
+import { buildRows, buildTree, findInTree, handoffTarget, transcriptFor } from './lib/tree.mjs'
 import { appVersion } from './lib/version.mjs'
 import { coalesce } from './lib/coalesce.mjs'
 import { DRY_OPEN, openUrl, openPath, openNewSession, openAntigravitySession } from './lib/open.mjs'
@@ -31,13 +31,13 @@ import { readClaims, claimView } from './lib/claims.mjs'
 import { cachedProbes } from './lib/probes.mjs'
 import { resourceViews, freeNotifications } from './lib/resources.mjs'
 import { readEvents, appendEvent, buildEvent, scmTransitionEvent } from './lib/events.mjs'
-import { visibleRows, lifecycleOf, archivedParked, resumedParks, isWakeReady } from './lib/lifecycle.mjs'
-import { readTags, resolveProject } from './lib/project-tags.mjs'
+import { visibleRows, resumedParks } from './lib/lifecycle.mjs'
+import { readTags } from './lib/project-tags.mjs'
 import { createUsageScanner } from './lib/usage.mjs'
 import { costsReport } from './lib/costs-cli.mjs'
 import { liveDeps } from './lib/roster-cli.mjs'
 import { normalizeRange, normalizeProvider } from './lib/costs.mjs'
-import { inspectWorkspace, cachedWorkspace, invalidateWorkspace, gitSummary, isGitStatusEnabled } from './lib/git-status.mjs'
+import { inspectWorkspace, invalidateWorkspace, isGitStatusEnabled, gitFor, liveBranch } from './lib/git-status.mjs'
 import {
   readNotifications,
   appendNotifications,
@@ -103,172 +103,30 @@ async function readWorldSnapshot() {
   return { markers, working, records, deleted, state }
 }
 
-/** Every hook-signalled session with its lifecycle facts; parked and done ones included. */
-async function allRows(snapshot) {
-  const { markers, working, records, deleted, state } = snapshot ?? (await readWorldSnapshot())
-  const roles = await roleRegistry(state)
-  const { rows } = await collectRows({ markers, working, tasks: await readAllTasks(ZARVIS_HOME), records, deleted, state, roles, projectTags: await readTags(ZARVIS_HOME), maxAgeMs: MAX_AGE_MS, workingMaxAgeMs: WORKING_MAX_AGE_MS })
-  // Approximate context use per row, from the transcript tail (cached by mtime and size). Server-side only:
-  // the file path never reaches the browser, and a session with no usage yet gets no `ctx` at all.
-  const win = contextWindow()
-  const workerWarn = workerWarnTokens(ZARVIS_HOME)
-  const [links, reports] = await Promise.all([readAllLinks(ZARVIS_HOME), readAllReports(ZARVIS_HOME)]) // posted with `npm run link` / `npm run report`; re-validated on read
-  const scmCache = scmObserver.getCache()
-  const now = Date.now()
-  // Ready for review is decided here, once (lib/review.mjs): the queue, roster.md, the roster CLI and notifications read it.
-  const out = await Promise.all(
-    rows.map(async ({ transcript, ...r }) => {
-      const file = transcript || (await transcriptFor(r.sessionId))
-      const rawCtx = await contextOf(file, win)
-      const ctx = r.role === 'worker' ? applyWorkerWarn(rawCtx, workerWarn) : rawCtx
-      const git = r.role !== 'manager' ? gitFor(r.cwd, state) : null
-      const pr = prSummariesForLinks(links[r.sessionId] || [], scmCache)
-      const wakeReady = r.wakeReady || isWakeReady(r.parked, now, pr)
-      const branch = liveBranch(git) || r.branch
-      return { ...r, branch, ...(ctx ? { ctx } : {}), links: links[r.sessionId] || [], pr, wakeReady, report: reports[r.sessionId] || null, ...(git ? { git } : {}) }
-    }),
-  )
-  return annotateReview(out, { roles, acked: state.acked })
-}
-
-const transcriptFiles = new Map() // CLI session id -> transcript path, for rows with no hook-reported path
-async function transcriptFor(sessionId) {
-  if (transcriptFiles.has(sessionId)) return transcriptFiles.get(sessionId)
-  const file = (await findTranscript(sessionId))?.file || ''
-  if (file) {
-    if (transcriptFiles.size > 1000) transcriptFiles.clear()
-    transcriptFiles.set(sessionId, file) // a miss is not cached: the file may appear later
-  }
-  return file
-}
-
-/** The "Needs you" queue: done and parked sessions filtered out (see lifecycle.visibleRows). */
-async function currentQueue(snapshot) {
-  return visibleRows(await allRows(snapshot))
-}
-
-const RECENT_MS = 7 * 24 * 3600 * 1000
-const STATE_RANK = { blocked: 0, waiting_on_child: 1, working: 2, idle: 3 }
-
-/** The role tree: the interface pinned, managers with their workers, then everything unclassified. */
-async function currentTree(snapshot) {
-  const snap = snapshot ?? (await readWorldSnapshot())
-  const { records, state, markers, working } = snap
-  const [queue, roles, links, reports, projectTags] = await Promise.all([
-    allRows(snap),
-    roleRegistry(state),
-    readAllLinks(ZARVIS_HOME),
-    readAllReports(ZARVIS_HOME),
+/** One world (lib/tree.mjs) from the sources, plus what was read with it. */
+async function withLookups(snapshot) {
+  const [tasks, roles, tags, links, reports] = await Promise.all([
+    readAllTasks(ZARVIS_HOME),
+    roleRegistry(snapshot.state),
     readTags(ZARVIS_HOME),
+    readAllLinks(ZARVIS_HOME), // posted with `npm run link` / `npm run report`; re-validated on read
+    readAllReports(ZARVIS_HOME),
   ])
-  const allCwds = { ...cwdsOf(markers), ...cwdsOf(working), ...cwdsOf(queue) }
-  const agyMeta = enrichAgyMeta({ records, roles, sessions: queue, cwds: allCwds })
-  const nodes = classify({ records, roles, cwds: allCwds, sessions: queue, agyMeta, projectOf: projectResolver(projectTags) })
-  const rowOf = new Map(queue.map((r) => [r.sessionId, r]))
-  const projectOf = (n, derived) => {
-    const { project, source } = resolveProject(n.sessionId, { managerId: n.managerId, derived, tags: projectTags })
-    return { project, projectSource: source }
-  }
-  const kids = childrenOf(nodes)
-  const now = Date.now()
-  const recent = new Map(records.map((r) => [r.cliSessionId, Number(r.lastActivityAt) || Number(r.createdAt) || (r.sessionId ? now : 0)]))
-  // Branch for every session, not just ones with a hook signal: the record's, else the checkout's HEAD.
-  const recOf = new Map(records.map((r) => [r.cliSessionId, r]))
-  const branchOf = new Map(
-    await Promise.all([...nodes.values()].map(async (n) => [n.sessionId, recOf.get(n.sessionId)?.branch || (n.cwd ? await gitBranchOf(n.cwd) : '')])),
-  )
-  const scmCache = scmObserver.getCache()
-  const view = (n) => {
-    const row = rowOf.get(n.sessionId)
-    const overlay = state.overlays[n.sessionId]?.name || ''
-    const worktree = row?.worktree || recOf.get(n.sessionId)?.worktreeName || splitWorktree(n.cwd).worktree
-    const git = n.role !== 'manager' ? (row?.git ?? gitFor(n.cwd, state)) : null
-    const branch = liveBranch(git) || row?.branch || branchOf.get(n.sessionId) || ''
-    const pr = prSummariesForLinks(links[n.sessionId] || [], scmCache)
-    return {
-      sessionId: n.sessionId,
-      desktopSessionId: n.desktopSessionId,
-      branch,
-      worktree,
-      initiative: row?.initiative ?? initiativeOf(branch, worktree),
-      runtime: row?.runtime ?? n.runtime ?? (recOf.has(n.sessionId) ? 'claude' : (String(n.cwd || '').includes('antigravity') ? 'antigravity' : 'claude')),
-      link: row?.link ?? (n.runtime === 'antigravity' ? `antigravity://conversation/${n.sessionId}` : deepLinkFor(n.desktopSessionId)),
-      title: n.title,
-      overlay,
-      name: overlay || n.title,
-      role: n.role,
-      suggested: n.suggested,
-      warnings: n.warnings,
-      state: row?.state ?? 'unknown', // no hook signal: never guess
-      lastActivityAt: row?.since || recent.get(n.sessionId) || 0, // the app's last-activity time; shown on "no signal" rows and used to sort
-      kind: row?.kind ?? '',
-      ctx: row?.ctx ?? null,
-      links: links[n.sessionId] || [],
-      pr,
-      report: reports[n.sessionId] || null,
-      readyForReview: Boolean(row?.readyForReview),
-      reviewSummary: row?.reviewSummary || '',
-      acknowledged: Boolean(row?.acknowledged),
-      resultAt: row?.resultAt || 0,
-      tasks: row?.tasks ?? { count: 0, items: [] },
-      blockedChildren: row?.blockedChildren ?? [],
-      task: n.task || '',
-      runAt: n.runAt || 0,
-      ...(git ? { git } : {}),
-      ...projectOf(n, row?.folderProject || agyParentProject({ sessionId: n.sessionId, cwd: n.cwd }, nodes, rowOf) || projectNameOf(n.cwd, recOf.get(n.sessionId)?.originCwd)),
-      ...lifecycleOf(state, n.sessionId, now, nameFn(nodes, state), pr),
-    }
-  }
-  const byState = (a, b) => (STATE_RANK[a.state] ?? 9) - (STATE_RANK[b.state] ?? 9) || (b.lastActivityAt || 0) - (a.lastActivityAt || 0) || a.name.localeCompare(b.name)
-  const all = [...nodes.values()]
-  const managers = all
-    .filter((n) => n.role === 'manager')
-    .map((n) => ({ ...view(n), children: foldScheduledRuns((kids.get(n.sessionId) || []).map(view).sort(byState)) }))
-    .sort(byState)
-  // Anything with a hook signal, plus recent activity, so old sessions don't swamp the bucket.
-  const unclassified = foldScheduledRuns(
-    all
-      .filter((n) => n.role === 'unclassified' && (rowOf.has(n.sessionId) || now - (recent.get(n.sessionId) || 0) < RECENT_MS))
-      .map(view)
-      .sort(byState),
-  )
-  const orphans = foldScheduledRuns(all.filter((n) => n.role === 'worker' && !kids.get(n.managerId)?.includes(n)).map(view).sort(byState))
-  // Parked sessions whose app record is archived: shown only in the Parked view (and the roster), never in the tree or queue.
-  const archived = archivedParked(records, state, roles).map((n) => {
-    const worktree = splitWorktree(n.cwd).worktree
-    const pr = prSummariesForLinks(links[n.sessionId] || [], scmCache)
-    return {
-      ...n,
-      worktree,
-      initiative: initiativeOf(n.branch, worktree),
-      runtime: n.runtime || 'claude',
-      link: n.runtime === 'antigravity' ? `antigravity://conversation/${n.sessionId}` : deepLinkFor(n.desktopSessionId),
-      overlay: state.overlays[n.sessionId]?.name || '',
-      name: state.overlays[n.sessionId]?.name || n.title,
-      suggested: '',
-      warnings: [],
-      state: 'unknown',
-      kind: '',
-      links: links[n.sessionId] || [],
-      pr,
-      report: reports[n.sessionId] || null,
-      blockedChildren: [],
-      ...projectOf(n, projectNameOf(n.cwd, n.originCwd)),
-      ...lifecycleOf(state, n.sessionId, now, nameFn(nodes, state), pr),
-    }
-  })
-  const interfaces = visibleInterfaces(all.filter((n) => n.role === 'interface').map(view))
-  if (interfaces.length <= 1) {
-    for (const i of interfaces) i.warnings = i.warnings.filter((w) => w !== 'more than one interface session')
-  }
-  return { interface: interfaces, managers, orphans, unclassified, archived }
+  return { ...snapshot, tasks, roles, tags, links, reports, scmCache: scmObserver.getCache() }
+}
+
+const ROW_LIMITS = { home: ZARVIS_HOME, maxAgeMs: MAX_AGE_MS, workingMaxAgeMs: WORKING_MAX_AGE_MS }
+async function allRows(snapshot) {
+  return buildRows(await withLookups(snapshot ?? (await readWorldSnapshot())), ROW_LIMITS)
+}
+
+/** The role tree (lib/tree.mjs buildTree) from a fresh read. */
+async function currentTree(snapshot) {
+  const world = await withLookups(snapshot ?? (await readWorldSnapshot()))
+  return buildTree(world, await buildRows(world, ROW_LIMITS))
 }
 
 // --- git workspace telemetry: cached read-only probes refreshed asynchronously off the 1s tick() loop ---
-const gitFor = (cwd, state) => (cwd && isGitStatusEnabled(state) ? gitSummary(cachedWorkspace(cwd)) : null)
-/** The branch the checkout is on now, from live git telemetry; '' when unknown or detached. Wins over the
- * branch recorded when the session started (desktop record or first transcript line), which goes stale. */
-const liveBranch = (git) => (git?.branch && !git.branch.startsWith('detached@') ? git.branch : '')
 const claimLastWrite = new Map() // root -> lastWrite seen, to invalidate cached git status when a claim advances
 
 async function refreshGitTelemetry() {
@@ -390,55 +248,11 @@ const writeRoster = coalesce(async () => {
   lastRoster = text
 })
 
-/** A tree node by CLI session id, for opening sessions that have no queue row. */
-async function findInTree(sessionId) {
-  const t = await currentTree()
-  const flat = [...t.interface, ...t.managers.flatMap((m) => [m, ...m.children]), ...t.orphans, ...t.unclassified, ...t.archived]
-  // Earlier runs of a scheduled task are folded into its newest run's card, not listed on their own.
-  return flat.find((n) => n.sessionId === sessionId) || flat.flatMap((n) => n.earlierRuns || []).find((n) => n.sessionId === sessionId)
-}
-
 /** Resolve full server-side metadata for a session id (for handoff, review, or cue launch). */
 async function resolveHandoffTarget(sessionId) {
   if (!sessionId || typeof sessionId !== 'string') return null
-  const snap = await readWorldSnapshot()
-  const [rows, roles, links, projectTags] = await Promise.all([
-    allRows(snap),
-    roleRegistry(snap.state),
-    readAllLinks(ZARVIS_HOME),
-    readTags(ZARVIS_HOME),
-  ])
-  const allCwds = { ...cwdsOf(snap.markers), ...cwdsOf(snap.working), ...cwdsOf(rows) }
-  const agyMeta = enrichAgyMeta({ records: snap.records, roles, sessions: rows, cwds: allCwds })
-  const nodes = classify({ records: snap.records, roles, cwds: allCwds, sessions: rows, agyMeta, projectOf: projectResolver(projectTags) })
-  const row = rows.find((r) => r.sessionId === sessionId)
-  const node = nodes.get(sessionId)
-  const archived = archivedParked(snap.records, snap.state, roles).find((n) => n.sessionId === sessionId)
-  if (!row && !node && !archived) return null
-
-  const rec = pickRecord(snap.records, sessionId)
-  const cwd = row?.cwd || node?.cwd || archived?.cwd || ''
-  const originCwd = rec?.originCwd || archived?.originCwd || ''
-  const folder = row?.folder || projectPathOf(cwd, originCwd)
-  const branch = row?.branch || rec?.branch || archived?.branch || (cwd ? await gitBranchOf(cwd) : '')
-  const worktree = row?.worktree || rec?.worktreeName || splitWorktree(cwd).worktree
-  const role = row?.role || node?.role || archived?.role || ''
-  const managerId = node?.managerId || ''
-  const derivedProject = row?.folderProject || projectNameOf(cwd, originCwd)
-  const { project } = resolveProject(sessionId, { managerId, derived: derivedProject, tags: projectTags })
-  return {
-    sessionId,
-    role,
-    managerId,
-    cwd,
-    folder,
-    branch,
-    worktree,
-    project: row?.project || project || derivedProject || 'unknown',
-    initiative: row?.initiative ?? initiativeOf(branch, worktree),
-    links: row?.links || links[sessionId] || [],
-    parked: row?.parked || snap.state.parked[sessionId] || null,
-  }
+  const world = await withLookups(await readWorldSnapshot())
+  return handoffTarget(world, await buildRows(world, ROW_LIMITS), sessionId)
 }
 
 // --- costs: computed on demand from the transcripts, never in the 1s push loop. One scanner keeps a per-file cache
@@ -597,7 +411,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/open') {
       const { sessionId, keystrokes: clientKeystrokes } = await readJson(req)
       // The link is rebuilt server-side from the queue; the client never supplies a URL.
-      const row = (await allRows()).find((r) => r.sessionId === sessionId) || (await findInTree(sessionId))
+      const row = (await allRows()).find((r) => r.sessionId === sessionId) || findInTree(await currentTree(), sessionId)
       if (!row) return send(res, 404, { error: 'not in queue' })
       if (!row.link) return send(res, 409, { error: 'terminal session: no desktop app session to open' })
       const isAgy = row.runtime === 'antigravity'
