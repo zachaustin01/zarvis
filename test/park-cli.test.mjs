@@ -560,3 +560,13 @@ test('a corrupt state file is an error, not "nothing parked"', async () => {
   assert.deepEqual(r.out, [])
   assert.match(r.err[0], /^park: .*not valid JSON/)
 })
+
+test('a flag where a value belongs is a missing value, so --reason --dry-run parks nothing', async () => {
+  const h = await harness()
+  const r = await h.run(['park', id(W), '--by', id(MGR), '--reason', '--dry-run'])
+  assert.equal(r.code, 1)
+  assert.match(r.err[0], /--reason needs a value/)
+  assert.deepEqual((await readState(h.stateFile)).parked, {})
+  assert.equal(parseArgs(['park', 'x', '--note', '--force was used']).note, '--force was used', 'free text may start with dashes')
+  assert.equal(parseArgs(['park', 'x', '--note=--force']).note, '--force')
+})
