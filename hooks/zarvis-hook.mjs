@@ -61,7 +61,9 @@ import {
   runAutoLinks,
   summaryLine,
   writeMarker,
+  endTurn,
 } from '../lib/hook-common.mjs'
+import { questionMarker, stateMarker } from '../lib/markers.mjs'
 import { isSafeId, readJson, readTail, zarvisHome } from '../lib/files.mjs'
 
 /** One-line summary of a tool_use input. */
@@ -235,19 +237,17 @@ export function isAutomatedPrompt(payload) {
   return AUTOMATED_PROMPT.test(stripLeadingSystemReminders(typeof payload?.prompt === 'string' ? payload.prompt : ''))
 }
 
-/** The blocked marker for a session whose turn ended waiting on the user's answer. Exported for tests. */
-export function buildQuestionMarker(payload, q, now = Date.now()) {
+/** Who a marker is about, as a Claude Code payload says it. */
+function sessionOf(payload) {
   return {
     sessionId: payload.session_id,
-    kind: 'question',
-    at: now,
     cwd: typeof payload.cwd === 'string' ? payload.cwd : '',
-    message: 'Waiting for your answer',
-    tool: '',
-    command: q.ask,
     transcriptPath: typeof payload.transcript_path === 'string' ? payload.transcript_path : '',
   }
 }
+
+/** The blocked marker for a session whose turn ended waiting on the user's answer. Exported for tests. */
+export const buildQuestionMarker = (payload, q, now = Date.now()) => questionMarker(sessionOf(payload), { ask: q.ask }, now)
 
 /** Whether this PostToolUse payload is the tool call the blocked marker was waiting on. */
 function ranBlockedCall(blocked, payload) {
@@ -275,13 +275,11 @@ export async function buildMarker(payload, now = Date.now()) {
     tool = /use (\S+)/.exec(payload.message)?.[1] || ''
   }
   return {
-    sessionId: payload.session_id,
+    ...sessionOf(payload),
     at: now,
-    cwd: typeof payload.cwd === 'string' ? payload.cwd : '',
     message: typeof payload.message === 'string' ? payload.message.slice(0, 2000) : '',
     tool,
     command,
-    transcriptPath: typeof payload.transcript_path === 'string' ? payload.transcript_path : '',
     ...(agentId ? { agentId, agentType: typeof payload.agent_type === 'string' ? payload.agent_type.slice(0, 100) : '' } : {}),
   }
 }
@@ -301,26 +299,8 @@ export function mergeNotification(prev, next) {
   return { ...next, tool: prev.tool, command: prev.command, ...(prev.agentId ? { agentId: prev.agentId, agentType: prev.agentType || '' } : {}) }
 }
 
-/**
- * The working marker for a payload. `prev` keeps the turn's start time across refreshes, and `promptAt` (when the
- * user last sent a prompt) across every state. `extra` adds fields: the idle marker's recap and last text.
- */
-export function buildWorking(payload, prev, now = Date.now(), state = 'working', extra = {}) {
-  const at = Number(prev?.at)
-  // The clock carries over only while the state does: working -> working keeps the turn start.
-  const keep = Number.isFinite(at) && at > 0 && (prev?.state ?? 'working') === state
-  const promptAt = Number(prev?.promptAt)
-  return {
-    sessionId: payload.session_id,
-    state,
-    at: keep ? at : now,
-    seen: now,
-    cwd: typeof payload.cwd === 'string' ? payload.cwd : '',
-    transcriptPath: typeof payload.transcript_path === 'string' ? payload.transcript_path : '',
-    ...(Number.isFinite(promptAt) && promptAt > 0 ? { promptAt } : {}),
-    ...extra,
-  }
-}
+/** The working (or idle) marker for a payload; see stateMarker. `extra` adds fields: the idle marker's recap and last text. */
+export const buildWorking = (payload, prev, now = Date.now(), state = 'working', extra = {}) => stateMarker(sessionOf(payload), prev, now, state, extra)
 
 /**
  * Which finished result an idle marker holds (lib/review.mjs, acknowledge). Every Stop is a new one, so it gets a new
@@ -478,20 +458,8 @@ async function main() {
         /* transcript missing or unreadable: plain idle */
       }
     }
-    // A turn can end while a background subagent still waits on a prompt: that prompt stands.
-    if (!(await readJson(file))?.agentId) {
-      const q = tail ? askedQuestion(tail) : null
-      if (q) await writeMarker(file, buildQuestionMarker(payload, q))
-      else await clearMarker(file)
-    }
-    if (tail && payload.hook_event_name !== 'SessionStart') {
-      try {
-        const { writeExtractedReport } = await import('../lib/reports.mjs')
-        await writeExtractedReport(home, id, lastAssistantText(tail))
-      } catch {
-        /* report extraction is best effort */
-      }
-    }
+    const q = tail ? askedQuestion(tail) : null
+    await endTurn(home, id, { question: q && buildQuestionMarker(payload, q), lastText: tail ? lastAssistantText(tail) : '' })
     // The card's summary when there is no report (lib/review.mjs). SessionStart reads no transcript: keep what the
     // last Stop found.
     const prevWork = await readJson(workFile)

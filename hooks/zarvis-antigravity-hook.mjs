@@ -31,7 +31,9 @@ import {
   runAutoLinks,
   summaryLine,
   writeMarker,
+  endTurn,
 } from '../lib/hook-common.mjs'
+import { questionMarker, stateMarker } from '../lib/markers.mjs'
 import { mayPublish } from '../lib/forge-commands.mjs'
 import { isSafeId, readHead, readJson, readTail, zarvisHome } from '../lib/files.mjs'
 
@@ -136,70 +138,44 @@ export function lastAssistantTextAntigravity(tailText) {
   return ''
 }
 
-/** Build working marker for Antigravity sessions. */
-export function buildAntigravityWorking(payload, prev, now = Date.now(), state = 'working') {
-  const at = Number(prev?.at)
-  const keep = Number.isFinite(at) && at > 0 && (prev?.state ?? 'working') === state
-  const toolCall = payload.toolCall
-  const tool = toolCall?.name ? String(toolCall.name) : (prev?.tool || '')
-  const command = toolCall ? summarizeAntigravityInput(toolCall.name, toolCall.args) : (prev?.command || '')
-  const cwd = typeof payload.cwd === 'string'
-    ? payload.cwd
-    : (Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] || '' : '')
+function resolveAntigravityCwd(payload) {
+  if (typeof payload?.cwd === 'string' && payload.cwd) return payload.cwd
+  return Array.isArray(payload?.workspacePaths) ? payload.workspacePaths[0] || '' : ''
+}
 
-  const promptAt = Number(prev?.promptAt)
-
+/** Who a marker is about, as an Antigravity payload says it. */
+function sessionOf(payload) {
   return {
     sessionId: payload.conversationId,
     runtime: 'antigravity',
-    state,
-    at: keep ? at : now,
-    seen: now,
-    cwd,
-    tool: tool.slice(0, 100),
-    command: command.slice(0, 2000),
+    cwd: resolveAntigravityCwd(payload),
     transcriptPath: typeof payload.transcriptPath === 'string' ? payload.transcriptPath : '',
-    ...(Number.isFinite(promptAt) && promptAt > 0 ? { promptAt } : {}),
   }
+}
+
+/** The tool and command a marker shows for a payload's tool call. */
+function callOf(toolCall) {
+  return {
+    tool: toolCall?.name ? String(toolCall.name).slice(0, 100) : '',
+    command: toolCall ? summarizeAntigravityInput(toolCall.name, toolCall.args).slice(0, 2000) : '',
+  }
+}
+
+/** Build the working (or idle) marker. Between tool calls it keeps showing the last one. */
+export function buildAntigravityWorking(payload, prev, now = Date.now(), state = 'working') {
+  const { tool, command } = callOf(payload.toolCall)
+  return stateMarker(sessionOf(payload), prev, now, state, {
+    tool: tool || String(prev?.tool || '').slice(0, 100),
+    command: payload.toolCall ? command : String(prev?.command || '').slice(0, 2000),
+  })
 }
 
 /** Question marker for Antigravity session waiting on user response. */
-export function buildAntigravityQuestionMarker(payload, q, now = Date.now()) {
-  const cwd = typeof payload.cwd === 'string'
-    ? payload.cwd
-    : (Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] || '' : '')
-  return {
-    sessionId: payload.conversationId,
-    runtime: 'antigravity',
-    kind: 'question',
-    at: now,
-    cwd,
-    message: 'Waiting for your answer',
-    tool: q.tool || '',
-    command: q.ask || '',
-    transcriptPath: typeof payload.transcriptPath === 'string' ? payload.transcriptPath : '',
-  }
-}
+export const buildAntigravityQuestionMarker = (payload, q, now = Date.now()) => questionMarker(sessionOf(payload), q, now)
 
 /** Blocked marker for Antigravity session waiting on tool permission. */
 export function buildAntigravityBlockedMarker(payload, reason = 'Antigravity needs permission', now = Date.now()) {
-  const toolCall = payload.toolCall
-  const tool = toolCall?.name ? String(toolCall.name) : ''
-  const command = toolCall ? summarizeAntigravityInput(toolCall.name, toolCall.args) : ''
-  const cwd = typeof payload.cwd === 'string'
-    ? payload.cwd
-    : (Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] || '' : '')
-  return {
-    sessionId: payload.conversationId,
-    runtime: 'antigravity',
-    kind: 'permission',
-    at: now,
-    cwd,
-    message: reason,
-    tool: tool.slice(0, 100),
-    command: command.slice(0, 2000),
-    transcriptPath: typeof payload.transcriptPath === 'string' ? payload.transcriptPath : '',
-  }
+  return { ...sessionOf(payload), kind: 'permission', at: now, message: reason, ...callOf(payload.toolCall) }
 }
 
 const SWARM_ASSIGNMENT_RE =
@@ -270,11 +246,6 @@ async function ensureRoleTag(payload, id, rolesDir) {
     tag = await detectRoleTagFromTranscript(payload.transcriptPath, id)
   }
   await writeRoleTag(rolesDir, id, tag)
-}
-
-function resolveAntigravityCwd(payload) {
-  if (typeof payload?.cwd === 'string' && payload.cwd) return payload.cwd
-  return Array.isArray(payload?.workspacePaths) ? payload.workspacePaths[0] || '' : ''
 }
 
 function buildClaimsPayload(payload) {
@@ -569,25 +540,13 @@ export async function handleHook(mode, payload) {
       }
     }
 
-    if (q) {
-      await writeMarker(file, buildAntigravityQuestionMarker(payload, q))
-    } else {
-      await clearMarker(file)
-    }
+    const lastText = tail ? lastAssistantTextAntigravity(tail) : ''
+    await endTurn(home, id, { question: q && buildAntigravityQuestionMarker(payload, q), lastText })
 
     if (payload.fullyIdle === true) {
       try {
         await (await import('../lib/schedule.mjs')).cleanupSessionSchedules(home, id, { keepDaemon: true })
       } catch { /* best effort */ }
-    }
-
-    if (tail) {
-      try {
-        const { writeExtractedReport } = await import('../lib/reports.mjs')
-        await writeExtractedReport(home, id, lastAssistantTextAntigravity(tail))
-      } catch {
-        /* report extraction is best effort */
-      }
     }
 
     const prev = await readJson(workFile)
@@ -596,10 +555,10 @@ export async function handleHook(mode, payload) {
       // Background commands are still running: the turn is not over.
       await writeMarker(workFile, buildAntigravityWorking(payload, prev, now, 'working'))
     } else {
-      const lastText = tail ? summaryLine(lastAssistantTextAntigravity(tail)) : ''
+      const summary = summaryLine(lastText)
       await writeMarker(workFile, {
         ...buildAntigravityWorking(payload, { promptAt: prev?.promptAt }, now, 'idle'),
-        ...(lastText ? { lastText } : {}),
+        ...(summary ? { lastText: summary } : {}),
         resultAt: now,
       })
     }
