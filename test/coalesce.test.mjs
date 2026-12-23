@@ -7,10 +7,12 @@ test('coalesce never overlaps runs, and a call made during one waits for a run t
   let runs = 0
   let value = 'old'
   const seen = []
+  let release
+  const gate = new Promise((r) => (release = r))
   const call = coalesce(async () => {
     assert.equal(++active, 1)
     const read = value
-    await new Promise((r) => setTimeout(r, 10))
+    await gate
     seen.push(read)
     active--
     runs++
@@ -18,8 +20,9 @@ test('coalesce never overlaps runs, and a call made during one waits for a run t
   const first = call()
   await new Promise((r) => setImmediate(r))
   value = 'new'
-  await Promise.all([call(), call(), call()])
-  await first
+  const later = [call(), call(), call()]
+  release()
+  await Promise.all([first, ...later])
   assert.equal(runs, 2)
   assert.deepEqual(seen, ['old', 'new'])
   await call()
