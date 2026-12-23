@@ -87,6 +87,16 @@ export function laneElsewhere(lanePages, flags, at) {
 }
 
 /**
+ * The [start, end) of a scrolling lane's rows on screen: those at least half inside the lane's `top`..`bottom`.
+ * `boxes[i]` is row i's { top, bottom }, or null for a heading.
+ */
+export function shownRange(boxes, top, bottom) {
+  const seen = boxes.map((b) => Boolean(b) && Math.min(b.bottom, bottom) - Math.max(b.top, top) >= (b.bottom - b.top) / 2)
+  const first = seen.indexOf(true)
+  return first < 0 ? [0, 0] : [first, seen.lastIndexOf(true) + 1]
+}
+
+/**
  * ← / → between lanes. From the row `sel`, the lane `dir` steps away (skipping lanes with nothing on screen), at the
  * same position among the rows shown, or the last one. Returns { id } for a row, { side: true } when ← leaves the
  * first lane (the interface panel takes over), or null when there is nowhere to go. A selection outside every lane
