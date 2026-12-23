@@ -90,3 +90,16 @@ test('desktop notifications fire for alerts raised since the page opened, not fo
   await app.push({ newestNotificationId: 'new' })
   assert.deepEqual(app.notices, ['new'])
 })
+
+test('only a row that needs you and may be overdue is marked to escalate', async () => {
+  await app.key('q')
+  const since = Date.now() - 3600000
+  await app.push({ queue: [
+    session('late', { state: 'blocked', since }),
+    session('parkedone', { state: 'blocked', since, parked: { reason: 'r', parkedAt: 1 } }),
+    session('silent', { state: 'unknown', since }),
+    session('boss', { state: 'blocked', since, role: 'manager' }),
+  ] })
+  const marked = [...app.html('#list').matchAll(/data-id="(\w+)"[^>]*data-esc="1"/g)].map((m) => m[1])
+  assert.deepEqual(marked, ['late'])
+})

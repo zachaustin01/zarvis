@@ -1,5 +1,5 @@
 'use strict'
-import { paginate, clampPage, pageOfIndex, pageFlags, flagElsewhere, wheelFlip, wheelGesture, pageLabel, fitCount, windowAround, ctxGauge, clockText, pushSample, sparkPoints, ifaceRing, loopDelay, IFACE_C, dialDash, waitDial, hookDial, projectGauges, railGauges, reactorCounts, reactorArcs, reactorState, reactorText, TICKER_MAX, TICKER_SLIDE_MS, TICKER_LIST_MAX, fuseVars, glowState, isOverdue, canBeOverdue, attention, tabTitle, faviconState, snapshot, diffEvents, mergeTicker, evTime, evClock, evParts, evImportant, groupByDay, evKindClass, safeUrl, safeDecode } from './fx.js'
+import { paginate, clampPage, pageOfIndex, pageFlags, flagElsewhere, wheelFlip, wheelGesture, pageLabel, fitCount, windowAround, ctxGauge, clockText, pushSample, sparkPoints, ifaceRing, loopDelay, IFACE_C, dialDash, waitDial, hookDial, projectGauges, railGauges, reactorCounts, reactorArcs, reactorState, reactorText, TICKER_MAX, TICKER_SLIDE_MS, TICKER_LIST_MAX, fuseVars, glowState, isOverdue, canBeOverdue, needsYou, attention, tabTitle, faviconState, snapshot, diffEvents, mergeTicker, evTime, evClock, evParts, evImportant, groupByDay, evKindClass, safeUrl, safeDecode } from './fx.js'
 import { buildCommands, search as paletteSearch, keepHighlight, stepHighlight } from './palette.js'
 import { ZOOMS, DEFAULT_ZOOM, zoomOf, stepZoom, trackGeom, posPct, slidePct, slideClock, cullTicks, minGap, nextAfter, countdown, isSoon, axisMarks, lanesPerPage, lanePage, NOW_PCT } from './schedule.js'
 import { RANGES as COST_RANGES, DEFAULT_RANGE, rangeOf, stepRange, usd, tok, mixSegments, dayBars, dayLabel, share, stepIndex, modelLabel, PROVIDERS as COST_PROVIDERS, DEFAULT_PROVIDER, providerOfChoice, pricingAttribution } from './costs.js'
@@ -7,6 +7,8 @@ import { nextView, hideParked, hideDone, ROLE_FILTERS, toggleRole, resolveRole, 
 import { LANES, splitLanes, parseLanes, lanesActive, laneSlices, followLanes, turnLane, laneElsewhere, hopLane, shownRange } from './lanes.js'
 const $ = (s) => document.querySelector(s)
 const OVERDUE_MS = 5 * 60 * 1000
+/** A row whose wait fuses and turns red once overdue: it needs you and is allowed to be overdue. */
+const escalates = (r) => needsYou(r) && canBeOverdue(r)
 let queue = []
 let mgrCosts = new Map() // manager session id -> { cost, own, workerCost, workers } over 7 days, for the cards' cost chip (costChip)
 let view = 'queue' // 'queue' | 'tree' | 'parked' | 'schedule' | 'costs'
@@ -685,7 +687,7 @@ function rowHtml(r, now) {
   const quiet = r.link && !r.parked && !r.report?.done && !r.reviewSummary && !hasReadyPr(r) && ((working && !r.workingVia) || (idle && !r.tasks?.count))
   const cmd = r.command || r.tool ? `<div class="cmd mono"><span class="tool">${esc(r.kind === 'question' ? 'asks' : r.tool)}</span>${esc(r.command)}</div>` : ''
   return (
-    `<div class="q${r.parked ? ' pkd' : ''}${r.state === 'unknown' ? ' ns' : ''}${working || r.state === 'waiting_on_child' ? ' wk' : ''}${idle ? ' wk id' : ''}${quiet ? ' quiet' : ''}${od ? ' od' : ''}${r.sessionId === sel ? ' sel' : ''}${fresh.has(r.sessionId) ? ' arrive' : ''}" data-id="${esc(r.sessionId)}"${nd(r)}${canBeOverdue(r) ? '' : ' data-nood="1"'}>` +
+    `<div class="q${r.parked ? ' pkd' : ''}${r.state === 'unknown' ? ' ns' : ''}${working || r.state === 'waiting_on_child' ? ' wk' : ''}${idle ? ' wk id' : ''}${quiet ? ' quiet' : ''}${od ? ' od' : ''}${r.sessionId === sel ? ' sel' : ''}${fresh.has(r.sessionId) ? ' arrive' : ''}" data-id="${esc(r.sessionId)}"${nd(r)}${escalates(r) ? ' data-esc="1"' : ''}>` +
     `<div class="r1"><span class="ri" title="${esc(r.role || '')}">${ICON[r.role] || ''}</span><span class="role ${esc(r.role || '')}">${esc(r.role || '')}</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${lifeTag(r)}${mgrTag(r)}${nameHtml(r)}${warn(r)}${repTag(r)}${ackTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}<span class="wt num" data-since="${r.since}" title="${esc(`${STATE_LABEL[r.state] || r.state} since ${new Date(r.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`)}">${fmt(now - r.since)}</span></div>` +
     `<div class="prompt">${r.state === 'waiting_on_child' ? esc(r.prompt) + ' · Enter jumps to it' : working ? workingText(r) : idle ? (r.reviewSummary ? esc(r.reviewSummary) + (r.tasks?.count ? ` · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : '') : r.tasks?.count ? `Idle · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : hasReadyPr(r) ? (r.acknowledged ? 'PR ready to merge' : 'PR ready to merge — waiting for your review') : 'Idle — waiting for your next prompt') : esc(r.prompt)}${r.link ? '' : ' <span class="ap">(terminal session: cannot open from here)</span>'}</div>` +
     cmd +
@@ -702,7 +704,7 @@ function rowHtml(r, now) {
 
 /** The wait fuse: a time-driven CSS animation started part-way via a negative delay, so list redraws don't restart it. */
 function fuseHtml(r, now) {
-  if (r.state !== 'blocked' || r.parked || !canBeOverdue(r)) return '' // managers wait by design: no fuse, no escalation
+  if (!escalates(r)) return '' // managers wait by design: no fuse, no escalation
   const f = fuseVars(r.since, now, OVERDUE_MS)
   return `<i class="fuse" style="--p:${f.p};--d:${f.d}"></i>`
 }
@@ -2840,7 +2842,8 @@ setInterval(() => {
   document.querySelectorAll('.wt[data-since]').forEach((el) => {
     const since = Number(el.dataset.since)
     el.textContent = fmt(now - since)
-    el.closest('.q').classList.toggle('od', !el.closest('.q').classList.contains('wk') && !el.closest('.q').dataset.nood && now - since > OVERDUE_MS)
+    const q = el.closest('.q')
+    q.classList.toggle('od', q.dataset.esc === '1' && now - since > OVERDUE_MS)
   })
   updateAmbient(now)
   updateTelemetry(now)
