@@ -29,6 +29,8 @@ until you do `doctor` warns that the installed ones are outdated. Then restart t
 
 ### Fixed
 
+- **Schedules:** in-session schedules whose prompts start the same way are all kept (numbered `name (2)`), instead of
+  each one replacing the one before.
 - **Server:** refuses to be framed; answers 413 to an oversized request; says plainly that the port is in use; never
   runs two scans at once; does not mistake a reused process id for a live holder; answers 400 to a POST body that is not a
   JSON object, or that acts on a session without a string `sessionId`.

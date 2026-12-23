@@ -63,9 +63,10 @@ npm run schedule -- remove "Hourly check"
 ```
 
 Jobs live in `~/.zarvis/schedules.json` (under `ZARVIS_HOME`), at most 40; a name is one line of up to 60 characters
-(re-adding a name replaces it), a note up to 200. `--cron` is standard 5-field cron in your local timezone: lists, ranges,
-steps, month and weekday names, and day-of-month OR day-of-week when both are set. A time that does not exist on a
-spring-forward day is skipped; one that happens twice on a fall-back day runs once; an impossible date (Feb 31) never
+(re-adding a name replaces it), a note up to 200. A hook-registered job whose name is taken by another in-session
+schedule with its own id is numbered (`name (2)`). `--cron` is standard 5-field cron in your local timezone: lists,
+ranges, steps, month and weekday names, and day-of-month OR day-of-week when both are set. A time that does not exist on
+a spring-forward day is skipped; one that happens twice on a fall-back day runs once; an impossible date (Feb 31) never
 runs. `--every` and `--at` are sugar that become cron, so only intervals that divide the hour or day evenly are allowed.
 `--link` takes an http(s) URL (a new tab) or a file path (a button that asks the server to open it, like session links).
 The file is validated on write and on read. Sessions that run on a schedule learn about the CLI after `npm run setup` copies the updated skills.
