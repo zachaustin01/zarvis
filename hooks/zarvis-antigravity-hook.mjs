@@ -19,12 +19,6 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import {
   GUARD_TIMEOUT_MS,
-  getHome,
-  isSafeId,
-  readTail,
-  readHead,
-  readJson,
-  writeAtomic,
   clearMarker,
   readStdinJson,
   stripLeadingSystemReminders,
@@ -36,7 +30,9 @@ import {
   runAutoEvents,
   runAutoLinks,
   summaryLine,
+  writeMarker,
 } from '../lib/hook-common.mjs'
+import { isSafeId, readHead, readJson, readTail, zarvisHome } from '../lib/files.mjs'
 
 /** One-line summary of Antigravity tool arguments. */
 export function summarizeAntigravityInput(name, args) {
@@ -309,7 +305,7 @@ function buildClaimsPayload(payload) {
 }
 
 /** Checkout claims guard for Antigravity run_command, write_file, and edit_file tool calls. */
-async function guardToolCall(payload, home = getHome()) {
+async function guardToolCall(payload, home = zarvisHome()) {
   const claudePayload = buildClaimsPayload(payload)
   if (!claudePayload) return null
   try {
@@ -322,7 +318,7 @@ async function guardToolCall(payload, home = getHome()) {
 }
 
 /** Checkout claims PostToolUse sharer join when user allowed a pending ask in Antigravity. */
-async function guardPostToolCall(payload, home = getHome()) {
+async function guardPostToolCall(payload, home = zarvisHome()) {
   const claudePayload = buildClaimsPayload(payload)
   if (!claudePayload) return
   try {
@@ -382,7 +378,7 @@ async function extractToolResponse(payload) {
 }
 
 /** Auto-events logger for git push / gh pr create in run_command. */
-async function autoEventsAntigravity(payload, home = getHome(), toolResponse = undefined) {
+async function autoEventsAntigravity(payload, home = zarvisHome(), toolResponse = undefined) {
   const id = payload?.conversationId || payload?.session_id
   const toolCall = payload?.toolCall
   if (toolCall?.name !== 'run_command' || !toolCall.args) return
@@ -398,7 +394,7 @@ async function autoEventsAntigravity(payload, home = getHome(), toolResponse = u
 }
 
 /** Auto-links logger for PR/MR URLs, HTML reports, and user-facing Antigravity artifacts. */
-async function autoLinksAntigravity(payload, home = getHome(), toolResponse = undefined) {
+async function autoLinksAntigravity(payload, home = zarvisHome(), toolResponse = undefined) {
   const id = payload?.conversationId || payload?.session_id
   const toolCall = payload?.toolCall
   if (!toolCall?.name || !toolCall.args || typeof toolCall.args !== 'object') return
@@ -412,7 +408,7 @@ async function autoLinksAntigravity(payload, home = getHome(), toolResponse = un
 }
 
 /** Auto-schedules logger for Antigravity `schedule` and `manage_task` `kill` calls. Best-effort, never throws. */
-export async function autoSchedulesAntigravity(payload, home = getHome(), toolResponse = undefined, now = Date.now(), mode = 'pre_tool_use') {
+export async function autoSchedulesAntigravity(payload, home = zarvisHome(), toolResponse = undefined, now = Date.now(), mode = 'pre_tool_use') {
   try {
     const id = payload?.conversationId || payload?.session_id
     const tc = payload?.toolCall
@@ -481,7 +477,7 @@ export async function handleHook(mode, payload) {
   const id = payload?.conversationId || payload?.session_id
   if (!isSafeId(id)) return { decision: "allow" }
 
-  const home = getHome()
+  const home = zarvisHome()
   const dir = path.join(home, 'blocked')
   const workingDir = path.join(home, 'working')
   const rolesDir = path.join(home, 'roles')
@@ -491,7 +487,7 @@ export async function handleHook(mode, payload) {
 
   if (mode === 'session_start') {
     // Initial session life: write an idle marker until first prompt, clear stale auto-schedules
-    await writeAtomic(workFile, buildAntigravityWorking(payload, null, Date.now(), 'idle'))
+    await writeMarker(workFile, buildAntigravityWorking(payload, null, Date.now(), 'idle'))
     try {
       await (await import('../lib/schedule.mjs')).cleanupSessionSchedules(home, id)
     } catch { /* best effort */ }
@@ -511,13 +507,13 @@ export async function handleHook(mode, payload) {
     // First prompt / swarm worker assignment role registration
     await ensureRoleTag(payload, id, rolesDir)
 
-    await writeAtomic(workFile, buildAntigravityWorking(payload, prev, Date.now(), 'working'))
+    await writeMarker(workFile, buildAntigravityWorking(payload, prev, Date.now(), 'working'))
     return {}
   }
 
   if (mode === 'pre_tool_use') {
     let prev = await readJson(workFile)
-    await writeAtomic(workFile, buildAntigravityWorking(payload, prev, Date.now(), 'working'))
+    await writeMarker(workFile, buildAntigravityWorking(payload, prev, Date.now(), 'working'))
 
     // Fallback role registration if transcript only flushed by first tool call
     await ensureRoleTag(payload, id, rolesDir)
@@ -536,7 +532,7 @@ export async function handleHook(mode, payload) {
       const hso = askGuard.hookSpecificOutput
       const decision = hso?.permissionDecision || askGuard.decision || 'ask'
       const reason = hso?.permissionDecisionReason || askGuard.reason || 'Checkout claimed by another session'
-      await writeAtomic(file, buildAntigravityBlockedMarker(payload, reason))
+      await writeMarker(file, buildAntigravityBlockedMarker(payload, reason))
       return { decision, reason }
     }
 
@@ -548,7 +544,7 @@ export async function handleHook(mode, payload) {
   if (mode === 'post_tool_use') {
     await clearMarker(file)
     let prev = await readJson(workFile)
-    await writeAtomic(workFile, buildAntigravityWorking(payload, prev, Date.now(), 'working'))
+    await writeMarker(workFile, buildAntigravityWorking(payload, prev, Date.now(), 'working'))
     await ensureRoleTag(payload, id, rolesDir)
     await guardPostToolCall(payload, home)
     const toolResponse = await extractToolResponse(payload)
@@ -573,7 +569,7 @@ export async function handleHook(mode, payload) {
     }
 
     if (q) {
-      await writeAtomic(file, buildAntigravityQuestionMarker(payload, q))
+      await writeMarker(file, buildAntigravityQuestionMarker(payload, q))
     } else {
       await clearMarker(file)
     }
@@ -597,10 +593,10 @@ export async function handleHook(mode, payload) {
     const now = Date.now()
     if (payload.fullyIdle === false) {
       // Background commands are still running: the turn is not over.
-      await writeAtomic(workFile, buildAntigravityWorking(payload, prev, now, 'working'))
+      await writeMarker(workFile, buildAntigravityWorking(payload, prev, now, 'working'))
     } else {
       const lastText = tail ? summaryLine(lastAssistantTextAntigravity(tail)) : ''
-      await writeAtomic(workFile, {
+      await writeMarker(workFile, {
         ...buildAntigravityWorking(payload, { promptAt: prev?.promptAt }, now, 'idle'),
         ...(lastText ? { lastText } : {}),
         resultAt: now,

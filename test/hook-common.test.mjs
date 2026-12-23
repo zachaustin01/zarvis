@@ -6,12 +6,7 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import {
   GUARD_TIMEOUT_MS,
-  getHome,
-  isSafeId,
-  readTail,
-  readHead,
-  readJson,
-  writeAtomic,
+  writeMarker,
   clearMarker,
   readStdinJson,
   stripLeadingSystemReminders,
@@ -22,6 +17,7 @@ import {
   runAutoEvents,
   runAutoLinks,
 } from '../lib/hook-common.mjs'
+import { isSafeId, readHead, readJson, readTail, zarvisHome } from '../lib/files.mjs'
 
 const ID = 'f6cce3a1-cd4c-4de5-bb8d-e7375ea36a85'
 const PARENT = 'a1b2c3d4-0000-4000-8000-123456789abc'
@@ -35,23 +31,23 @@ test('GUARD_TIMEOUT_MS and isSafeId enforce safety invariants', () => {
   assert.equal(isSafeId(null), false)
 })
 
-test('getHome respects ZARVIS_HOME dynamically', () => {
+test('zarvisHome respects ZARVIS_HOME dynamically', () => {
   const prev = process.env.ZARVIS_HOME
   try {
     process.env.ZARVIS_HOME = '/tmp/zarvis-custom-home'
-    assert.equal(getHome(), '/tmp/zarvis-custom-home')
+    assert.equal(zarvisHome(), '/tmp/zarvis-custom-home')
   } finally {
     if (prev === undefined) delete process.env.ZARVIS_HOME
     else process.env.ZARVIS_HOME = prev
   }
 })
 
-test('writeAtomic, readJson, and clearMarker manage marker files safely', async () => {
+test('writeMarker, readJson, and clearMarker manage marker files safely', async () => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-hc-'))
   const file = path.join(dir, 'nested', `${ID}.json`)
 
   assert.equal(await readJson(file), null)
-  await writeAtomic(file, { sessionId: ID, at: 123 })
+  await writeMarker(file, { sessionId: ID, at: 123 })
   assert.deepEqual(await readJson(file), { sessionId: ID, at: 123 })
 
   await fsp.writeFile(file, '{malformed', 'utf8')

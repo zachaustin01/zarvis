@@ -44,11 +44,6 @@
 import path from 'node:path'
 import {
   GUARD_TIMEOUT_MS,
-  getHome,
-  isSafeId,
-  readTail,
-  readJson,
-  writeAtomic,
   clearMarker,
   readStdinJson,
   stripLeadingSystemReminders,
@@ -65,7 +60,9 @@ import {
   runAutoEvents,
   runAutoLinks,
   summaryLine,
+  writeMarker,
 } from '../lib/hook-common.mjs'
+import { isSafeId, readJson, readTail, zarvisHome } from '../lib/files.mjs'
 
 /** One-line summary of a tool_use input. */
 export function summarizeInput(name, input) {
@@ -422,7 +419,7 @@ async function main() {
   if (!payload) return
   const id = payload?.session_id
   if (!isSafeId(id)) return
-  const home = getHome()
+  const home = zarvisHome()
   const file = path.join(home, 'blocked', `${id}.json`)
   const workFile = path.join(home, 'working', `${id}.json`)
   const rolesDir = path.join(home, 'roles')
@@ -438,7 +435,7 @@ async function main() {
   if (mode === 'set') {
     const next = await buildMarker(payload)
     const prev = await readJson(file)
-    await writeAtomic(file, payload.hook_event_name === 'Notification' ? mergeNotification(prev, next) : next)
+    await writeMarker(file, payload.hook_event_name === 'Notification' ? mergeNotification(prev, next) : next)
   } else if (mode === 'agentstop') {
     // A subagent finished: if its own prompt is the pending one, that prompt is gone.
     if (agentId && (await readJson(file))?.agentId === agentId) await clearMarker(file)
@@ -451,7 +448,7 @@ async function main() {
     const idle = await readJson(workFile)
     const keep = payload.reason !== 'clear' && !agentId && idle?.state === 'idle' && (await isWorker(home, id))
     // `ended` keeps the roster honest: listed, but its process is gone. The next hook event writes a fresh marker.
-    if (keep) await writeAtomic(workFile, { ...idle, ended: true })
+    if (keep) await writeMarker(workFile, { ...idle, ended: true })
     await Promise.all([
       clearMarker(file),
       keep ? null : clearMarker(workFile),
@@ -484,7 +481,7 @@ async function main() {
     // A turn can end while a background subagent still waits on a prompt: that prompt stands.
     if (!(await readJson(file))?.agentId) {
       const q = tail ? askedQuestion(tail) : null
-      if (q) await writeAtomic(file, buildQuestionMarker(payload, q))
+      if (q) await writeMarker(file, buildQuestionMarker(payload, q))
       else await clearMarker(file)
     }
     if (tail && payload.hook_event_name !== 'SessionStart') {
@@ -501,7 +498,7 @@ async function main() {
     const summary = tail ? turnSummary(tail) : prevWork?.state === 'idle' ? { recap: prevWork.recap || '', lastText: prevWork.lastText || '' } : {}
     const extra = Object.fromEntries(Object.entries(summary).filter(([, v]) => v))
     Object.assign(extra, resultStamp(payload, prevWork))
-    await writeAtomic(workFile, buildWorking(payload, prevWork ? { promptAt: prevWork.promptAt } : null, Date.now(), 'idle', extra))
+    await writeMarker(workFile, buildWorking(payload, prevWork ? { promptAt: prevWork.promptAt } : null, Date.now(), 'idle', extra))
     await backgroundTasks('idle', payload, home)
     if (payload.hook_event_name !== 'SessionStart') await checkWorkerContextWarn({ sessionId: id, transcriptPath: payload.transcript_path, home })
   } else if (mode === 'start' || mode === 'resume' || mode === 'work') {
@@ -531,7 +528,7 @@ async function main() {
     const blocked = await readJson(file)
     const sameAgent = (blocked?.agentId || '') === agentId
     if (mode === 'work' ? sameAgent && ranBlockedCall(blocked, payload) : mode === 'start' || !blocked || sameAgent) await clearMarker(file)
-    await writeAtomic(workFile, buildWorking(payload, prev))
+    await writeMarker(workFile, buildWorking(payload, prev))
     if (mode === 'work') {
       await runAutoEvents(payload, home)
       await runAutoLinks(payload, home)
@@ -553,7 +550,7 @@ export async function isWorker(home, id) {
 }
 
 /** Auto-schedules logger for Claude Code `CronCreate` / `CronDelete` calls. Best-effort, never throws. */
-export async function autoSchedulesClaude(payload, home = getHome()) {
+export async function autoSchedulesClaude(payload, home = zarvisHome()) {
   try {
     const tool = payload?.tool_name
     if (tool !== 'CronCreate' && tool !== 'CronDelete') return
