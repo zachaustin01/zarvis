@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { findAntigravityTitleSync, readAntigravityCwdsSync, MISS_TTL_MS } from '../lib/sessions.mjs'
+import { findAntigravityTitleSync, readAntigravityCwdsSync, readAntigravityRootCascadeId, readAntigravitySessionModel, MISS_TTL_MS } from '../lib/sessions.mjs'
 import { tmpDir } from './helpers/tmp.mjs'
 
 const ID = '44444444-4444-4444-8444-444444444444'
@@ -58,6 +58,36 @@ test('Antigravity summary store: read from ANTIGRAVITY_HOME, long and percent-en
     await fsp.writeFile(path.join(dir, 'agyhub_summaries_proto.pb'), Buffer.concat([Buffer.from(`${id}:`), Buffer.from([(uri.length & 0x7f) | 0x80, uri.length >> 7]), uri]))
     assert.equal(readAntigravityCwdsSync().get(id), `/work/My Projects/${'deep/'.repeat(30)}repo`)
   } finally {
+    if (prior === undefined) delete process.env.ANTIGRAVITY_HOME
+    else process.env.ANTIGRAVITY_HOME = prior
+  }
+})
+
+test('Antigravity model and root: rows that land in the -wal file are seen, though the .db itself is untouched', async (t) => {
+  const sqlite = await import('node:sqlite').catch(() => null)
+  if (!sqlite) return t.skip('node:sqlite unavailable')
+  const dir = tmpDir('zarvis-agywal-')
+  const prior = process.env.ANTIGRAVITY_HOME
+  process.env.ANTIGRAVITY_HOME = dir
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const id = '77777777-7777-4777-8777-777777777777'
+  const root = '88888888-8888-4888-8888-888888888888'
+  const file = path.join(dir, 'conversations', `${id}.db`)
+  await fsp.mkdir(path.dirname(file), { recursive: true })
+  const db = new sqlite.DatabaseSync(file)
+  try {
+    db.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE gen_metadata (idx INTEGER, data BLOB)')
+    assert.equal(readAntigravitySessionModel(id), null)
+    assert.equal(readAntigravityRootCascadeId(id), null)
+    const before = (await fsp.stat(file)).mtimeMs
+    const str = (tag, s) => Buffer.concat([Buffer.from([...tag, s.length]), Buffer.from(s)])
+    db.prepare('INSERT INTO gen_metadata VALUES (0, ?)').run(Buffer.concat([str([0x9a, 0x01], 'gemini-test'), str([0x0a], 'root_cascade_id'), str([0x12], root)]))
+    assert.equal((await fsp.stat(file)).mtimeMs, before, 'the row is only in the -wal file')
+    t.mock.timers.tick(MISS_TTL_MS)
+    assert.equal(readAntigravitySessionModel(id), 'gemini-test')
+    assert.equal(readAntigravityRootCascadeId(id), root)
+  } finally {
+    db.close()
     if (prior === undefined) delete process.env.ANTIGRAVITY_HOME
     else process.env.ANTIGRAVITY_HOME = prior
   }
