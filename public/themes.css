@@ -1,0 +1,98 @@
+/* Themes other than the default. Everything here is scoped to :root[data-theme], so app.css alone draws the HUD.
+   Amber (needs you), red (overdue) and green (live / finished) stay distinct in every theme. */
+.core{display:none}
+
+/* ---------- Palettes: app.css's variables, plus the surfaces it writes out as literals ---------- */
+:root[data-theme=synthwave]{
+  --void:#17092b;--panel:#22103dd9;--edge:#57308a;--cy:#ff71ce;--cyd:#9b4a9f;--am:#ffc857;--rd:#ff5c52;--gr:#4dfbe0;--t1:#f8edff;--t2:#c9abe6;--t3:#a98bc9;
+  --s1:#22103d;--s2:#3b1a63;--s3:#1d0c36;--well:#120723;--bar:#1a0a31ee;--halo:#ff71ce59;--grid:#ff71ce55;--p1:#22103d}
+:root[data-theme=blueprint]{
+  --void:#0f3a6b;--panel:#124379e6;--edge:#4c79b3;--cy:#ffffff;--cyd:#9dbde3;--am:#ffd166;--rd:#ffb8b2;--gr:#9ff0c8;--t1:#f2f8ff;--t2:#d0e1f7;--t3:#b3cdec;
+  --s1:#124379;--s2:#1c5599;--s3:#103d70;--well:#0b2d55;--bar:#0d3460f2;--halo:#ffffff40;--grid:#ffffff14;--p1:#124379}
+:root[data-theme=core]{
+  --void:#070503;--panel:#15100ae6;--edge:#3d2e18;--cy:#ffb327;--cyd:#8a6728;--am:#fff6e6;--rd:#ff5340;--gr:#9fe39a;--t1:#fff6e6;--t2:#c9b698;--t3:#a48f70;
+  --s1:#15100a;--s2:#2b1f0c;--s3:#110c07;--well:#0b0805;--bar:#0e0a06f2;--halo:#ffb32747;--grid:#ffae2b14;--p1:#15100a}
+
+/* ---------- Shared surfaces ---------- */
+:root[data-theme] body{background:var(--void);color:var(--t1)}
+:root[data-theme] .top{background:none}
+:root[data-theme] :is(.tk,.tkp,.notif-drawer,.rail){background:var(--bar)}
+:root[data-theme] :is(.box,.toast,.upd-banner){background:var(--s3)}
+:root[data-theme] .ov{background:color-mix(in srgb,var(--void) 80%,transparent)}
+:root[data-theme] .q{background:var(--s1)}
+:root[data-theme] :is(#side .q,#side .q.ck,#side .rs){border-color:var(--edge);background:var(--s1)}
+:root[data-theme] #side .q.ifr{background:none;border:none}
+:root[data-theme] :is(.q.sel,#side .q.sel,#side .q.ck.sel,.cs-row.sel,.sc-lane.sel){background:var(--s2)}
+:root[data-theme] .q.sel{border-color:var(--cy);box-shadow:0 0 0 1px var(--cy) inset,0 0 14px var(--halo)}
+:root[data-theme] .cs-row.sel{box-shadow:0 0 0 1px var(--cy) inset,0 0 14px var(--halo)}
+:root[data-theme] :is(.cmd,.ifr-cmd,input,textarea,.cs-pick,.nd-prefs){background:var(--well)}
+:root[data-theme] :is(.bg:hover,.bg.open,.rp.has-det:hover,.rp.open,.chip.on,.pk.cur,.pl.cur,.nd-item:hover,.nd-item.unread,.rl-g.on,.lk:hover,.lkm:hover,.sc-zoom button.on,button.sc-own:hover,.tk .lbl b,.sheet kbd,.pl kbd,.cs-bar2){background:var(--s2)}
+:root[data-theme] .tk .lbl b.un{background:var(--cy);color:var(--void)}
+:root[data-theme] .nd-item{border-bottom-color:var(--edge)}
+:root[data-theme] .pager{background:linear-gradient(180deg,transparent,var(--void) 60%)}
+:root[data-theme] .rp-ready_for_review{color:var(--gr);border-color:var(--gr)}
+:root[data-theme] .ifr-base{fill:var(--s3)}
+:root[data-theme] .sweep::before{background:linear-gradient(90deg,transparent,var(--halo),transparent)}
+
+/* ---------- Synthwave: dusk sky, striped sun, perspective grid ---------- */
+:root[data-theme=synthwave] body{background:linear-gradient(#10061f 0,#22093f 48%,#4a1466 72%,#1a0830 72.2%,#17092b) fixed}
+:root[data-theme=synthwave] #hudbg::before{top:72%;background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:64px 34px;
+  transform:perspective(260px) rotateX(52deg) scale(2.2);transform-origin:50% 0;-webkit-mask-image:linear-gradient(transparent,#000 45%);mask-image:linear-gradient(transparent,#000 45%)}
+:root[data-theme=synthwave] #hudbg::after{top:72%;width:420px;height:420px;margin:-300px 0 0 -210px;opacity:.3;animation:none;
+  background:linear-gradient(#ffd36e,#ff6a88 55%,#c23bd0);
+  -webkit-mask-image:linear-gradient(#000 0 45%,transparent 45% 47%,#000 47% 53%,transparent 53% 56%,#000 56% 61%,transparent 61% 65%,#000 65% 70%,transparent 70%),radial-gradient(circle,#000 70%,transparent 70.5%);
+  mask-image:linear-gradient(#000 0 45%,transparent 45% 47%,#000 47% 53%,transparent 53% 56%,#000 56% 61%,transparent 61% 65%,#000 65% 70%,transparent 70%),radial-gradient(circle,#000 70%,transparent 70.5%);
+  -webkit-mask-composite:source-in;mask-composite:intersect}
+:root[data-theme=synthwave] .q{border-radius:8px;border-color:var(--edge)}
+:root[data-theme=synthwave] .q.sel{border-color:var(--cy)}
+:root[data-theme=synthwave] .brand{text-shadow:0 0 6px var(--cy),0 0 18px var(--cy)}
+:root[data-theme=synthwave] :is(.hd.sec,.lane-hd){text-shadow:0 0 8px color-mix(in srgb,currentColor 60%,transparent)}
+:root[data-theme=synthwave] .pill{background:#22103db3}
+
+/* ---------- Blueprint: drafting paper, fine and major grid, square hairlines ---------- */
+:root[data-theme=blueprint] #hudbg::before{background-image:linear-gradient(#ffffff26 1px,transparent 1px),linear-gradient(90deg,#ffffff26 1px,transparent 1px),linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);
+  background-size:110px 110px,110px 110px,22px 22px,22px 22px;-webkit-mask-image:none;mask-image:none}
+:root[data-theme=blueprint] #hudbg::after{display:none}
+:root[data-theme=blueprint] body::after{display:none}
+:root[data-theme=blueprint] .q{border-color:var(--cyd)}
+:root[data-theme=blueprint] .q.sel{border-color:var(--cy)}
+:root[data-theme=blueprint] .q.id:not(.sel){opacity:.85}
+:root[data-theme=blueprint] :is(.pill,.tk .lbl b){border-radius:0}
+:root[data-theme=blueprint] :is(.brand,.hd,.nm){font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root[data-theme=blueprint] .hd.sec::after{height:0;background:none;border-top:1px dashed var(--cyd)}
+
+/* ---------- Assistant core: warm black, gold rings, white type; "needs you" is white, only overdue is red ---------- */
+:root[data-theme=core] body.has-blocked{--glow:#ffb327}
+:root[data-theme=core] body.has-od{--glow:#ff5340}
+:root[data-theme=core] #hudbg::before{background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px)}
+:root[data-theme=core] #hudbg::after{background:repeating-conic-gradient(#ffae2b33 0 .35deg,transparent .35deg 3deg)}
+:root[data-theme=core] .q{border-color:var(--edge);clip-path:none}
+:root[data-theme=core] .q.sel{border-color:var(--cy)}
+:root[data-theme=core] :is(#side .q.sel,.ifr){--ifc:var(--cy);border-color:var(--cy)}
+:root[data-theme=core] .ifr-blocked{--ifc:var(--am)}
+:root[data-theme=core] .ifr-blocked.od{--ifc:var(--rd)}
+:root[data-theme=core] .role.interface,:root[data-theme=core] .ifr-role{color:var(--cy)}
+
+.core{justify-content:center;pointer-events:none}
+.core svg{width:100%;max-width:250px;height:auto;--cc:var(--cy);overflow:visible}
+.lanes:has(.q.od) .core svg{--cc:var(--rd)}
+.core circle{fill:none;stroke:var(--cc);transform-origin:100px 100px}
+.core .co-a{stroke-width:1;stroke-dasharray:96 19 6 19 190 48;opacity:.55;animation:cospin 40s linear infinite}
+.core .co-b{stroke-width:8;stroke-dasharray:2 7.2;opacity:.5;animation:cospin 26s linear infinite reverse}
+.core .co-c{stroke-width:2;stroke-dasharray:80 22 28 36;opacity:.9;animation:cospin 40s linear infinite}
+.core .co-d{stroke-width:9;stroke-dasharray:1 4 13 9;opacity:.3;animation:cospin 26s linear infinite reverse}
+.core .co-glow,.core .co-heart{fill:var(--cc);stroke:none;opacity:.1}
+.core .co-heart{opacity:.16}
+.core .co-n{fill:var(--t1);font:600 34px system-ui,sans-serif}
+.core .co-l{fill:var(--t2);font-size:11px;letter-spacing:.12em;text-transform:uppercase}
+@keyframes cospin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.core circle{animation:none}}
+/* With lanes on and room for it: needs-you on the left, working on the right, the core between them over the idle lane.
+   Narrower, the lanes stay as they are and the core is left out: it would squeeze them. */
+@media (min-width:1360px){
+  :root[data-theme=core] .core{display:flex;grid-area:core}
+  :root[data-theme=core] .lanes{grid-template-columns:minmax(0,1fr) minmax(230px,300px) minmax(0,1fr);grid-template-areas:"attn core work" "attn rest work";grid-template-rows:auto 1fr}
+  :root[data-theme=core] .lane-attn{grid-area:attn}
+  :root[data-theme=core] .lane-work{grid-area:work}
+  :root[data-theme=core] .lane-rest{grid-area:rest}
+}

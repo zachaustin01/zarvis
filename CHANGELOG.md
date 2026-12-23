@@ -12,6 +12,8 @@ until you do `doctor` warns that the installed ones are outdated. Then restart t
 
 ### Added
 
+- Themes: Synthwave, Blueprint and Assistant core, beside the default look. `Shift+T` cycles them, or pick one in
+  the command palette.
 - Documentation: architecture, command line, configuration and troubleshooting guides, an index, a screenshot, this
   changelog and a code of conduct.
 

@@ -7,6 +7,7 @@ import { notifOpen, renderNotifDrawer, handleSseNotifications } from './notifica
 import { holdLane, renderPager } from './paging.js'
 import { palette, renderPalette } from './palette-ui.js'
 import { render, S, setView, OVERDUE_MS } from './state.js'
+import { initTheme } from './theme.js'
 import { pushEvents, pushPushed } from './ticker.js'
 import { fitHelp, noteVersion } from './update-help.js'
 import { renderCosts, openManagerCost } from './view-costs.js'
@@ -97,6 +98,8 @@ setInterval(() => {
   renderPager() // an overdue row on another page turns the pager red
   tickSchedule(now)
 }, 1000)
+
+initTheme()
 
 // Boot-up: the header stagger and the scan line run once; then the class comes off so nothing replays.
 setTimeout(() => document.body.classList.remove('booting'), 1600)

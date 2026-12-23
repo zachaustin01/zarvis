@@ -105,7 +105,7 @@ function drawQueue() {
   const res = resourcesSection(iface.length ? 500 : 260)
   document.querySelector('.wrap').classList.toggle('has-side', iface.length > 0 || Boolean(res))
   setHtml(side, (iface.length ? heading('Interface') + iface.map((r) => ringHtml(r, now)).join('') : '') + res)
-  if (useLanes()) setHtml(list, sharedWarnHtml(rest) + lanesHtml(rest, now))
+  if (useLanes()) setHtml(list, sharedWarnHtml(rest) + lanesHtml(rest, vq, now))
   else setHtml(list, sharedWarnHtml(rest) + sectioned(rest, now) || (iface.length ? `<div class="empty">Nothing else waiting on you.${noHooksHint()}</div>` : ''))
   restoreRename(renameSnap)
 }
@@ -123,14 +123,27 @@ function sectioned(rows, now, heads = true) {
     .join('')
 }
 
+/** The assistant core between the lanes; it counts only the rows the current filters show. Hidden except in the theme that draws it (themes.css); the rings' loops are time-driven, so redraws don't restart them. */
+function coreHtml(rows, now) {
+  const n = rows.filter(needsYou).length
+  const ring = (r, cls, ms) => `<circle class="${cls}" cx="100" cy="100" r="${r}" style="animation-delay:${loopDelay(now, ms)}"/>`
+  return (
+    `<div class="core" aria-hidden="true"><svg viewBox="0 0 200 200">` +
+    ring(96, 'co-a', 40000) + ring(84, 'co-b', 26000) + ring(70, 'co-c', 40000) + ring(58, 'co-d', 26000) +
+    `<circle class="co-glow" cx="100" cy="100" r="44"/><circle class="co-heart" cx="100" cy="100" r="33"/>` +
+    `<text class="co-n" x="100" y="103" text-anchor="middle">${n}</text><text class="co-l" x="100" y="120" text-anchor="middle">${n === 1 ? 'needs' : 'need'} you</text></svg></div>`
+  )
+}
+
 /**
  * The three-lane queue: Needs you / ready for review, Working, Idle / no signal, side by side. Each lane is paged on
  * its own by paginateLanes; a lane names its sections only when it holds more than one of them.
  */
-function lanesHtml(rest, now) {
+function lanesHtml(rest, shown, now) {
   const split = splitLanes(rest, sectionOf)
   return (
     '<div class="lanes">' +
+    coreHtml(shown, now) +
     LANES.map((l, i) => {
       const rows = split[i]
       const several = new Set(rows.map(sectionOf)).size > 1
