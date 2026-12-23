@@ -6,7 +6,8 @@ const session = (sessionId, over = {}) => ({ sessionId, name: sessionId, title: 
 
 const tree = { interface: [], managers: [], orphans: [], unclassified: [], archived: [] }
 const alerts = { notifications: [], unreadCount: 0 }
-const app = await boot({ routes: { '/api/tree': tree, '/api/notifications': alerts }, storage: { 'zarvis.desktopAlerts': '1' } })
+let costsReply = { status: 500, error: 'boom' }
+const app = await boot({ routes: { '/api/tree': tree, '/api/notifications': alerts, '/api/costs': () => costsReply }, storage: { 'zarvis.desktopAlerts': '1' } })
 
 test('keys that act on the selected session do nothing in Schedule and Costs, which show no session', async () => {
   await app.push({ queue: [session('one')] })
@@ -129,4 +130,11 @@ test('typing more repaints the palette highlight even when the results stay the 
   type('@zeb')
   assert.match(app.html('#palList'), /<mark>z<\/mark><mark>e<\/mark><mark>b<\/mark>ra/)
   await app.key('k', { metaKey: true })
+})
+
+test('a failed /api/costs reply does not end the Costs polling', async () => {
+  await app.key('$')
+  assert.ok([...app.timers.values()].some((t) => t.ms === 15000))
+  await app.key('q')
+  costsReply = { projects: [], managers: [] }
 })

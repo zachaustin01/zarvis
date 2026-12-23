@@ -3209,13 +3209,17 @@ async function loadCosts(force) {
   const wantProvider = costProvider
   const root = $('#costs')
   if (force) root.classList.add('cs-loading') // a user-asked load (view, range, provider): dim what is shown until it lands
+  let d = null
   try {
-    const d = await (await fetch(`/api/costs?range=${wantRange}&provider=${wantProvider}`)).json()
-    if (view !== 'costs' || wantRange !== costRange || wantProvider !== costProvider || !Array.isArray(d?.projects)) return
+    d = await (await fetch(`/api/costs?range=${wantRange}&provider=${wantProvider}`)).json()
+  } catch { /* next poll */ }
+  if (view !== 'costs' || wantRange !== costRange || wantProvider !== costProvider) return // a newer load polls now
+  root.classList.remove('cs-loading')
+  if (Array.isArray(d?.projects)) {
     costs = d
-    root.classList.remove('cs-loading')
     renderCosts(false)
-  } catch { root.classList.remove('cs-loading') /* next poll */ }
+  }
+  clearTimeout(csTimer)
   csTimer = setTimeout(() => loadCosts(false), costs?.scanning ? 1500 : 15000)
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadCosts(false) })
