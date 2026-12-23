@@ -446,7 +446,7 @@ async function main() {
     // idle marker, report and links, so it stays in Ready for review (lib/review.mjs, up to 7 days) until it is
     // parked, marked done, archived or deleted. `/clear` replaces the session, so that one clears as before.
     const idle = await readJson(workFile)
-    const keep = payload.reason !== 'clear' && !agentId && idle?.state === 'idle' && (await isWorker(home, id))
+    const keep = payload.reason !== 'clear' && !agentId && idle?.state === 'idle' && (await import('../lib/registry.mjs')).roleOf(home, id) === 'worker'
     // `ended` keeps the roster honest: listed, but its process is gone. The next hook event writes a fresh marker.
     if (keep) await writeMarker(workFile, { ...idle, ended: true })
     await Promise.all([
@@ -537,16 +537,6 @@ async function main() {
       if (!agentId) await checkWorkerContextWarn({ sessionId: id, transcriptPath: payload.transcript_path, home })
     }
   }
-}
-
-/**
- * Whether the session is a worker, as the role registry sees it: a role set by hand in state.json wins over the tag the
- * hook found in the first prompt. Unreadable files mean no. Exported for tests.
- */
-export async function isWorker(home, id) {
-  const byHand = (await readJson(path.join(home, 'state.json')))?.roles?.[id]
-  if (byHand && typeof byHand === 'object') return byHand.role === 'worker'
-  return (await readJson(path.join(home, 'roles', `${id}.json`)))?.role === 'worker'
 }
 
 /** Auto-schedules logger for Claude Code `CronCreate` / `CronDelete` calls. Best-effort, never throws. */

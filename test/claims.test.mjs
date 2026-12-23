@@ -24,8 +24,6 @@ import {
   jiraKey,
   gitInvocations,
   isReadOnlyGit,
-  managerOf,
-  roleOf,
   isPrimaryCheckout,
   readCheckoutPolicy,
   isWholeTree,
@@ -37,6 +35,7 @@ import {
   STALE_MS,
 } from '../lib/claims.mjs'
 import { runClaims } from '../lib/claims-cli.mjs'
+import { managerOf, roleOf } from '../lib/registry.mjs'
 import { renderRoster } from '../lib/roster.mjs'
 import { startServer } from './helpers/server.mjs'
 
