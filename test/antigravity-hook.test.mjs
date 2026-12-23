@@ -945,3 +945,27 @@ test('Antigravity post_tool_use wires runAutoLinks for user-facing artifacts, HT
 
 
 
+
+test('stop: the idle marker keeps promptAt and the last text; fullyIdle false stays working', async () => {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-agy-stop-'))
+  const prevHome = process.env.ZARVIS_HOME
+  process.env.ZARVIS_HOME = home
+  try {
+    const transcriptPath = path.join(home, 'agy.jsonl')
+    await fsp.writeFile(transcriptPath, `${JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'All\ndone.' })}\n`)
+    const marker = async () => (await readMarkers(path.join(home, 'working')))[0]
+    await handleHook('pre_invocation', { conversationId: ID, invocationNum: 0 })
+    const { promptAt } = await marker()
+    assert.ok(promptAt > 0)
+    await handleHook('stop', { conversationId: ID, transcriptPath, fullyIdle: false })
+    assert.equal((await marker()).state, 'working')
+    await handleHook('stop', { conversationId: ID, transcriptPath, fullyIdle: true })
+    const idle = await marker()
+    assert.deepEqual([idle.state, idle.promptAt, idle.lastText], ['idle', promptAt, 'All done.'])
+    assert.ok(idle.resultAt > 0)
+  } finally {
+    if (prevHome === undefined) delete process.env.ZARVIS_HOME
+    else process.env.ZARVIS_HOME = prevHome
+    await fsp.rm(home, { recursive: true, force: true })
+  }
+})

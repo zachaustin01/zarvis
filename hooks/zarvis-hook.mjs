@@ -64,6 +64,7 @@ import {
   buildClaimsContext,
   runAutoEvents,
   runAutoLinks,
+  summaryLine,
 } from '../lib/hook-common.mjs'
 
 /** One-line summary of a tool_use input. */
@@ -220,10 +221,6 @@ export function wrapUpRecap(tailText) {
   }
   return ''
 }
-
-const SUMMARY_MAX = 300
-/** One line of at most SUMMARY_MAX characters: what a card shows. */
-export const summaryLine = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, SUMMARY_MAX)
 
 /** What a finished turn said, for the card: { recap, lastText }, each one line. Exported for tests. */
 export function turnSummary(tailText) {

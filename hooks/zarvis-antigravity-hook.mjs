@@ -8,7 +8,8 @@
  *   PreInvocation   -> `pre_invocation` (working marker, turn start, role tag check)
  *   PreToolUse      -> `pre_tool_use`   (refresh working marker with tool/command, checkout claim guard)
  *   PostToolUse     -> `post_tool_use`  (refresh working marker, auto-events for push/pr)
- *   Stop            -> `stop`           (idle marker; question marker if ended on ask_question)
+ *   Stop            -> `stop`           (idle marker, or still working while `fullyIdle` is false; question marker
+ *                                        if ended on ask_question)
  *   SessionStart    -> `session_start`  (initial session registration)
  *
  * Reads JSON from stdin (Antigravity camelCase protojson format).
@@ -34,6 +35,7 @@ import {
   buildClaimsContext,
   runAutoEvents,
   runAutoLinks,
+  summaryLine,
 } from '../lib/hook-common.mjs'
 
 /** One-line summary of Antigravity tool arguments. */
@@ -148,6 +150,8 @@ export function buildAntigravityWorking(payload, prev, now = Date.now(), state =
     ? payload.cwd
     : (Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] || '' : '')
 
+  const promptAt = Number(prev?.promptAt)
+
   return {
     sessionId: payload.conversationId,
     runtime: 'antigravity',
@@ -158,6 +162,7 @@ export function buildAntigravityWorking(payload, prev, now = Date.now(), state =
     tool: tool.slice(0, 100),
     command: command.slice(0, 2000),
     transcriptPath: typeof payload.transcriptPath === 'string' ? payload.transcriptPath : '',
+    ...(Number.isFinite(promptAt) && promptAt > 0 ? { promptAt } : {}),
   }
 }
 
@@ -498,7 +503,10 @@ export async function handleHook(mode, payload) {
     // (`invocationNum` is 0) or the last one ended; only then is the report from the finished turn stale.
     let prev = await readJson(workFile)
     await clearMarker(file)
-    if (payload.invocationNum === 0 || prev?.state !== 'working') await clearMarker(path.join(home, 'reports', `${id}.json`))
+    if (payload.invocationNum === 0 || prev?.state !== 'working') {
+      await clearMarker(path.join(home, 'reports', `${id}.json`))
+      prev = { ...prev, promptAt: Date.now() }
+    }
 
     // First prompt / swarm worker assignment role registration
     await ensureRoleTag(payload, id, rolesDir)
@@ -585,7 +593,19 @@ export async function handleHook(mode, payload) {
       }
     }
 
-    await writeAtomic(workFile, buildAntigravityWorking(payload, null, Date.now(), 'idle'))
+    const prev = await readJson(workFile)
+    const now = Date.now()
+    if (payload.fullyIdle === false) {
+      // Background commands are still running: the turn is not over.
+      await writeAtomic(workFile, buildAntigravityWorking(payload, prev, now, 'working'))
+    } else {
+      const lastText = tail ? summaryLine(lastAssistantTextAntigravity(tail)) : ''
+      await writeAtomic(workFile, {
+        ...buildAntigravityWorking(payload, { promptAt: prev?.promptAt }, now, 'idle'),
+        ...(lastText ? { lastText } : {}),
+        resultAt: now,
+      })
+    }
     await checkWorkerContextWarn({ sessionId: id, transcriptPath: payload.transcriptPath ?? payload.transcript_path, home })
     return { decision: "allow" }
   }
