@@ -415,3 +415,35 @@ test('every palette command has a handler', async () => {
   const { RUN } = await import('../public/palette-ui.js')
   assert.deepEqual(COMMANDS.map((c) => c.id).filter((id) => typeof RUN[id] !== 'function'), [])
 })
+
+test('c in Costs never confirms the role suggested for the Queue selection', async () => {
+  await app.key('q')
+  await app.push({ queue: [session('hidden', { suggested: 'manager' })] })
+  await app.key('c')
+  assert.match(app.toast(), /c confirm \(manager\)/, 'the Queue row has a suggestion')
+  await app.key('Escape')
+  await app.key('$')
+  await app.key('Enter')
+  assert.match(app.html('#csList'), /data-id=/, 'drilled into a row')
+  const before = app.posts().length
+  for (const k of ['c', 'Enter', 'y']) {
+    await app.key('c')
+    assert.doesNotMatch(app.toast(), /confirm/)
+    await app.key(k)
+  }
+  assert.equal(app.posts().length, before)
+})
+
+test('the second key of c never classifies a session the selection moved to', async () => {
+  await app.key('q')
+  await app.push({ queue: [session('first'), session('second')] })
+  await app.key('c')
+  await app.push({ queue: [session('second')] })
+  const before = app.posts().length
+  await app.key('m')
+  assert.equal(app.posts().length, before)
+  assert.match(app.toast(), /selection moved/)
+  await app.key('c')
+  await app.key('m')
+  assert.deepEqual(last('/api/classify'), { sessionId: 'second', role: 'manager' })
+})

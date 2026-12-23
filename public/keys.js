@@ -32,15 +32,17 @@ const startFilter = () => {
     run()
   })
 }
+const classifyTarget = () => (S.view === 'costs' ? csDrill && csItems()[csSel] : selRow())
 const startClassify = () => {
-  const r = S.view === 'costs' ? csDrill && csItems()[csSel] : selRow()
+  const r = classifyTarget()
   if (!r) return toast(S.view === 'costs' ? 'Open a row first (Enter), then select a session to classify' : 'Select a session to classify')
   const hint = r.suggested ? `c confirm (${r.suggested}) · ` : ''
   arm(`Classify: ${hint}i interface · m manager · w worker · x clear`, (e) => {
-    const suggested = selRow()?.suggested
-    const role = { i: 'interface', m: 'manager', w: 'worker', x: '', ...(suggested ? { c: suggested, Enter: suggested, y: suggested } : {}) }[e.key]
+    const role = { i: 'interface', m: 'manager', w: 'worker', x: '', ...(r.suggested ? { c: r.suggested, Enter: r.suggested, y: r.suggested } : {}) }[e.key]
     if (role === undefined) return
     e.preventDefault()
+    // A push can move the selection while the hint is up; its second key must not land on that other session.
+    if (classifyTarget()?.sessionId !== r.sessionId) return toast('The selection moved: press c again')
     classifySel(role)
   })
 }
