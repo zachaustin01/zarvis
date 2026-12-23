@@ -935,3 +935,15 @@ test('checkoutPolicy protectedPrimaryCheckouts: boolean true and path/name lists
   assert.equal(parsed.hookSpecificOutput.permissionDecision, 'deny')
   assert.match(parsed.hookSpecificOutput.permissionDecisionReason, /protected primary checkout/)
 })
+
+test('createClaim: a write cut off half way leaves no claim file to disable the guard', (t) => {
+  const dir = tmp()
+  const file = path.join(dir, 'claim.json')
+  const write = fs.writeFileSync
+  t.mock.method(fs, 'writeFileSync', (target, data, opts) => {
+    write(target, '', opts)
+    throw new Error('killed')
+  })
+  assert.throws(() => createClaim(file, { v: 1 }), /killed/)
+  assert.deepEqual(fs.readdirSync(dir), [])
+})
