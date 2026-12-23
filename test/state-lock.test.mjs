@@ -112,3 +112,11 @@ test('a torn read that heals during the retries is not mistaken for corruption',
   const s = await readState(file)
   assert.deepEqual(Object.keys(s.parked).sort(), [id(1), id(2)].sort())
 })
+
+test('a write keeps the settings it does not manage', async () => {
+  const file = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-state-')), 'state.json')
+  await fsp.writeFile(file, JSON.stringify({ workerWarnTokens: 50000, notifyBlockedAfterSec: 30, autoLinks: false }))
+  await setOverlay('aaaaaaaa-0000-4000-8000-000000000000', 'Mine', file)
+  const { workerWarnTokens, notifyBlockedAfterSec, autoLinks } = JSON.parse(await fsp.readFile(file, 'utf8'))
+  assert.deepEqual([workerWarnTokens, notifyBlockedAfterSec, autoLinks], [50000, 30, false])
+})
