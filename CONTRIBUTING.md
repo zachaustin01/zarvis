@@ -11,6 +11,12 @@ npm test       # node --test, no test dependencies
 
 Needs Node >= 22.13, and nothing to install. CI runs `npm test` on Linux (Node 22.13 and 24) and macOS (Node 24), and `node --check` on every `.js` and `.mjs` file, for every PR.
 
+A separate `lint` job runs Biome over `test/` and `public/keys.js`, the parts that are clean so far; warnings fail it. CI fetches Biome for that job only. To run the same check yourself (this downloads Biome into the npm cache):
+
+```bash
+npx --yes @biomejs/biome@2.6.11 lint --error-on-warnings test public/keys.js
+```
+
 ## Where things live
 
 | Path | Holds |
@@ -21,7 +27,7 @@ Needs Node >= 22.13, and nothing to install. CI runs `npm test` on Linux (Node 2
 | `scripts/` | Thin entry points for the `npm run` commands, and `setup.mjs` |
 | `public/` | The dashboard: plain ES modules and CSS, no build step |
 | `skills/` | The role skills setup installs; `{{ZARVIS_DIR}}` becomes the clone path |
-| `test/` | `node --test` suites; `test/helpers/` for a sandboxed server and a minimal DOM |
+| `test/` | `node --test` suites; `test/helpers/` for a sandboxed server, a minimal DOM, temp dirs and shared fixtures |
 | `docs/` | Documentation; start at [docs/README.md](docs/README.md) |
 
 The [architecture guide](docs/architecture.md) has the data flow, every module and every state file.
@@ -61,7 +67,7 @@ If you already ran setup from the wrong clone, run `npm run setup` again from th
 ## Rules
 
 - **Zero dependencies.** No `dependencies`, `devDependencies`, bundlers or CDN scripts. Use Node built-ins and plain browser JS.
-- **Tests use temp dirs only.** Never read or write the real `~/.zarvis`, `~/.claude/settings.json` or `~/.claude` transcripts. Create a dir with `fs.mkdtemp` under `os.tmpdir()` and pass it in (`ZARVIS_HOME` etc., or an explicit `--settings` path). New code that touches those locations must take the path as a parameter or env override so it can be tested this way. A test that needs a running server starts it with `startServer` from `test/helpers/server.mjs`, which sandboxes it and picks the port.
+- **Tests use temp dirs only.** Never read or write the real `~/.zarvis`, `~/.claude/settings.json` or `~/.claude` transcripts. Create a dir with `tmpDir` from `test/helpers/tmp.mjs`, which removes it when the test process exits, and pass it in (`ZARVIS_HOME` etc., or an explicit `--settings` path). New code that touches those locations must take the path as a parameter or env override so it can be tested this way. A test that needs a running server starts it with `startServer` from `test/helpers/server.mjs`, which sandboxes it and picks the port. `test/helpers/fixtures.mjs` has session ids, desktop session records and `cli` to run a CLI entry point.
 - **No personal data in the repo.** No real home paths, usernames, emails, session ids, tokens or transcripts, in code, tests, fixtures or docs. Use placeholders like `/opt/zarvis/...` or `/home/user/...`.
 - **Hooks must never break a session.** The hook is fail-safe and fast; keep it that way. How hooks and the installer work: [Hooks](docs/hook.md). Skills, roles and the roster: [Roles](docs/roles-and-roster.md#roles) and [Roster](docs/roles-and-roster.md#roster).
 
