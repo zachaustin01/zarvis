@@ -1883,21 +1883,21 @@ async function openSel() {
     return
   }
   // A manager with a blocked worker: the leaf-only rule says go to the worker that is blocked.
-  const target = r.blockedChildren?.[0]?.sessionId || r.sessionId
-  const { ok, data } = await post('/api/open', { sessionId: target, keystrokes: agyKeystrokes })
+  const target = r.blockedChildren?.[0] || r
+  const { ok, data } = await post('/api/open', { sessionId: target.sessionId, keystrokes: agyKeystrokes })
   const rt = (data?.runtime || r.runtime) === 'antigravity' ? 'Antigravity' : 'Claude'
   if (ok && rt === 'Antigravity') {
-    const textToCopy = data?.name || r.name || r.title || target
+    const textToCopy = data?.name || target.name || target.title || target.sessionId
     if (textToCopy && navigator.clipboard?.writeText) {
       try { await navigator.clipboard.writeText(textToCopy) } catch {}
     }
     const tip = data?.keystrokesUsed && !data?.keystrokeFailed
-      ? `opened “${r.name}”`
+      ? `opened “${target.name}”`
       : `title copied to clipboard (press ⌘K + ⌘V)`
     toast(`Opening in Antigravity… ${tip}${data?.dryRun ? ' (dry run)' : ''}`, 5000)
     return
   }
-  toast(ok ? `Opening “${r.name}” in ${rt}…${data?.dryRun ? ' (dry run)' : ''}` : data?.error || 'Open failed')
+  toast(ok ? `Opening “${target.name}” in ${rt}…${data?.dryRun ? ' (dry run)' : ''}` : data?.error || 'Open failed')
 }
 
 async function newSession(role, runtime = 'claude') {
