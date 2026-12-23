@@ -4,7 +4,7 @@ import { buildCommands, search as paletteSearch, keepHighlight, stepHighlight } 
 import { ZOOMS, DEFAULT_ZOOM, zoomOf, stepZoom, trackGeom, posPct, slidePct, slideClock, cullTicks, minGap, nextAfter, countdown, isSoon, axisMarks, lanesPerPage, lanePage, NOW_PCT } from '/schedule.js'
 import { RANGES as COST_RANGES, DEFAULT_RANGE, rangeOf, stepRange, usd, tok, mixSegments, dayBars, dayLabel, share, stepIndex, modelLabel, PROVIDERS as COST_PROVIDERS, DEFAULT_PROVIDER, providerOfChoice, pricingAttribution } from '/costs.js'
 import { nextView, hideParked, hideDone, ROLE_FILTERS, toggleRole, resolveRole, HARNESS_FILTERS, toggleHarness, resolveHarness, harnessOf, chipProjects, resolveProjects, toggleProject, parseProjects, hiddenParked, ago, filterRows, hiddenBlocked, filterTreeByProject, cycleProject, projectHue } from '/projects.js'
-import { LANES, splitLanes, parseLanes, lanesActive, laneSlices, followLanes, turnLane, laneElsewhere, hopLane } from '/lanes.js'
+import { LANES, splitLanes, parseLanes, lanesActive, laneSlices, followLanes, turnLane, laneElsewhere, hopLane, shownRange } from '/lanes.js'
 const $ = (s) => document.querySelector(s)
 const OVERDUE_MS = 5 * 60 * 1000
 let queue = []
@@ -48,6 +48,8 @@ try { roleFilter = resolveRole(localStorage.getItem('zarvis.role')) } catch { /*
 try { harnessFilter = resolveHarness(localStorage.getItem('zarvis.harness')) } catch { /* storage blocked */ }
 try { hideSubagents = localStorage.getItem('zarvis.hideSubagents') === '1' } catch { /* storage blocked */ }
 try { lanesOn = parseLanes(localStorage.getItem('zarvis.lanes')) } catch { /* storage blocked */ }
+let laneScroll = false // feature flag, off by default: each lane scrolls instead of turning pages (persisted)
+try { laneScroll = localStorage.getItem('zarvis.laneScroll') === '1' } catch { /* storage blocked */ }
 let agyKeystrokes = false
 try { agyKeystrokes = localStorage.getItem('zarvis.antigravityKeystrokes') === '1' } catch { /* storage blocked */ }
 
@@ -1323,6 +1325,7 @@ function renderBar() {
     (view === 'queue' ? HARNESS_FILTERS.map((h) => `<span class="chip hr${harnessFilter === h ? ' on' : ''}" data-h="${h}" title="h cycles harness">${h}</span>`).join('') : '') +
     (view === 'queue' ? `<span class="chip sa${hideSubagents ? ' on' : ''}" data-sa="1" title="v toggles">hide sub-agents${hiddenSubagentsN ? ` (${hiddenSubagentsN})` : ''} <kbd>v</kbd></span>` : '') +
     (view === 'queue' ? `<span class="chip ln${lanesOn ? ' on' : ''}" data-ln="1" title="l switches between three lanes and the single list${lanesOn && !useLanes() ? ' · the window is too narrow for lanes, so the list shows' : ''}">lanes${lanesOn && !useLanes() ? ' (too narrow)' : ''} <kbd>l</kbd></span>` : '') +
+    (view === 'queue' && useLanes() ? `<span class="chip ls${laneScroll ? ' on' : ''}" data-ls="1" title="Each lane scrolls instead of turning pages">scroll</span>` : '') +
     (view === 'tree' ? `<span class="chip pv${showParked ? ' on' : ''}" data-v="parked" title="v toggles">parked ${showParked ? 'shown' : filter.trim() ? 'shown (searching)' : `hidden${hiddenParkedN ? ` (${hiddenParkedN})` : ''}`} <kbd>v</kbd></span>` : '') +
     (view === 'tree' ? `<span class="chip dv${showDone ? ' on' : ''}" data-dv="1" title="D toggles · shows sessions marked done and active in the last 7 days; / searches older ones">done ${showDone ? (filter.trim() ? 'shown (searching)' : 'shown · last 7d') : filter.trim() ? 'shown (searching)' : `hidden${hiddenDoneN ? ` (${hiddenDoneN})` : ''}`} <kbd>D</kbd></span>` : '') +
     '<span class="ap g">g pick project · ⇧-click adds · G all</span>'
@@ -1332,6 +1335,7 @@ $('#projbar').addEventListener('click', (e) => {
   if (c && c.dataset.v) setShowParked(!showParked)
   if (c && c.dataset.dv) setShowDone(!showDone)
   else if (c && c.dataset.ln) toggleLanesKey()
+  else if (c && c.dataset.ls) toggleLaneScroll()
   else if (c && c.dataset.sa) setHideSubagents(!hideSubagents)
   else if (c && c.dataset.h) setHarnessFilter(toggleHarness(harnessFilter, c.dataset.h))
   else if (c && c.dataset.r) setRoleFilter(toggleRole(roleFilter, c.dataset.r))
@@ -1358,6 +1362,7 @@ function renderInner() {
   const list = $('#list')
   const side = $('#side')
   const renameSnap = snapRename()
+  keptScroll = snapScroll()
   if (!vq.length) {
     side.innerHTML = resourcesSection()
     document.querySelector('.wrap').classList.toggle('has-side', Boolean(side.innerHTML))
@@ -1460,7 +1465,7 @@ function measure(kids) {
 function paginateList() {
   if (view === 'schedule' || view === 'costs') return
   laneInfo = null
-  if (view === 'queue' && $('#list > .lanes')) return paginateLanes()
+  if (view === 'queue' && $('#list > .lanes')) return laneScroll ? scrollLanes() : paginateLanes()
   const list = $('#list')
   const kids = [...list.children]
   const { heights, extras } = measure(kids)
@@ -1496,6 +1501,113 @@ function paginateLanes() {
   laneAt = followLanes(pages, ids, laneAt, renaming || sel, laneAnchors)
   showLanes()
   renderPager()
+}
+
+// ---- Scrolling lanes (the laneScroll flag): each lane scrolls on its own, and a card cut off at the edge shows there is more. ----
+let keptScroll = [] // per lane, where it was before the redraw: { top, id, offset, seen }
+let followed = '' // the selection the lanes last brought on screen
+
+const fullyIn = (el, box) => el.top >= box.top - 1 && el.bottom <= box.bottom + 1
+
+/** Each scrolling lane's place, read before a redraw replaces it: its first row on screen and whether the selection was whole. */
+function snapScroll() {
+  return [...document.querySelectorAll('#list .lane-body.scroll')].map((b) => {
+    const box = b.getBoundingClientRect()
+    const rows = [...b.querySelectorAll('.q[data-id]')]
+    const first = rows.find((r) => r.getBoundingClientRect().bottom > box.top)
+    const cur = rows.find((r) => r.classList.contains('sel'))
+    return { top: b.scrollTop, id: first?.dataset.id, offset: first ? first.getBoundingClientRect().top - box.top : 0, seen: cur && fullyIn(cur.getBoundingClientRect(), box) ? cur.dataset.id : '' }
+  })
+}
+
+/** Scroll a lane just far enough to show `el` whole (never the page itself). */
+function reveal(body, el) {
+  const box = body.getBoundingClientRect()
+  const r = el.getBoundingClientRect()
+  if (r.top < box.top) body.scrollTop -= box.top - r.top
+  else if (r.bottom > box.bottom) body.scrollTop += Math.min(r.bottom - box.bottom, r.top - box.top)
+}
+
+/** Size each lane to the window and put it back where it was. A new or still-visible selection is brought on screen. */
+function scrollLanes() {
+  const bodies = [...document.querySelectorAll('#list .lane-body')]
+  const kids = bodies.map((b) => [...b.children])
+  const ids = kids.map((ks) => ks.map((k) => k.dataset?.id || ''))
+  const follow = renaming || sel
+  bodies.forEach((b, li) => {
+    b.classList.add('scroll')
+    kids[li].forEach((k) => { k.hidden = false })
+    b.style.maxHeight = `${Math.max(120, innerHeight - b.getBoundingClientRect().top - PAGER_RESERVE + 28)}px` // no pager line here
+    const was = keptScroll[li]
+    // A lane at its top stays there, where new and longest-waiting rows appear.
+    if (was?.top > 0) {
+      const anchor = kids[li][ids[li].indexOf(was.id)]
+      b.scrollTop = was.top
+      if (anchor) b.scrollTop += anchor.getBoundingClientRect().top - b.getBoundingClientRect().top - was.offset
+    }
+    const el = kids[li][ids[li].indexOf(follow)]
+    if (el && (!was || follow !== followed || was.seen === follow)) reveal(b, el)
+    b.addEventListener('scroll', () => renderPager(), { passive: true })
+  })
+  followed = follow
+  keptScroll = []
+  laneInfo = { scroll: true, ids, kids, bodies }
+  renderPager()
+}
+
+/** The [start, end) of rows each lane has on screen, paged or scrolling. */
+function shownSlices() {
+  if (!laneInfo.scroll) return laneSlices(laneInfo.pages, laneAt)
+  return laneInfo.bodies.map((b, li) => {
+    const box = b.getBoundingClientRect()
+    return shownRange(laneInfo.kids[li].map((k) => (k.classList.contains('q') ? k.getBoundingClientRect() : null)), box.top, box.bottom)
+  })
+}
+
+const overflows = (b) => b.scrollHeight > b.clientHeight + 1
+
+/** A scrolling lane's cues: a fade where there is more, and a dot in the heading when a row that needs you is off screen. */
+function renderScrollCues() {
+  const flags = laneElsewhere(shownSlices().map((s) => [s]), laneUrgency(), [0, 0, 0])
+  document.querySelectorAll('#list .lane').forEach((el, li) => {
+    const b = laneInfo.bodies[li]
+    b.classList.toggle('more-up', b.scrollTop > 1)
+    b.classList.toggle('more-down', b.scrollTop + b.clientHeight < b.scrollHeight - 1)
+    const nav = el.querySelector('.lane-nav')
+    nav.hidden = !flags[li]
+    nav.className = `lane-nav${flags[li] ? ` pg-${flags[li]}` : ''}`
+    nav.title = flags[li] ? (flags[li] === 'red' ? 'Overdue further along this lane' : 'Needs you further along this lane') : ''
+    nav.querySelectorAll('[data-turn]').forEach((t) => { t.hidden = true })
+    nav.querySelector('.lane-pg').textContent = ''
+  })
+}
+
+/** ] / [ in scrolling lanes: move one lane by most of its height and select the first row then whole. */
+function scrollTurn(dir) {
+  const lane = turnLane(laneInfo.bodies.map((b) => (overflows(b) ? [0, 0] : [0])), laneInfo.ids, sel)
+  if (lane < 0) return
+  const b = laneInfo.bodies[lane]
+  const before = b.scrollTop
+  b.scrollTop += dir * b.clientHeight * 0.85
+  if (b.scrollTop === before) return
+  if (laneInfo.ids[lane].includes(sel)) {
+    const box = b.getBoundingClientRect()
+    const first = laneInfo.kids[lane].find((k) => k.classList.contains('q') && fullyIn(k.getBoundingClientRect(), box))
+    if (first) sel = first.dataset.id
+  }
+  render()
+}
+
+/** `queue-scroll` (or the scroll chip): switch the lanes between scrolling and pages; remembered. */
+function toggleLaneScroll() {
+  if (view !== 'queue') return toast('Lanes apply to the queue (1 / q)')
+  laneScroll = !laneScroll
+  try { localStorage.setItem('zarvis.laneScroll', laneScroll ? '1' : '0') } catch { /* storage blocked */ }
+  laneAt = [0, 0, 0]
+  laneAnchors = []
+  followed = ''
+  render()
+  toast(`${laneScroll ? 'Lanes scroll' : 'Lanes turn pages'}${useLanes() ? '' : ' · shows when the lanes do (l)'}`)
 }
 
 /** Show each lane's page and write it in the lane's heading. */
@@ -1546,6 +1658,11 @@ function renderPager() {
   if (view === 'schedule') return renderSchedPager()
   if (view === 'costs') return renderCostPager()
   const el = $('#pager')
+  if (laneInfo?.scroll) {
+    el.hidden = true
+    el.dataset.key = ''
+    return renderScrollCues()
+  }
   if (laneInfo) {
     // Lanes page from their own headings: each one says when a row that needs you is on another of its pages.
     el.hidden = true
@@ -1574,6 +1691,7 @@ function renderPager() {
 function flipPage(dir) {
   if (view === 'schedule') return flipSched(dir)
   if (view === 'costs') return flipCosts(dir)
+  if (laneInfo?.scroll) return scrollTurn(dir)
   if (laneInfo) return flipLane(turnLane(laneInfo.pages, laneInfo.ids, sel), dir)
   const to = nextPage(pageInfo.pages, pageInfo.ids, page, dir)
   if (to < 0) return
@@ -1598,7 +1716,7 @@ function turnAt(target, dir) {
 }
 let gesture = {}
 addEventListener('wheel', (e) => {
-  if (overlayOpen() || e.ctrlKey || ownsWheel(e.target)) return
+  if (overlayOpen() || e.ctrlKey || ownsWheel(e.target) || laneInfo?.scroll) return // scrolling lanes scroll natively
   const { dir, state } = wheelGesture(gesture, { dx: e.deltaX, dy: e.deltaY, t: e.timeStamp })
   gesture = state
   if (dir) turnAt(e.target, dir)
@@ -1606,7 +1724,7 @@ addEventListener('wheel', (e) => {
 let touch0 = null
 addEventListener('touchstart', (e) => { touch0 = e.touches.length === 1 && !overlayOpen() && !ownsWheel(e.target) ? { x: e.touches[0].clientX, y: e.touches[0].clientY, el: e.target } : null }, { passive: true })
 addEventListener('touchend', (e) => {
-  if (!touch0) return
+  if (!touch0 || laneInfo?.scroll) return
   const t = e.changedTouches[0]
   const dir = wheelFlip({ dx: touch0.x - t.clientX, dy: touch0.y - t.clientY, now: Date.now(), lastFlipAt, threshold: 50, cooldown: 150 })
   const { el } = touch0
@@ -2090,7 +2208,7 @@ function hopColumn(dir) {
   if (view !== 'queue' && view !== 'tree') return
   // In lanes, ← / → step lane to lane; ← from the first lane goes on to the interface panel below.
   if (view === 'queue' && laneInfo && laneInfo.ids.some((l) => l.includes(sel))) {
-    const to = hopLane(laneInfo.ids, laneSlices(laneInfo.pages, laneAt), sel, dir)
+    const to = hopLane(laneInfo.ids, shownSlices(), sel, dir)
     if (!to) return
     if (to.id) { sel = to.id; return render() }
   }
@@ -2150,6 +2268,7 @@ const RUN = {
   'harness-cycle': cycleHarnessKey,
   'toggle-subagents': toggleSubagentsHidden,
   'queue-lanes': toggleLanesKey,
+  'queue-scroll': toggleLaneScroll,
   'clear-filters': clearQueueFilters,
   'toggle-parked': toggleParkedShown,
   'toggle-done': toggleDoneShown,
@@ -2582,6 +2701,7 @@ for (const el of [$('#list'), $('#side')]) {
       return
     }
     sel = q.dataset.id
+    followed = sel // a click never moves the lane under the pointer
     if (e.target.closest('.lkm')) openLk.has(sel) ? openLk.delete(sel) : openLk.add(sel)
     if (e.target.closest('.rp.has-det')) openRep.has(sel) ? openRep.delete(sel) : openRep.add(sel)
     if (e.target.closest('.bg')) openBg.has(sel) ? openBg.delete(sel) : openBg.add(sel)
