@@ -32,6 +32,7 @@ import {
   summaryLine,
   writeMarker,
 } from '../lib/hook-common.mjs'
+import { mayPublish } from '../lib/forge-commands.mjs'
 import { isSafeId, readHead, readJson, readTail, zarvisHome } from '../lib/files.mjs'
 
 /** One-line summary of Antigravity tool arguments. */
@@ -347,7 +348,7 @@ async function extractToolResponse(payload) {
   if (direct !== undefined) return direct
   const tc = payload?.toolCall
   const cmd = tc?.name === 'run_command' ? (tc.args?.CommandLine ?? tc.args?.command) : ''
-  const needsTranscript = tc?.name === 'schedule' || (typeof cmd === 'string' && /\b(push|pr|mr)\b|merge_requests/.test(cmd))
+  const needsTranscript = tc?.name === 'schedule' || (typeof cmd === 'string' && mayPublish(cmd))
   if (
     needsTranscript &&
     typeof payload?.transcriptPath === 'string' &&

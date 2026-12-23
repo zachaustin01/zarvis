@@ -215,3 +215,9 @@ test('server: GET /api/events (JSON) and the live payload carry pushed events; t
     await reader.cancel()
   })
 })
+
+test('a wrapped or API pull request is logged, as the link chips already counted it', () => {
+  const texts = (command) => autoEventsFor({ tool_name: 'Bash', tool_input: { command }, tool_response: '' }).map((e) => e.text)
+  assert.deepEqual(texts('env GH_TOKEN=x gh pr create --fill'), ['opened a PR'])
+  assert.deepEqual(texts('gh api repos/o/r/pulls -f title=x'), ['opened a PR'])
+})
