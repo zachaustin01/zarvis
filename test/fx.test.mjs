@@ -303,7 +303,7 @@ test('pushSample keeps the newest SPARK_MAX; sparkPoints scales to the peak, new
   assert.equal(sparkPoints([0, 2, 1], 64, 18), '1.0,17.0 32.0,1.0 63.0,9.0') // peak at the top, last sample at the right edge
 })
 
-import { paginate, clampPage, pageOfIndex, firstRowOn, pageFlags, flagElsewhere, wheelFlip, wheelGesture, pageLabel, fitCount, windowAround } from '../public/fx.js'
+import { paginate, clampPage, pageOfIndex, pageFlags, flagElsewhere, wheelFlip, wheelGesture, pageLabel, fitCount, windowAround } from '../public/fx.js'
 
 test('paginate: greedy by measured heights, a heading never ends a page, every page has an item', () => {
   assert.deepEqual(paginate([], [], 500), [[0, 0]])
@@ -320,9 +320,8 @@ test('paginate: greedy by measured heights, a heading never ends a page, every p
   assert.deepEqual(paginate([30, 100], [true, false], 40), [[0, 1], [1, 2]])
 })
 
-test('clamp, page of an index, first row of a page', () => {
+test('clamp and page of an index', () => {
   const pages = [[0, 3], [3, 5], [5, 8]]
-  const heads = [true, false, false, true, false, false, false, false]
   assert.equal(clampPage(9, 3), 2)
   assert.equal(clampPage(-2, 3), 0)
   assert.equal(clampPage(1, 0), 0)
@@ -330,9 +329,6 @@ test('clamp, page of an index, first row of a page', () => {
   assert.equal(pageOfIndex(pages, 4), 1)
   assert.equal(pageOfIndex(pages, 7), 2)
   assert.equal(pageOfIndex(pages, 8), -1)
-  assert.equal(firstRowOn(pages, heads, 0), 1) // skips the heading
-  assert.equal(firstRowOn(pages, heads, 1), 4)
-  assert.equal(firstRowOn(pages, [true, true, true, true, true, true, true, true], 1), -1)
 })
 
 test('the pager signals needs-you rows on other pages, red beating amber, never the current page', () => {

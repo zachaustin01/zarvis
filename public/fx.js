@@ -360,13 +360,6 @@ export const clampPage = (page, count) => Math.min(Math.max(0, count - 1), Math.
 /** The page that holds item `index`, or -1. */
 export const pageOfIndex = (pages, index) => pages.findIndex(([s, e]) => index >= s && index < e)
 
-/** The first selectable (non-heading) item on a page, or -1. */
-export function firstRowOn(pages, heads, page) {
-  const [s, e] = pages[page] || [0, 0]
-  for (let i = s; i < e; i++) if (!heads[i]) return i
-  return -1
-}
-
 const RANK = { '': 0, amber: 1, red: 2 }
 
 /** Per page: the most urgent flag ('' | 'amber' | 'red') among its items; `flags[i]` is that item's own. */
