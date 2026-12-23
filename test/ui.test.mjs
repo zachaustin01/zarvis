@@ -52,3 +52,15 @@ test('a queue push does not end a rename in Roles, so the letters typed stay let
   assert.match(app.html('#list'), /id="renIn"/, 'still in Roles, still renaming')
   await app.key('Escape')
 })
+
+test('the Roles "parked" and "done" chips keep the project filter', async () => {
+  const chip = (data) => ({ '.chip': { dataset: data, classList: { contains: () => false } } })
+  await app.key('t')
+  await app.click('#projbar', chip({ p: 'p' }))
+  for (const data of [{ v: 'parked' }, { dv: '1' }]) {
+    await app.click('#projbar', chip(data))
+    assert.equal(app.storage['zarvis.project'], '["p"]', JSON.stringify(data))
+    await app.click('#projbar', chip(data))
+  }
+  await app.click('#projbar', chip({ p: '' }))
+})

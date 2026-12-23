@@ -155,6 +155,7 @@ export async function boot({ routes = {}, storage = {} } = {}) {
 
   return {
     el,
+    storage,
     body,
     calls,
     notices,

@@ -1372,7 +1372,7 @@ function renderBar() {
 $('#projbar').addEventListener('click', (e) => {
   const c = e.target.closest('.chip')
   if (c && c.dataset.v) setShowParked(!showParked)
-  if (c && c.dataset.dv) setShowDone(!showDone)
+  else if (c && c.dataset.dv) setShowDone(!showDone)
   else if (c && c.dataset.ln) toggleLanesKey()
   else if (c && c.dataset.ls) toggleLaneScroll()
   else if (c && c.dataset.sa) setHideSubagents(!hideSubagents)
