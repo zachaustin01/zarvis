@@ -540,3 +540,13 @@ test('recognizes Antigravity sessions via world.sessions in runPark and via scan
     await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => {})
   }
 })
+
+test('list --by an unknown session is refused instead of listing everyone\'s', async () => {
+  const h = await harness()
+  await h.run(park(W, MGR))
+  const r = await h.run(['list', '--by', id(9)])
+  assert.equal(r.code, 1)
+  assert.deepEqual(r.out, [])
+  assert.match(r.err[0], /is not a live session Zarvis knows/)
+  assert.equal((await h.run(['list', '--by', `local_${id(MGR)}`])).out.length, 1)
+})

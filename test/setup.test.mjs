@@ -257,6 +257,10 @@ test('the installed park command survives clone paths with $, backticks, quotes 
   const template = await fsp.readFile(MANAGER_SRC, 'utf8')
   const base = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-q-'))
   const odd = ['$HOME dir', 'back`tick`', 'dq"uote', "sq'uote", 'sp ace', '$(touch pwned)']  // (a backslash in a directory name is refused by Node's ESM loader itself, whatever the quoting)
+  // `list --by` refuses an id Zarvis does not know, so the session needs a desktop record.
+  const org = path.join(base, 'desktop', 'account', 'org')
+  await fsp.mkdir(org, { recursive: true })
+  await fsp.writeFile(path.join(org, 'local_q.json'), JSON.stringify({ sessionId: 'local_q', cliSessionId: 'aaaaaaaa-0000-4000-8000-000000000000' }))
   for (const name of odd) {
     const clone = path.join(base, name)
     await fsp.mkdir(path.join(clone, 'scripts'), { recursive: true })
@@ -266,7 +270,7 @@ test('the installed park command survives clone paths with $, backticks, quotes 
     const text = render(template, clone)
     const line = text.split('\n').find((l) => l.includes('park.mjs" list'))
     const cmd = line.replace('<your session id>', 'aaaaaaaa-0000-4000-8000-000000000000')
-    const env = { ...process.env, ZARVIS_HOME: path.join(base, 'home'), ZARVIS_DESKTOP_SESSIONS: path.join(base, 'none'), HOME: '/nonexistent-home' }
+    const env = { ...process.env, ZARVIS_HOME: path.join(base, 'home'), ZARVIS_DESKTOP_SESSIONS: path.join(base, 'desktop'), HOME: '/nonexistent-home' }
     const out = await new Promise((resolve) => execFile('sh', ['-c', cmd], { env, cwd: base }, (err, stdout, stderr) => resolve({ err, stdout, stderr })))
     assert.equal(out.err, null, `${name}: ${out.stderr}`)
     assert.match(out.stdout, /nothing parked/, name)
