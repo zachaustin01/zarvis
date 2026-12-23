@@ -477,16 +477,17 @@ async function usableFolder(folder) {
   }
 }
 
+const MAX_BODY = 16 * 1024
+
 function readJson(req) {
   return new Promise((resolve, reject) => {
     let size = 0
     const chunks = []
     req.on('data', (c) => {
       size += c.length
-      if (size > 16 * 1024) {
-        reject(Object.assign(new Error('body too large'), { status: 413 }))
-        req.destroy()
-      } else chunks.push(c)
+      // The rest is read and dropped: cutting the connection would lose the 413 on its way back.
+      if (size > MAX_BODY) reject(Object.assign(new Error('body too large'), { status: 413 }))
+      else chunks.push(c)
     })
     req.on('end', () => {
       try {
