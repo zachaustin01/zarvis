@@ -20,7 +20,7 @@ import { scanDesktopRecords, scanAntigravitySessions } from './lib/sessions.mjs'
 import { newSessionLink, DEFAULT_MAX_AGE_MS, DEFAULT_WORKING_MAX_AGE_MS } from './lib/queue.mjs'
 import { readCues, findCue } from './lib/cues.mjs'
 import { buildHandoffPrompt, buildReviewPrompt, buildCuePrompt, resolveHandoffFolder, resolveReviewFolder, resolveCueFolder, prInfoOf } from './lib/handoff.mjs'
-import { withHolderLinks } from './lib/lookup.mjs'
+import { withHolderLinks, sessionNames } from './lib/lookup.mjs'
 import { buildRows, buildTree, findInTree, handoffTarget, transcriptFor } from './lib/tree.mjs'
 import { appVersion } from './lib/version.mjs'
 import { coalesce } from './lib/coalesce.mjs'
@@ -150,9 +150,7 @@ async function currentClaims(snapshot) {
   const entries = readClaims()
   if (!entries.length) return []
   const { records, deleted, state } = snapshot ?? (await readDesktopAndState())
-  const names = {}
-  for (const r of records) if (r.cliSessionId && r.title) names[r.cliSessionId] = r.title
-  for (const [id, o] of Object.entries(state.overlays)) if (o?.name) names[id] = o.name
+  const names = sessionNames(records, state)
   const now = Date.now()
   for (const e of entries) {
     const prev = claimLastWrite.get(e.claim.root)
@@ -180,10 +178,7 @@ async function currentClaims(snapshot) {
 /** Every resource someone live holds or waits for, with the app's current names for holder and waiters. */
 async function currentResources(snapshot) {
   const { records, state } = snapshot ?? (await readDesktopAndState())
-  const names = {}
-  for (const r of records) if (r.cliSessionId && r.title) names[r.cliSessionId] = r.title
-  for (const [id, o] of Object.entries(state.overlays)) if (o?.name) names[id] = o.name
-  return resourceViews(ZARVIS_HOME, Date.now(), claimProbes, names)
+  return resourceViews(ZARVIS_HOME, Date.now(), claimProbes, sessionNames(records, state))
 }
 
 const EVENTS_SHOWN = 30 // pushed events sent to the browser (it keeps up to 40 and scrolls through them)
@@ -193,9 +188,7 @@ async function currentEvents(snapshot) {
   const events = readEvents(ZARVIS_HOME, EVENTS_SHOWN)
   if (!events.some((e) => e.sessionId)) return events
   const { records, state } = snapshot ?? (await readDesktopAndState())
-  const names = {}
-  for (const r of records) if (r.cliSessionId && r.title) names[r.cliSessionId] = r.title
-  for (const [id, o] of Object.entries(state.overlays)) if (o?.name) names[id] = o.name
+  const names = sessionNames(records, state)
   return events.map((e) => (names[e.sessionId] ? { ...e, name: names[e.sessionId] } : e))
 }
 
