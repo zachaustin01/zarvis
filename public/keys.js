@@ -8,6 +8,7 @@ import { flipPage } from './paging.js'
 import { palette, closePalette, openPalette, pickProject } from './palette-ui.js'
 import { nextView } from './projects.js'
 import { S, selRow, setView, render, items } from './state.js'
+import { cycleTheme } from './theme.js'
 import { setTicker, tickerOpen, setList, listOpen } from './ticker.js'
 import { toggleHelp, helpFlip, closeUpdate, hardRefresh } from './update-help.js'
 import { csDrill, csItems, csSel, commitCostRename, renderCosts, enterCost, leaveCost, moveCost, setCostGroup, costGroup, startCostRename } from './view-costs.js'
@@ -129,6 +130,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === '=' || e.key === '+') zoomSched(-1)
   else if (e.key === '/' && S.view !== 'queue') { e.preventDefault(); $('#flt').focus() }
   else if (e.key === 'b') { e.preventDefault(); setRail(!S.railOpen) }
+  else if (e.key === 'T') { e.preventDefault(); cycleTheme() }
   else if (e.key === 'l') { e.preventDefault(); toggleLanesKey() }
   else if (e.key === 'e') { e.preventDefault(); setTicker(!tickerOpen) }
   else if (e.key === 'E') { e.preventDefault(); setList(!listOpen) }

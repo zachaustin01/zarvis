@@ -17,6 +17,7 @@ import { zoomSched, selectLane } from './view-schedule.js'
 
 export let palette = null // the command palette while open: { q, key, idx, sig, back }
 export const pickProject = () => openPalette('#')
+import { cycleTheme, setTheme } from './theme.js'
 
 // ---- Command palette (Cmd/Ctrl-K): sessions and every key action, fuzzy-searched ----
 const nextViewCmd = (d) => setView(nextView(S.view, d))
@@ -53,6 +54,11 @@ export const RUN = {
   'harness-cycle': cycleHarnessKey,
   'toggle-subagents': toggleSubagentsHidden,
   'queue-lanes': toggleLanesKey,
+  'theme-next': cycleTheme,
+  'theme-hud': () => setTheme('hud'),
+  'theme-synthwave': () => setTheme('synthwave'),
+  'theme-blueprint': () => setTheme('blueprint'),
+  'theme-core': () => setTheme('core'),
   'queue-scroll': toggleLaneScroll,
   'clear-filters': clearQueueFilters,
   'toggle-parked': toggleParkedShown,
