@@ -344,3 +344,7 @@ test('a piped --dry-run larger than the pipe buffer arrives in full', async (t) 
   assert.ok(r.stdout.length > 400 * 1024)
   assert.match(r.stdout, /zarvis-worker[^\n]*SKILL\.md\n$/, 'the last line is there')
 })
+
+test('--claude-only with --antigravity-only is refused', async () => {
+  await assert.rejects(run(['--claude-only', '--antigravity-only', '--dry-run'], () => {}), /cannot be combined/)
+})

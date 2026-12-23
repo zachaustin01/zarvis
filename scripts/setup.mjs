@@ -117,6 +117,8 @@ function parseArgs(argv) {
     else throw new Error(`unknown argument: ${a}`)
   }
 
+  if (args.claudeOnly && args.antigravityOnly) throw new Error('--claude-only and --antigravity-only cannot be combined')
+
   const customClaude = Boolean(args.settings || args.skillsDir)
   const customAgy = Boolean(args.antigravityHooks || args.antigravitySkillsDir)
 
