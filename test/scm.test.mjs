@@ -387,3 +387,12 @@ test('allow-host and remove-host report a corrupt state.json in one line and lea
     assert.equal(await fsp.readFile(file, 'utf8'), '{ nope')
   }
 })
+
+test('scm --json without a subcommand lists the hosts', async (t) => {
+  const { runScmCli } = await import('../lib/scm-cli.mjs')
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-scm-cli-'))
+  t.after(() => fsp.rm(home, { recursive: true, force: true }))
+  const out = []
+  assert.equal(await runScmCli(['--json'], { home, env: {}, log: (s) => out.push(s), errLog: () => {} }), 0)
+  assert.ok(JSON.parse(out[0]).allowed.includes('github.com'))
+})

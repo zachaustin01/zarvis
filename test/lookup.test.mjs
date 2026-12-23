@@ -517,3 +517,8 @@ test('agyParentProject and collectRows inherit the parent project for deleted An
     await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
   }
 })
+
+test('roster flags without a subcommand apply to list', () => {
+  assert.deepEqual(parseArgs(['--json']), parseArgs(['list', '--json']))
+  assert.deepEqual(parseArgs(['--role', 'worker']), parseArgs(['list', '--role', 'worker']))
+})
