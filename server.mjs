@@ -27,7 +27,8 @@ import { appVersion } from './lib/version.mjs'
 import { coalesce } from './lib/coalesce.mjs'
 import { roleRegistry } from './lib/registry.mjs'
 import { readState, setOverlay, setRole, parkSession, unparkSession, setDone, setAcked } from './lib/state.mjs'
-import { readClaims, claimView, realDeps, psLstart } from './lib/claims.mjs'
+import { readClaims, claimView } from './lib/claims.mjs'
+import { cachedProbes } from './lib/probes.mjs'
 import { resourceViews, freeNotifications } from './lib/resources.mjs'
 import { readEvents, appendEvent, buildEvent, scmTransitionEvent } from './lib/events.mjs'
 import { visibleRows, lifecycleOf, archivedParked, resumedParks, isWakeReady } from './lib/lifecycle.mjs'
@@ -285,17 +286,7 @@ async function refreshGitTelemetry() {
 }
 
 // --- checkout claims: read-only; the hook and the claims CLI write them ---
-const lstartOf = new Map() // a live pid's start time never changes, so one `ps` per pid
-const claimProbes = {
-  kill: realDeps.kill,
-  lstart(pid) {
-    if (!lstartOf.has(pid)) {
-      if (lstartOf.size > 500) lstartOf.clear()
-      lstartOf.set(pid, psLstart(pid))
-    }
-    return lstartOf.get(pid)
-  },
-}
+const claimProbes = cachedProbes()
 
 /** Every claim as the UI shows it: holder and sharer names are the app's current titles (or hand-set names) when known. */
 async function currentClaims(snapshot) {
