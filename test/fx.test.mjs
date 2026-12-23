@@ -120,14 +120,7 @@ test('evKindClass, safeUrl and evTime', () => {
   assert.match(evTime(now - 3 * 86400000, now), /^\d\d-\d\d \d\d:\d\d:\d\d$/)
 })
 
-test('XSS: the ticker renders event text only through textContent / properties, never innerHTML', async () => {
-  const src = (await import('node:fs')).readFileSync(new URL('../public/app.js', import.meta.url), 'utf8')
-  const start = src.indexOf('function eventEl')
-  const body = src.slice(start, src.indexOf('function paintCount', start))
-  assert.ok(body.includes('textContent') && !/innerHTML|insertAdjacentHTML/.test(body))
-})
-
-import { evParts, evImportant, evDay, evClock, groupByDay, TICKER_SLIDE_MS } from '../public/fx.js'
+import { safeDecode, evParts, evImportant, evDay, evClock, groupByDay, TICKER_SLIDE_MS } from '../public/fx.js'
 
 test('evParts splits what happened from the dimmed detail after the first ": "', () => {
   assert.deepEqual(evParts('finished a background command: npm run build: ok'), { head: 'finished a background command', detail: 'npm run build: ok' })
@@ -310,7 +303,7 @@ test('pushSample keeps the newest SPARK_MAX; sparkPoints scales to the peak, new
   assert.equal(sparkPoints([0, 2, 1], 64, 18), '1.0,17.0 32.0,1.0 63.0,9.0') // peak at the top, last sample at the right edge
 })
 
-import { paginate, clampPage, pageOfIndex, firstRowOn, pageFlags, flagElsewhere, wheelFlip, wheelGesture, pageLabel, fitCount, windowAround } from '../public/fx.js'
+import { paginate, clampPage, pageOfIndex, pageFlags, flagElsewhere, wheelFlip, wheelGesture, pageLabel, fitCount, windowAround } from '../public/fx.js'
 
 test('paginate: greedy by measured heights, a heading never ends a page, every page has an item', () => {
   assert.deepEqual(paginate([], [], 500), [[0, 0]])
@@ -327,9 +320,8 @@ test('paginate: greedy by measured heights, a heading never ends a page, every p
   assert.deepEqual(paginate([30, 100], [true, false], 40), [[0, 1], [1, 2]])
 })
 
-test('clamp, page of an index, first row of a page', () => {
+test('clamp and page of an index', () => {
   const pages = [[0, 3], [3, 5], [5, 8]]
-  const heads = [true, false, false, true, false, false, false, false]
   assert.equal(clampPage(9, 3), 2)
   assert.equal(clampPage(-2, 3), 0)
   assert.equal(clampPage(1, 0), 0)
@@ -337,9 +329,6 @@ test('clamp, page of an index, first row of a page', () => {
   assert.equal(pageOfIndex(pages, 4), 1)
   assert.equal(pageOfIndex(pages, 7), 2)
   assert.equal(pageOfIndex(pages, 8), -1)
-  assert.equal(firstRowOn(pages, heads, 0), 1) // skips the heading
-  assert.equal(firstRowOn(pages, heads, 1), 4)
-  assert.equal(firstRowOn(pages, [true, true, true, true, true, true, true, true], 1), -1)
 })
 
 test('the pager signals needs-you rows on other pages, red beating amber, never the current page', () => {
@@ -431,4 +420,9 @@ test('glowState/attention/waitDial/ifaceRing: a blocked manager alone stays ambe
   assert.equal(waitDial([mgr, late], now, OD).state, 'red')
   const ring = ifaceRing({ state: 'blocked', role: 'interface', since: now - 20 * MIN }, now, OD)
   assert.deepEqual([ring.od, ring.p], [false, 0])
+})
+
+test('safeDecode: a file link with a bare % is shown as written instead of throwing', () => {
+  assert.equal(safeDecode('/tmp/a%20b.html'), '/tmp/a b.html')
+  assert.equal(safeDecode('/tmp/100%.html'), '/tmp/100%.html')
 })

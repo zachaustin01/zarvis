@@ -1,8 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 
@@ -11,6 +9,7 @@ import { renderRoster } from '../lib/roster.mjs'
 import { runClaims } from '../lib/claims-cli.mjs'
 import { runPark } from '../lib/park-cli.mjs'
 import { claimId, claimsDir } from '../lib/claims.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const git = (cwd, ...args) =>
   execFileSync('git', ['-C', cwd, ...args], {
@@ -78,9 +77,8 @@ test('isGitStatusEnabled respects ZARVIS_GIT_STATUS=0 and state.gitStatus === fa
   assert.equal(isGitStatusEnabled({ gitStatus: false }, {}), false)
 })
 
-test('createGitInspector caches by mtime, supports linked worktrees, and detects real git states', async (t) => {
-  const base = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-git-status-'))
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }))
+test('createGitInspector caches by mtime, supports linked worktrees, and detects real git states', async () => {
+  const base = tmpDir('zarvis-git-status-')
 
   const repo = path.join(base, 'repo')
   const wt = path.join(base, 'wt-feat')
@@ -128,9 +126,8 @@ test('createGitInspector caches by mtime, supports linked worktrees, and detects
   assert.equal((await inspector.inspect(repo)).op, 'rebase')
 })
 
-test('renderRoster and claims CLI surface git telemetry', async (t) => {
-  const base = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-claims-git-'))
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }))
+test('renderRoster and claims CLI surface git telemetry', async () => {
+  const base = tmpDir('zarvis-claims-git-')
 
   const repo = path.join(base, 'repo')
   const home = path.join(base, 'home')
@@ -169,9 +166,8 @@ test('renderRoster and claims CLI surface git telemetry', async (t) => {
   assert.match(roster, /1 dirty/)
 })
 
-test('park-cli refuses done/done-children on dirty held worktrees unless --force, and warns on park', async (t) => {
-  const base = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-park-git-'))
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }))
+test('park-cli refuses done/done-children on dirty held worktrees unless --force, and warns on park', async () => {
+  const base = tmpDir('zarvis-park-git-')
 
   const home = path.join(base, 'home')
   const stateFile = path.join(home, 'state.json')
@@ -202,12 +198,12 @@ test('park-cli refuses done/done-children on dirty held worktrees unless --force
       { sessionId: 'local_mgr', cliSessionId: mgrId, title: 'Manager', cwd: base, createdAt: now - 10000, lastActivityAt: now - 1000 },
       { sessionId: 'local_wrk', cliSessionId: wrkId, title: 'Worker', cwd: repo, createdAt: now - 10000, lastActivityAt: now - 1000 },
     ],
-    sessions: [],
+    antigravity: [],
     roles: {
       [mgrId]: { role: 'manager', parent: '' },
       [wrkId]: { role: 'worker', parent: mgrId },
     },
-    blocked: [],
+    markers: [],
     working: [],
   }
 

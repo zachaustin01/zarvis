@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { classify, childrenOf, NO_ROLE, roleMarker, rolePrompt, isNewSessionRole } from '../lib/roles.mjs'
 import { renderRoster, renderMine, visibleInterfaces, isGhostInterface } from '../lib/roster.mjs'
@@ -11,9 +10,9 @@ import { buildRoleTag, spawnsWorker } from '../hooks/zarvis-hook.mjs'
 import { spawnSync } from 'node:child_process'
 import { runPark } from '../lib/park-cli.mjs'
 import { buildLookup } from '../lib/lookup.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
+import { id, rec } from './helpers/fixtures.mjs'
 
-const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
-const rec = (n, extra = {}) => ({ sessionId: `local_${id(n)}`, cliSessionId: id(n), title: `S${n}`, cwd: `/r/${n}`, ...extra })
 const spawnedBy = (n) => ({ spawnedFrom: { sessionId: `local_${id(n)}` } })
 
 test('explicit tags win; a worker spawned by a tagged manager attaches to it', () => {
@@ -56,7 +55,7 @@ test('a manager with a blocked worker rolls up as waiting_on_child, never as nee
 })
 
 test('registry: setRole stores a worker parent, clears on empty, rejects bad roles', async () => {
-  const file = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-')), 'state.json')
+  const file = path.join(tmpDir('zarvis-'), 'state.json')
   await setRole(id(3), 'worker', id(2), file)
   assert.equal((await readState(file)).roles[id(3)].parent, id(2))
   await setRole(id(3), '', '', file)
@@ -133,7 +132,7 @@ test('an explicit no-role beats a hook tag and spawn inference, and a later hand
   const records = [rec(1), rec(2, spawnedBy(1)), rec(3, spawnedBy(1))]
   const hook = { [id(1)]: { role: 'manager' }, [id(2)]: { role: 'interface' } } // as roleRegistry merges them
   const set = async (n, role, parent = '') => {
-    const file = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-')), 'state.json')
+    const file = path.join(tmpDir('zarvis-'), 'state.json')
     await setRole(id(n), role, parent, file)
     return (await readState(file)).roles
   }
@@ -148,7 +147,7 @@ test('an explicit no-role beats a hook tag and spawn inference, and a later hand
 })
 
 test('setRole stores NO_ROLE with no parent; empty still drops the entry', async () => {
-  const file = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-')), 'state.json')
+  const file = path.join(tmpDir('zarvis-'), 'state.json')
   await setRole(id(3), NO_ROLE, id(2), file)
   assert.equal((await readState(file)).roles[id(3)].role, NO_ROLE)
   assert.equal((await readState(file)).roles[id(3)].parent, undefined)
@@ -256,18 +255,18 @@ test('aged-out Antigravity swarm worker with pre-enriched agyMeta retains runtim
 
 test('classify is pure and does no Antigravity filesystem I/O when agyMeta is omitted', async () => {
   const prevAgyHome = process.env.ANTIGRAVITY_HOME
-  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-roles-pure-'))
-  process.env.ANTIGRAVITY_HOME = tmpDir
+  const agyHome = tmpDir('zarvis-roles-pure-')
+  process.env.ANTIGRAVITY_HOME = agyHome
   try {
     const workerId = id(8)
     const mgrId = id(2)
-    const trDir = path.join(tmpDir, 'brain', workerId, '.system_generated', 'logs')
+    const trDir = path.join(agyHome, 'brain', workerId, '.system_generated', 'logs')
     await fsp.mkdir(trDir, { recursive: true })
-    await fsp.writeFile(path.join(trDir, 'transcript.jsonl'), JSON.stringify({
+    await fsp.writeFile(path.join(trDir, 'transcript.jsonl'), `${JSON.stringify({
       step_index: 0,
       type: 'SYSTEM_MESSAGE',
       content: `sender=${mgrId} [swarm] You have just started. Your assignment (recorded on the board as #1 for @worker-1): pure test`,
-    }) + '\n')
+    })}\n`)
 
     const nodes = classify({
       records: [],
@@ -283,7 +282,6 @@ test('classify is pure and does no Antigravity filesystem I/O when agyMeta is om
   } finally {
     if (prevAgyHome === undefined) delete process.env.ANTIGRAVITY_HOME
     else process.env.ANTIGRAVITY_HOME = prevAgyHome
-    await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
   }
 })
 
@@ -364,7 +362,7 @@ test('spawnsWorker detects Claude worker launches without false positives on edi
 })
 
 test('Claude hook auto-promotes untagged session to manager on worker spawn (PreToolUse / PostToolUse), never overwrites existing tag, and enables park CLI (#18)', async () => {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-hook-promote-'))
+  const home = tmpDir('zarvis-hook-promote-')
   const hook = new URL('../hooks/zarvis-hook.mjs', import.meta.url).pathname
   const runHook = (mode, payload) =>
     spawnSync(process.execPath, [hook, mode], { input: JSON.stringify(payload), env: { ...process.env, ZARVIS_HOME: home } })
@@ -417,7 +415,7 @@ test('Claude hook auto-promotes untagged session to manager on worker spawn (Pre
     deps: {
       records: [rec(2), rec(3)],
       roles: { [untaggedMgr]: promoted, [workerId]: { role: 'worker', parent: untaggedMgr } },
-      blocked: [],
+      markers: [],
       working: [],
     },
     stateFile,
@@ -468,7 +466,7 @@ test('renderRoster and buildLookup suppress duplicate untitled zero-activity int
     branchOf: async () => '',
   }
   const prevAgy = process.env.ANTIGRAVITY_HOME
-  const tmpAgy = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-lookup-agy-'))
+  const tmpAgy = tmpDir('zarvis-lookup-agy-')
   process.env.ANTIGRAVITY_HOME = tmpAgy
   try {
     const defaultList = await buildLookup({ ...world, all: false })
@@ -478,7 +476,6 @@ test('renderRoster and buildLookup suppress duplicate untitled zero-activity int
   } finally {
     if (prevAgy === undefined) delete process.env.ANTIGRAVITY_HOME
     else process.env.ANTIGRAVITY_HOME = prevAgy
-    await fsp.rm(tmpAgy, { recursive: true, force: true }).catch(() => {})
   }
 })
 

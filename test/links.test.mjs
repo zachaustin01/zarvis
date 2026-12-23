@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { autoLinksFor, logAutoLinks, cleanUrl, cleanLabel, parseLink, addLink, removeLink, readLinks, readAllLinks, clearLinks, linksFile, MAX_LINKS } from '../lib/links.mjs'
 import { runLink, parseArgs } from '../lib/links-cli.mjs'
@@ -9,8 +8,7 @@ import { buildLookup } from '../lib/lookup.mjs'
 import { runRoster } from '../lib/roster-cli.mjs'
 import { startServer } from './helpers/server.mjs'
 
-const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
-const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-links-'))
+const tmp = () => tmpDir('zarvis-links-')
 const A = id(1)
 
 test('cleanUrl accepts http(s), including localhost, and normalises', () => {
@@ -109,12 +107,7 @@ test('clearLinks removes a session file and tolerates none', async () => {
 })
 
 // --- the CLI ---
-async function cli(home, argv, extra = {}) {
-  const out = []
-  const err = []
-  const code = await runLink(argv, { home, env: {}, log: (l) => out.push(l), err: (l) => err.push(l), ...extra })
-  return { code, out, err }
-}
+const cli = (home, argv, extra = {}) => runCli(runLink, argv, { home, env: {}, ...extra })
 
 test('parseArgs reads flags and rejects unknown ones', () => {
   assert.deepEqual(parseArgs(['add', 'https://a.com', '--label', 'L', '--by', 'x']), { cmd: 'add', arg: 'https://a.com', label: 'L', by: 'x', json: false })
@@ -276,6 +269,8 @@ test('server: /api/open-link only acts on a file link that session posted', asyn
 })
 
 import { modeFor } from '../lib/links.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
+import { cli as runCli, id } from './helpers/fixtures.mjs'
 test('modeFor judges the real target: a document name that points at a script is only revealed', () => {
   assert.equal(modeFor('/t/report.html'), 'open')
   assert.equal(modeFor('/t/evil.command'), 'reveal')
@@ -528,4 +523,12 @@ test('Claude zarvis-hook.mjs work mode auto-pins PR URLs and HTML reports end-to
     { url: 'https://github.com/zachaustin01/zarvis/pull/21', label: 'PR #21' },
     { url: fileUrlOf(report), label: 'Weekly Summary' },
   ])
+})
+
+test('a file URL with a bare % names the file with that character, and can be opened', () => {
+  assert.equal(cleanUrl('file:///tmp/100%.html'), 'file:///tmp/100%25.html')
+  assert.equal(cleanUrl('file:///tmp/100%25.html'), 'file:///tmp/100%25.html')
+  assert.deepEqual(openPlan('file:///tmp/100%.html'), { path: '/tmp/100%.html', mode: 'open' })
+  assert.deepEqual(parseLink({ url: 'file:///tmp/100%.html' }), { url: 'file:///tmp/100%25.html', label: '100%.html' })
+  assert.equal(cleanUrl('file:///tmp/%e9.html'), '', 'escapes that are not UTF-8 name no file')
 })

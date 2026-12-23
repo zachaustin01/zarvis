@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { run, render } from '../scripts/setup.mjs'
 import { detectPolicy, policyEffects, pluginHooksText, withPluginEnv, withoutPluginEnv, envDirs, pluginEnvSource, PLUGIN_DIRS_ENV } from '../lib/plugin-install.mjs'
 import { hasHooks, HOOK_EVENTS } from '../lib/hook-config.mjs'
 import { fileURLToPath } from 'node:url'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const HOOK_PATH = fileURLToPath(new URL('../hooks/zarvis-hook.mjs', import.meta.url))
 const policy = (over = {}) => async () => ({ skillsDir: null, settingsHooks: null, pluginHooks: null, reasons: [], unknown: 'test', ...over })
@@ -16,7 +16,7 @@ const exists = (p) => fsp.access(p).then(() => true, () => false)
 const SRC = (name) => new URL(`../skills/${name}/SKILL.md`, import.meta.url)
 
 async function sandbox(settingsData) {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-plugin-'))
+  const dir = tmpDir('zarvis-plugin-')
   const settings = path.join(dir, 'settings.json')
   if (settingsData) await fsp.writeFile(settings, JSON.stringify(settingsData))
   const loose = (n) => path.join(dir, 'skills', n, 'SKILL.md')
@@ -176,7 +176,7 @@ async function linkedPlugin(root, targets) {
 }
 
 test('setup run from a Claude session never touches the plugin root CLAUDE_CODE_PLUGIN_DIRS names in the real environment (#43)', async () => {
-  const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-outside-'))
+  const outside = tmpDir('zarvis-outside-')
   const targets = path.join(outside, 'targets')
   for (const n of NAMES) {
     await fsp.mkdir(path.join(targets, n), { recursive: true })

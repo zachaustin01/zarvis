@@ -1,41 +1,46 @@
 #!/usr/bin/env node
-// Zarvis: read-only attention queue over Claude Code desktop sessions. Zero dependencies.
+// Zarvis: the local server. It serves the dashboard in public/, pushes the Claude Code and Antigravity sessions
+// that need attention, and runs the dashboard's actions (open, rename, classify, park and so on). Loopback only.
+// Zero dependencies.
 import http from 'node:http'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { readMarkers, hookStatus, WORKING_DIR, ZARVIS_HOME } from './lib/markers.mjs'
-import { classify, childrenOf, foldScheduledRuns, roleMarker, rolePrompt, isNewSessionRole, NO_ROLE } from './lib/roles.mjs'
+import { roleMarker, rolePrompt, isNewSessionRole, NO_ROLE } from './lib/roles.mjs'
 import { readAllTasks } from './lib/tasks.mjs'
 import { readAllLinks, readLinks, openPlan, modeFor } from './lib/links.mjs'
-import { createScmObserver, prSummariesForLinks } from './lib/scm.mjs'
+import { createScmObserver } from './lib/scm.mjs'
 import { readAllReports } from './lib/reports.mjs'
-import { annotateReview, ackEntry } from './lib/review.mjs'
+import { ackEntry } from './lib/review.mjs'
 import { readJobs } from './lib/schedule.mjs'
 import { scheduleView } from './lib/schedule-view.mjs'
-import { renderRoster, visibleInterfaces } from './lib/roster.mjs'
+import { renderRoster } from './lib/roster.mjs'
 import { promptsOf } from './lib/prompts.mjs'
-import { scanDesktopRecords, scanAntigravitySessions, gitBranchOf, findTranscript } from './lib/sessions.mjs'
-import { newSessionLink, deepLinkFor, splitWorktree, projectPathOf, projectNameOf, initiativeOf, pickRecord, DEFAULT_MAX_AGE_MS, DEFAULT_WORKING_MAX_AGE_MS } from './lib/queue.mjs'
+import { scanDesktopRecords, scanAntigravitySessions } from './lib/sessions.mjs'
+import { newSessionLink, DEFAULT_MAX_AGE_MS, DEFAULT_WORKING_MAX_AGE_MS } from './lib/queue.mjs'
 import { readCues, findCue } from './lib/cues.mjs'
 import { buildHandoffPrompt, buildReviewPrompt, buildCuePrompt, resolveHandoffFolder, resolveReviewFolder, resolveCueFolder, prInfoOf } from './lib/handoff.mjs'
-import { collectRows, cwdsOf, enrichAgyMeta, nameFn, withHolderLinks, agyParentProject, projectResolver } from './lib/lookup.mjs'
-import { contextOf, contextWindow, workerWarnTokens, applyWorkerWarn } from './lib/context.mjs'
+import { withHolderLinks, sessionNames } from './lib/lookup.mjs'
+import { buildRows, buildTree, findInTree, handoffTarget, transcriptFor } from './lib/tree.mjs'
 import { appVersion } from './lib/version.mjs'
+import { coalesce } from './lib/coalesce.mjs'
+import { DRY_OPEN, openUrl, openPath, openNewSession, openAntigravitySession } from './lib/open.mjs'
 import { roleRegistry } from './lib/registry.mjs'
 import { readState, setOverlay, setRole, parkSession, unparkSession, setDone, setAcked } from './lib/state.mjs'
-import { readClaims, claimView, realDeps, psLstart } from './lib/claims.mjs'
+import { readClaims, claimView } from './lib/claims.mjs'
+import { cachedProbes } from './lib/probes.mjs'
 import { resourceViews, freeNotifications } from './lib/resources.mjs'
 import { readEvents, appendEvent, buildEvent, scmTransitionEvent } from './lib/events.mjs'
-import { visibleRows, lifecycleOf, archivedParked, resumedParks, isWakeReady } from './lib/lifecycle.mjs'
-import { readTags, resolveProject } from './lib/project-tags.mjs'
+import { visibleRows, resumedParks } from './lib/lifecycle.mjs'
+import { readTags } from './lib/project-tags.mjs'
 import { createUsageScanner } from './lib/usage.mjs'
 import { costsReport } from './lib/costs-cli.mjs'
-import { liveDeps } from './lib/roster-cli.mjs'
+import { liveDeps } from './lib/world.mjs'
+import { writeAtomic } from './lib/files.mjs'
 import { normalizeRange, normalizeProvider } from './lib/costs.mjs'
-import { inspectWorkspace, cachedWorkspace, invalidateWorkspace, gitSummary, isGitStatusEnabled } from './lib/git-status.mjs'
+import { inspectWorkspace, invalidateWorkspace, isGitStatusEnabled, gitFor, liveBranch } from './lib/git-status.mjs'
 import {
   readNotifications,
   appendNotifications,
@@ -54,7 +59,7 @@ const HOST = '127.0.0.1' // loopback only, by design
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public')
 const MAX_AGE_MS = (Number(process.env.ZARVIS_MAX_AGE_HOURS) || DEFAULT_MAX_AGE_MS / 3600000) * 3600000
 const WORKING_MAX_AGE_MS = (Number(process.env.ZARVIS_WORKING_MAX_AGE_MIN) || DEFAULT_WORKING_MAX_AGE_MS / 60000) * 60000
-const DRY_OPEN = process.env.ZARVIS_DRY_OPEN === '1' // report the URL instead of opening it
+const ROW_LIMITS = { home: ZARVIS_HOME, maxAgeMs: MAX_AGE_MS, workingMaxAgeMs: WORKING_MAX_AGE_MS }
 const OS_NOTIFICATIONS = process.env.ZARVIS_OS_NOTIFICATIONS === '1'
 const KEYSTROKES_ALLOWED = process.env.ZARVIS_KEYSTROKES === '1' || process.env.ZARVIS_MAC_AUTOMATION === '1' || process.argv.includes('--keystrokes')
 const KEYSTROKES_FORBIDDEN = process.env.ZARVIS_KEYSTROKES === '0' || process.env.ZARVIS_MAC_AUTOMATION === '0'
@@ -92,182 +97,28 @@ async function readDesktopAndState() {
   return { records, deleted, state }
 }
 
-/** One consistent read of the filesystem sources that every per-tick projection shares. */
+/** One consistent read of the filesystem sources: a world (lib/tree.mjs). */
 async function readWorldSnapshot() {
-  const [markers, working, { records, deleted, state }] = await Promise.all([
+  const [markers, working, { records, deleted, state }, tasks, tags, links, reports] = await Promise.all([
     readMarkers(),
     readMarkers(WORKING_DIR),
     readDesktopAndState(),
-  ])
-  return { markers, working, records, deleted, state }
-}
-
-/** Every hook-signalled session with its lifecycle facts; parked and done ones included. */
-async function allRows(snapshot) {
-  const { markers, working, records, deleted, state } = snapshot ?? (await readWorldSnapshot())
-  const roles = await roleRegistry(state)
-  const { rows } = await collectRows({ markers, working, tasks: await readAllTasks(ZARVIS_HOME), records, deleted, state, roles, projectTags: await readTags(ZARVIS_HOME), maxAgeMs: MAX_AGE_MS, workingMaxAgeMs: WORKING_MAX_AGE_MS })
-  // Approximate context use per row, from the transcript tail (cached by mtime and size). Server-side only:
-  // the file path never reaches the browser, and a session with no usage yet gets no `ctx` at all.
-  const win = contextWindow()
-  const workerWarn = workerWarnTokens(ZARVIS_HOME)
-  const [links, reports] = await Promise.all([readAllLinks(ZARVIS_HOME), readAllReports(ZARVIS_HOME)]) // posted with `npm run link` / `npm run report`; re-validated on read
-  const scmCache = scmObserver.getCache()
-  const now = Date.now()
-  // Ready for review is decided here, once (lib/review.mjs): the queue, roster.md, the roster CLI and notifications read it.
-  const out = await Promise.all(
-    rows.map(async ({ transcript, ...r }) => {
-      const file = transcript || (await transcriptFor(r.sessionId))
-      const rawCtx = await contextOf(file, win)
-      const ctx = r.role === 'worker' ? applyWorkerWarn(rawCtx, workerWarn) : rawCtx
-      const git = r.role !== 'manager' ? gitFor(r.cwd, state) : null
-      const pr = prSummariesForLinks(links[r.sessionId] || [], scmCache)
-      const wakeReady = r.wakeReady || isWakeReady(r.parked, now, pr)
-      const branch = liveBranch(git) || r.branch
-      return { ...r, branch, ...(ctx ? { ctx } : {}), links: links[r.sessionId] || [], pr, wakeReady, report: reports[r.sessionId] || null, ...(git ? { git } : {}) }
-    }),
-  )
-  return annotateReview(out, { roles, acked: state.acked })
-}
-
-const transcriptFiles = new Map() // CLI session id -> transcript path, for rows with no hook-reported path
-async function transcriptFor(sessionId) {
-  if (transcriptFiles.has(sessionId)) return transcriptFiles.get(sessionId)
-  const file = (await findTranscript(sessionId))?.file || ''
-  if (file) {
-    if (transcriptFiles.size > 1000) transcriptFiles.clear()
-    transcriptFiles.set(sessionId, file) // a miss is not cached: the file may appear later
-  }
-  return file
-}
-
-/** The "Needs you" queue: done and parked sessions filtered out (see lifecycle.visibleRows). */
-async function currentQueue(snapshot) {
-  return visibleRows(await allRows(snapshot))
-}
-
-const RECENT_MS = 7 * 24 * 3600 * 1000
-const STATE_RANK = { blocked: 0, waiting_on_child: 1, working: 2, idle: 3 }
-
-/** The role tree: the interface pinned, managers with their workers, then everything unclassified. */
-async function currentTree(snapshot) {
-  const snap = snapshot ?? (await readWorldSnapshot())
-  const { records, state, markers, working } = snap
-  const [queue, roles, links, reports, projectTags] = await Promise.all([
-    allRows(snap),
-    roleRegistry(state),
-    readAllLinks(ZARVIS_HOME),
-    readAllReports(ZARVIS_HOME),
+    readAllTasks(ZARVIS_HOME),
     readTags(ZARVIS_HOME),
+    readAllLinks(ZARVIS_HOME), // posted with `npm run link` / `npm run report`; re-validated on read
+    readAllReports(ZARVIS_HOME),
   ])
-  const allCwds = { ...cwdsOf(markers), ...cwdsOf(working), ...cwdsOf(queue) }
-  const agyMeta = enrichAgyMeta({ records, roles, sessions: queue, cwds: allCwds })
-  const nodes = classify({ records, roles, cwds: allCwds, sessions: queue, agyMeta, projectOf: projectResolver(projectTags) })
-  const rowOf = new Map(queue.map((r) => [r.sessionId, r]))
-  const projectOf = (n, derived) => {
-    const { project, source } = resolveProject(n.sessionId, { managerId: n.managerId, derived, tags: projectTags })
-    return { project, projectSource: source }
-  }
-  const kids = childrenOf(nodes)
-  const now = Date.now()
-  const recent = new Map(records.map((r) => [r.cliSessionId, Number(r.lastActivityAt) || Number(r.createdAt) || (r.sessionId ? now : 0)]))
-  // Branch for every session, not just ones with a hook signal: the record's, else the checkout's HEAD.
-  const recOf = new Map(records.map((r) => [r.cliSessionId, r]))
-  const branchOf = new Map(
-    await Promise.all([...nodes.values()].map(async (n) => [n.sessionId, recOf.get(n.sessionId)?.branch || (n.cwd ? await gitBranchOf(n.cwd) : '')])),
-  )
-  const scmCache = scmObserver.getCache()
-  const view = (n) => {
-    const row = rowOf.get(n.sessionId)
-    const overlay = state.overlays[n.sessionId]?.name || ''
-    const worktree = row?.worktree || recOf.get(n.sessionId)?.worktreeName || splitWorktree(n.cwd).worktree
-    const git = n.role !== 'manager' ? (row?.git ?? gitFor(n.cwd, state)) : null
-    const branch = liveBranch(git) || row?.branch || branchOf.get(n.sessionId) || ''
-    const pr = prSummariesForLinks(links[n.sessionId] || [], scmCache)
-    return {
-      sessionId: n.sessionId,
-      desktopSessionId: n.desktopSessionId,
-      branch,
-      worktree,
-      initiative: row?.initiative ?? initiativeOf(branch, worktree),
-      runtime: row?.runtime ?? n.runtime ?? (recOf.has(n.sessionId) ? 'claude' : (String(n.cwd || '').includes('antigravity') ? 'antigravity' : 'claude')),
-      link: row?.link ?? (n.runtime === 'antigravity' ? `antigravity://conversation/${n.sessionId}` : deepLinkFor(n.desktopSessionId)),
-      title: n.title,
-      overlay,
-      name: overlay || n.title,
-      role: n.role,
-      suggested: n.suggested,
-      warnings: n.warnings,
-      state: row?.state ?? 'unknown', // no hook signal: never guess
-      lastActivityAt: row?.since || recent.get(n.sessionId) || 0, // the app's last-activity time; shown on "no signal" rows and used to sort
-      kind: row?.kind ?? '',
-      ctx: row?.ctx ?? null,
-      links: links[n.sessionId] || [],
-      pr,
-      report: reports[n.sessionId] || null,
-      readyForReview: Boolean(row?.readyForReview),
-      reviewSummary: row?.reviewSummary || '',
-      acknowledged: Boolean(row?.acknowledged),
-      resultAt: row?.resultAt || 0,
-      tasks: row?.tasks ?? { count: 0, items: [] },
-      blockedChildren: row?.blockedChildren ?? [],
-      task: n.task || '',
-      runAt: n.runAt || 0,
-      ...(git ? { git } : {}),
-      ...projectOf(n, row?.folderProject || agyParentProject({ sessionId: n.sessionId, cwd: n.cwd }, nodes, rowOf) || projectNameOf(n.cwd, recOf.get(n.sessionId)?.originCwd)),
-      ...lifecycleOf(state, n.sessionId, now, nameFn(nodes, state), pr),
-    }
-  }
-  const byState = (a, b) => (STATE_RANK[a.state] ?? 9) - (STATE_RANK[b.state] ?? 9) || (b.lastActivityAt || 0) - (a.lastActivityAt || 0) || a.name.localeCompare(b.name)
-  const all = [...nodes.values()]
-  const managers = all
-    .filter((n) => n.role === 'manager')
-    .map((n) => ({ ...view(n), children: foldScheduledRuns((kids.get(n.sessionId) || []).map(view).sort(byState)) }))
-    .sort(byState)
-  // Anything with a hook signal, plus recent activity, so old sessions don't swamp the bucket.
-  const unclassified = foldScheduledRuns(
-    all
-      .filter((n) => n.role === 'unclassified' && (rowOf.has(n.sessionId) || now - (recent.get(n.sessionId) || 0) < RECENT_MS))
-      .map(view)
-      .sort(byState),
-  )
-  const orphans = foldScheduledRuns(all.filter((n) => n.role === 'worker' && !kids.get(n.managerId)?.includes(n)).map(view).sort(byState))
-  // Parked sessions whose app record is archived: shown only in the Parked view (and the roster), never in the tree or queue.
-  const archived = archivedParked(records, state, roles).map((n) => {
-    const worktree = splitWorktree(n.cwd).worktree
-    const pr = prSummariesForLinks(links[n.sessionId] || [], scmCache)
-    return {
-      ...n,
-      worktree,
-      initiative: initiativeOf(n.branch, worktree),
-      runtime: n.runtime || 'claude',
-      link: n.runtime === 'antigravity' ? `antigravity://conversation/${n.sessionId}` : deepLinkFor(n.desktopSessionId),
-      overlay: state.overlays[n.sessionId]?.name || '',
-      name: state.overlays[n.sessionId]?.name || n.title,
-      suggested: '',
-      warnings: [],
-      state: 'unknown',
-      kind: '',
-      links: links[n.sessionId] || [],
-      pr,
-      report: reports[n.sessionId] || null,
-      blockedChildren: [],
-      ...projectOf(n, projectNameOf(n.cwd, n.originCwd)),
-      ...lifecycleOf(state, n.sessionId, now, nameFn(nodes, state), pr),
-    }
-  })
-  const interfaces = visibleInterfaces(all.filter((n) => n.role === 'interface').map(view))
-  if (interfaces.length <= 1) {
-    for (const i of interfaces) i.warnings = i.warnings.filter((w) => w !== 'more than one interface session')
-  }
-  return { interface: interfaces, managers, orphans, unclassified, archived }
+  return { markers, working, records, deleted, state, tasks, tags, links, reports, roles: await roleRegistry(state), scmCache: scmObserver.getCache() }
 }
+
+// The last scan's world with its rows, claims and resources: the stream, /api/tree and roster.md all show this one.
+let world = null
+const latest = async () => (world || (await tick()), world)
+/** A scan that starts after this call, for a request that acts on what it reads. */
+const refreshed = async () => (await tick(), world)
+const treeOf = (w) => (w.tree ||= buildTree(w, w.rows))
 
 // --- git workspace telemetry: cached read-only probes refreshed asynchronously off the 1s tick() loop ---
-const gitFor = (cwd, state) => (cwd && isGitStatusEnabled(state) ? gitSummary(cachedWorkspace(cwd)) : null)
-/** The branch the checkout is on now, from live git telemetry; '' when unknown or detached. Wins over the
- * branch recorded when the session started (desktop record or first transcript line), which goes stale. */
-const liveBranch = (git) => (git?.branch && !git.branch.startsWith('detached@') ? git.branch : '')
 const claimLastWrite = new Map() // root -> lastWrite seen, to invalidate cached git status when a claim advances
 
 async function refreshGitTelemetry() {
@@ -284,26 +135,14 @@ async function refreshGitTelemetry() {
 }
 
 // --- checkout claims: read-only; the hook and the claims CLI write them ---
-const lstartOf = new Map() // a live pid's start time never changes, so one `ps` per pid
-const claimProbes = {
-  kill: realDeps.kill,
-  lstart(pid) {
-    if (!lstartOf.has(pid)) {
-      if (lstartOf.size > 500) lstartOf.clear()
-      lstartOf.set(pid, psLstart(pid))
-    }
-    return lstartOf.get(pid)
-  },
-}
+const claimProbes = cachedProbes()
 
 /** Every claim as the UI shows it: holder and sharer names are the app's current titles (or hand-set names) when known. */
 async function currentClaims(snapshot) {
   const entries = readClaims()
   if (!entries.length) return []
   const { records, deleted, state } = snapshot ?? (await readDesktopAndState())
-  const names = {}
-  for (const r of records) if (r.cliSessionId && r.title) names[r.cliSessionId] = r.title
-  for (const [id, o] of Object.entries(state.overlays)) if (o?.name) names[id] = o.name
+  const names = sessionNames(records, state)
   const now = Date.now()
   for (const e of entries) {
     const prev = claimLastWrite.get(e.claim.root)
@@ -331,10 +170,7 @@ async function currentClaims(snapshot) {
 /** Every resource someone live holds or waits for, with the app's current names for holder and waiters. */
 async function currentResources(snapshot) {
   const { records, state } = snapshot ?? (await readDesktopAndState())
-  const names = {}
-  for (const r of records) if (r.cliSessionId && r.title) names[r.cliSessionId] = r.title
-  for (const [id, o] of Object.entries(state.overlays)) if (o?.name) names[id] = o.name
-  return resourceViews(ZARVIS_HOME, Date.now(), claimProbes, names)
+  return resourceViews(ZARVIS_HOME, Date.now(), claimProbes, sessionNames(records, state))
 }
 
 const EVENTS_SHOWN = 30 // pushed events sent to the browser (it keeps up to 40 and scrolls through them)
@@ -344,135 +180,8 @@ async function currentEvents(snapshot) {
   const events = readEvents(ZARVIS_HOME, EVENTS_SHOWN)
   if (!events.some((e) => e.sessionId)) return events
   const { records, state } = snapshot ?? (await readDesktopAndState())
-  const names = {}
-  for (const r of records) if (r.cliSessionId && r.title) names[r.cliSessionId] = r.title
-  for (const [id, o] of Object.entries(state.overlays)) if (o?.name) names[id] = o.name
+  const names = sessionNames(records, state)
   return events.map((e) => (names[e.sessionId] ? { ...e, name: names[e.sessionId] } : e))
-}
-
-function openUrl(url) {
-  if (DRY_OPEN) return Promise.resolve()
-  const [cmd, args] =
-    process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : ['xdg-open', [url]]
-  return new Promise((resolve, reject) => execFile(cmd, args, { timeout: 10000 }, (err) => (err ? reject(err) : resolve())))
-}
-
-function copyToClipboard(text) {
-  if (!text || DRY_OPEN) return Promise.resolve()
-  return new Promise((resolve) => {
-    if (process.platform === 'darwin') {
-      const p = execFile('pbcopy', [], () => resolve())
-      p.stdin.end(text)
-    } else {
-      resolve()
-    }
-  })
-}
-
-function openAntigravity(folder) {
-  if (DRY_OPEN) return Promise.resolve()
-  const [cmd, args] =
-    process.platform === 'darwin'
-      ? ['open', folder ? ['-a', 'Antigravity', folder] : ['-a', 'Antigravity']]
-      : process.platform === 'win32'
-      ? ['cmd.exe', ['/c', 'start', 'antigravity', ...(folder ? [folder] : [])]]
-      : ['antigravity', folder ? [folder] : []]
-  return new Promise((resolve, reject) => execFile(cmd, args, { timeout: 10000 }, (err) => (err ? reject(err) : resolve())))
-}
-
-function openNewAntigravitySession(prompt, folder, allowKeystrokes = false) {
-  if (DRY_OPEN) return Promise.resolve({ ok: true, keystrokesUsed: Boolean(allowKeystrokes), keystrokeFailed: false })
-  if (process.platform === 'darwin' && allowKeystrokes) {
-    return new Promise((resolve) => {
-      // 1. Copy prompt to macOS clipboard first
-      const cp = execFile('pbcopy', [], () => {
-        // 2. Activate Antigravity, send Cmd+N (key code 45) to start a New Conversation, then Cmd+V (key code 9) to paste prompt
-        const script = `
-tell application "Antigravity" to activate
-delay 0.5
-tell application "System Events"
-  tell process "Antigravity"
-    key code 45 using {command down}
-${prompt ? `    delay 0.5\n    key code 9 using {command down}` : ''}
-  end tell
-end tell
-`
-        execFile('osascript', ['-e', script], { timeout: 10000 }, (err) => {
-          if (err) {
-            // Fallback to open -a Antigravity if AppleScript keystroke permission is not enabled
-            openAntigravity(folder).then(
-              () => resolve({ ok: true, keystrokesUsed: true, keystrokeFailed: true }),
-              () => resolve({ ok: true, keystrokesUsed: true, keystrokeFailed: true })
-            )
-          } else {
-            resolve({ ok: true, keystrokesUsed: true, keystrokeFailed: false })
-          }
-        })
-      })
-      if (prompt) cp.stdin.end(prompt)
-      else cp.stdin.end()
-    })
-  }
-  return Promise.all([
-    openAntigravity(folder),
-    copyToClipboard(prompt),
-  ]).then(() => ({ ok: true, keystrokesUsed: false, keystrokeFailed: false }))
-}
-
-function openAndSearchAntigravitySession(title, folder, allowKeystrokes = false) {
-  if (DRY_OPEN) return Promise.resolve({ ok: true, keystrokesUsed: Boolean(allowKeystrokes), keystrokeFailed: false })
-  if (process.platform === 'darwin' && allowKeystrokes) {
-    return new Promise((resolve) => {
-      // 1. Copy search title to macOS clipboard
-      const cp = execFile('pbcopy', [], () => {
-        // 2. Activate Antigravity, send Cmd+K (key code 40) to open search,
-        //    Cmd+V (key code 9) to paste title, then Enter (key code 36) to select it
-        const script = `
-tell application "Antigravity" to activate
-delay 0.4
-tell application "System Events"
-  tell process "Antigravity"
-    key code 40 using {command down}
-${title ? `    delay 0.35\n    key code 9 using {command down}\n    delay 0.35\n    key code 36` : ''}
-  end tell
-end tell
-`
-        execFile('osascript', ['-e', script], { timeout: 10000 }, (err) => {
-          if (err) {
-            // Fallback to open -a Antigravity if AppleScript keystroke permission is not enabled
-            openAntigravity(folder).then(
-              () => resolve({ ok: true, keystrokesUsed: true, keystrokeFailed: true }),
-              () => resolve({ ok: true, keystrokesUsed: true, keystrokeFailed: true })
-            )
-          } else {
-            resolve({ ok: true, keystrokesUsed: true, keystrokeFailed: false })
-          }
-        })
-      })
-      if (title) cp.stdin.end(title)
-      else cp.stdin.end()
-    })
-  }
-  return Promise.all([
-    openAntigravity(folder),
-    copyToClipboard(title),
-  ]).then(() => ({ ok: true, keystrokesUsed: false, keystrokeFailed: false }))
-}
-
-async function openNewSession(link, runtime, folder, prompt, allowKeystrokes = false) {
-  if (DRY_OPEN) return { ok: true, keystrokesUsed: Boolean(allowKeystrokes), keystrokeFailed: false }
-  if (runtime === 'antigravity') {
-    return openNewAntigravitySession(prompt, folder, allowKeystrokes)
-  }
-  await openUrl(link)
-  return { ok: true, keystrokesUsed: false, keystrokeFailed: false }
-}
-
-/** Open a file with its default app, or show it in the file manager (`reveal`). */
-function openPath(file, mode) {
-  const [cmd, args] =
-    process.platform === 'darwin' ? ['open', mode === 'reveal' ? ['-R', file] : [file]] : process.platform === 'win32' ? ['explorer', [mode === 'reveal' ? `/select,${file}` : file]] : ['xdg-open', [mode === 'reveal' ? path.dirname(file) : file]]
-  return new Promise((resolve, reject) => execFile(cmd, args, { timeout: 10000 }, (err) => (err ? reject(err) : resolve())))
 }
 
 /** `folder` if it is an absolute path to a directory still on this machine, else ''. */
@@ -485,26 +194,38 @@ async function usableFolder(folder) {
   }
 }
 
+const MAX_BODY = 16 * 1024
+
 function readJson(req) {
   return new Promise((resolve, reject) => {
     let size = 0
     const chunks = []
     req.on('data', (c) => {
       size += c.length
-      if (size > 16 * 1024) {
-        reject(Object.assign(new Error('body too large'), { status: 413 }))
-        req.destroy()
-      } else chunks.push(c)
+      // The rest is read and dropped: cutting the connection would lose the 413 on its way back.
+      if (size > MAX_BODY) reject(Object.assign(new Error('body too large'), { status: 413 }))
+      else chunks.push(c)
     })
     req.on('end', () => {
+      let body
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'))
+        body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
       } catch {
-        reject(Object.assign(new Error('request body is not valid JSON'), { status: 400 }))
+        return reject(Object.assign(new Error('request body is not valid JSON'), { status: 400 }))
       }
+      // Every handler reads named fields, so `null`, a bare value or an array is the caller's mistake, not a crash.
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return reject(Object.assign(new Error('request body must be a JSON object'), { status: 400 }))
+      resolve(body)
     })
     req.on('error', reject)
   })
+}
+
+/** The body of a request that acts on one session. Without this, a missing id would be saved as `"undefined"`. */
+async function readSessionJson(req) {
+  const body = await readJson(req)
+  if (typeof body.sessionId !== 'string' || !body.sessionId) throw Object.assign(new Error('sessionId is required'), { status: 400 })
+  return body
 }
 
 // --- the roster file: the index of active managers, for the interface (managers run `roster -- mine`) ---
@@ -512,67 +233,14 @@ const ROSTER_FILE = path.join(ZARVIS_HOME, 'roster.md')
 // How a new manager runs the roster CLI for its own view (`mine`): this clone's script, by absolute path.
 const ROSTER_CMD = `node "${path.join(path.dirname(fileURLToPath(import.meta.url)), 'scripts', 'roster.mjs')}"`
 let lastRoster = ''
-async function writeRoster() {
-  const snap = await readWorldSnapshot()
-  const text = renderRoster(await currentTree(snap), await currentClaims(snap), Date.now(), await currentResources(snap))
+const writeRoster = coalesce(async () => {
+  if (scanError) return // the file keeps the last good roster; the failure is logged once, by the scan
+  const w = await latest()
+  const text = renderRoster(await treeOf(w), w.claims, Date.now(), w.resources)
   if (text === lastRoster) return
-  await fsp.mkdir(ZARVIS_HOME, { recursive: true })
-  const tmp = `${ROSTER_FILE}.${process.pid}.tmp`
-  await fsp.writeFile(tmp, text)
-  await fsp.rename(tmp, ROSTER_FILE)
+  await writeAtomic(ROSTER_FILE, text)
   lastRoster = text
-}
-
-/** A tree node by CLI session id, for opening sessions that have no queue row. */
-async function findInTree(sessionId) {
-  const t = await currentTree()
-  const flat = [...t.interface, ...t.managers.flatMap((m) => [m, ...m.children]), ...t.orphans, ...t.unclassified, ...t.archived]
-  // Earlier runs of a scheduled task are folded into its newest run's card, not listed on their own.
-  return flat.find((n) => n.sessionId === sessionId) || flat.flatMap((n) => n.earlierRuns || []).find((n) => n.sessionId === sessionId)
-}
-
-/** Resolve full server-side metadata for a session id (for handoff, review, or cue launch). */
-async function resolveHandoffTarget(sessionId) {
-  if (!sessionId || typeof sessionId !== 'string') return null
-  const snap = await readWorldSnapshot()
-  const [rows, roles, links, projectTags] = await Promise.all([
-    allRows(snap),
-    roleRegistry(snap.state),
-    readAllLinks(ZARVIS_HOME),
-    readTags(ZARVIS_HOME),
-  ])
-  const allCwds = { ...cwdsOf(snap.markers), ...cwdsOf(snap.working), ...cwdsOf(rows) }
-  const agyMeta = enrichAgyMeta({ records: snap.records, roles, sessions: rows, cwds: allCwds })
-  const nodes = classify({ records: snap.records, roles, cwds: allCwds, sessions: rows, agyMeta, projectOf: projectResolver(projectTags) })
-  const row = rows.find((r) => r.sessionId === sessionId)
-  const node = nodes.get(sessionId)
-  const archived = archivedParked(snap.records, snap.state, roles).find((n) => n.sessionId === sessionId)
-  if (!row && !node && !archived) return null
-
-  const rec = pickRecord(snap.records, sessionId)
-  const cwd = row?.cwd || node?.cwd || archived?.cwd || ''
-  const originCwd = rec?.originCwd || archived?.originCwd || ''
-  const folder = row?.folder || projectPathOf(cwd, originCwd)
-  const branch = row?.branch || rec?.branch || archived?.branch || (cwd ? await gitBranchOf(cwd) : '')
-  const worktree = row?.worktree || rec?.worktreeName || splitWorktree(cwd).worktree
-  const role = row?.role || node?.role || archived?.role || ''
-  const managerId = node?.managerId || ''
-  const derivedProject = row?.folderProject || projectNameOf(cwd, originCwd)
-  const { project } = resolveProject(sessionId, { managerId, derived: derivedProject, tags: projectTags })
-  return {
-    sessionId,
-    role,
-    managerId,
-    cwd,
-    folder,
-    branch,
-    worktree,
-    project: row?.project || project || derivedProject || 'unknown',
-    initiative: row?.initiative ?? initiativeOf(branch, worktree),
-    links: row?.links || links[sessionId] || [],
-    parked: row?.parked || snap.state.parked[sessionId] || null,
-  }
-}
+})
 
 // --- costs: computed on demand from the transcripts, never in the 1s push loop. One scanner keeps a per-file cache
 // (path + mtime + size, read incrementally), so only the first pass over a big history is slow; the server starts it in
@@ -585,8 +253,10 @@ async function costs(range, project, provider = 'all') {
   return costsReport({ scanner: usageScanner, world: await liveDeps(), home: ZARVIS_HOME, range, project, provider, wait: false })
 }
 
+// No page may frame the dashboard: a click on a hidden frame would act on the user's sessions.
+const SECURITY_HEADERS = { 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'" }
 const send = (res, code, body, type = 'application/json') => {
-  res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
+  res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', ...SECURITY_HEADERS })
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body))
 }
 
@@ -611,6 +281,7 @@ let lastClaims = []
 let lastResources = []
 let lastEvents = []
 let lastVersion = ''
+let scanError = ''
 let lastUnreadNotifications = 0
 let missedBlocks = new Map() // blocked alerts that looked over in the last scan (lib/notification-resolve.mjs)
 let lastNewestNotificationId = ''
@@ -624,8 +295,9 @@ const payload = () => ({
   version: lastVersion,
   unreadNotifications: lastUnreadNotifications,
   newestNotificationId: lastNewestNotificationId,
+  ...(scanError ? { scanError } : {}),
 })
-const currentSig = () => JSON.stringify([lastQueue.map(({ waitMs, ...r }) => r), lastHook, lastClaims, lastResources, lastEvents, lastVersion, lastUnreadNotifications, lastNewestNotificationId])
+const currentSig = () => JSON.stringify([lastQueue.map(({ waitMs, ...r }) => r), lastHook, lastClaims, lastResources, lastEvents, lastVersion, lastUnreadNotifications, lastNewestNotificationId, scanError])
 function syncNotificationMeta(list) {
   lastUnreadNotifications = unreadCount(list)
   lastNewestNotificationId = list[0]?.id || ''
@@ -635,6 +307,16 @@ function pushIfChanged() {
   if (sig === lastSig) return
   lastSig = sig
   for (const c of clients) c.write(`data: ${JSON.stringify(payload())}\n\n`)
+}
+/**
+ * While a scan fails, what the page shows is the last one that worked (nothing at all at startup), so the reason goes
+ * out with it. Logged when it changes, not every second.
+ */
+function setScanError(message) {
+  if (message === scanError) return
+  console.error(message ? `scan failed: ${message}` : 'scan recovered')
+  scanError = message
+  pushIfChanged()
 }
 /** A parked session that got a new prompt is working again: unpark it, with a ticker line saying why. */
 async function unparkResumed(snap) {
@@ -647,61 +329,68 @@ async function unparkResumed(snap) {
   }
 }
 
-async function tick() {
-  try {
-    const scanStart = Date.now() // before the markers are read: a marker written after this shows up next scan as new
-    const snap = await readWorldSnapshot()
-    await unparkResumed(snap).catch((e) => console.error('auto-unpark failed:', e.message))
-    const [rows, version, claims, resources, events, currentNotifs] = await Promise.all([
-      allRows(snap),
-      appVersion(PUBLIC),
-      currentClaims(snap),
-      currentResources(snap),
-      currentEvents(snap),
-      readNotifications(ZARVIS_HOME),
-    ])
-    const now = Date.now()
-    const candidates = [
-      ...diffActionableNotifications({
-        prevRows: lastAllRows,
-        prevAt: lastAllRowsAt,
-        nextRows: rows,
-        now,
-        blockedAfterSec: notifyBlockedAfterSec(snap.state),
-      }),
-      // A resource whose holder is gone while someone waits: tell the head of the queue it may take it.
-      ...freeNotifications(resources, now),
-    ]
-    let notifs = currentNotifs
-    if (candidates.length) {
-      const res = await appendNotifications(ZARVIS_HOME, candidates, { now }).catch(() => null)
-      if (res) {
-        notifs = res.notifications
-        if (res.added.length && OS_NOTIFICATIONS && clients.size === 0) {
-          for (const item of res.added.slice(0, 3)) sendOsNotification(item).catch(() => {})
-        }
-      }
-    }
-    const over = resolvedBlockedIds(notifs, { rows, markers: snap.markers, before: scanStart })
-    const { confirmed: resolved, next } = confirmMisses(missedBlocks, over, { startedAt: scanStart, now: Date.now() })
-    missedBlocks = next
-    if (resolved.length) {
-      const res = await markNotificationsRead(ZARVIS_HOME, { ids: resolved }).catch(() => null)
-      if (res) notifs = res.notifications
-    }
-    lastAllRows = rows
-    lastAllRowsAt = scanStart
-    lastQueue = visibleRows(rows)
-    lastVersion = version
-    lastHook = hookStatus([...snap.markers, ...snap.working])
-    lastClaims = claims
-    lastResources = resources
-    lastEvents = events
-    syncNotificationMeta(notifs)
-    pushIfChanged()
-  } catch (e) {
-    console.error('scan failed:', e.message)
+const tick = coalesce(() =>
+  scan().catch((e) => {
+    setScanError(e.message)
+    throw e
+  }),
+)
+const tickAndLog = () => tick().catch(() => {}) // setScanError has said why
+
+async function scan() {
+  const scanStart = Date.now() // before the markers are read: a marker written after this shows up next scan as new
+  const snap = await readWorldSnapshot()
+  await unparkResumed(snap).catch((e) => console.error('auto-unpark failed:', e.message))
+  const [rows, version, claims, resources, events] = await Promise.all([
+    buildRows(snap, ROW_LIMITS),
+    appVersion(PUBLIC),
+    currentClaims(snap),
+    currentResources(snap),
+    currentEvents(snap),
+  ])
+  world = { ...snap, rows, claims, resources }
+  const now = Date.now()
+  const candidates = [
+    ...diffActionableNotifications({
+      prevRows: lastAllRows,
+      prevAt: lastAllRowsAt,
+      nextRows: rows,
+      now,
+      blockedAfterSec: notifyBlockedAfterSec(snap.state),
+    }),
+    // A resource whose holder is gone while someone waits: tell the head of the queue it may take it.
+    ...freeNotifications(resources, now),
+  ]
+  // `current`: these are all the conditions that hold now, so a cleared alert stays cleared only while its own does.
+  const appended = await appendNotifications(ZARVIS_HOME, candidates, { now, current: true }).catch(() => null)
+  let notifs = appended?.notifications ?? (await readNotifications(ZARVIS_HOME))
+  if (appended?.added.length && OS_NOTIFICATIONS && clients.size === 0) {
+    for (const item of appended.added.slice(0, 3)) sendOsNotification(item).catch(() => {})
   }
+  const over = resolvedBlockedIds(notifs, { rows, markers: snap.markers, before: scanStart })
+  const { confirmed: resolved, next } = confirmMisses(missedBlocks, over, { startedAt: scanStart, now: Date.now() })
+  missedBlocks = next
+  if (resolved.length) {
+    const res = await markNotificationsRead(ZARVIS_HOME, { ids: resolved }).catch(() => null)
+    if (res) notifs = res.notifications
+  }
+  lastAllRows = rows
+  lastAllRowsAt = scanStart
+  lastQueue = visibleRows(rows)
+  lastVersion = version
+  lastHook = hookStatus([...snap.markers, ...snap.working])
+  lastClaims = claims
+  lastResources = resources
+  lastEvents = events
+  syncNotificationMeta(notifs)
+  setScanError('')
+  pushIfChanged()
+}
+
+/** After a change made here: the stream and roster.md show it before the request is answered. */
+async function refreshAll() {
+  await tickAndLog()
+  await writeRoster().catch((e) => console.error('roster failed:', e.message))
 }
 
 const server = http.createServer(async (req, res) => {
@@ -714,7 +403,7 @@ const server = http.createServer(async (req, res) => {
   }
   try {
     if (req.method === 'GET' && url.pathname === '/api/queue') {
-      await tick()
+      await tickAndLog()
       return send(res, 200, payload())
     }
     // /api/events is the live stream for an EventSource (Accept: text/event-stream) and the pushed events as JSON for anything else.
@@ -729,9 +418,10 @@ const server = http.createServer(async (req, res) => {
       return
     }
     if (req.method === 'POST' && url.pathname === '/api/open') {
-      const { sessionId, keystrokes: clientKeystrokes } = await readJson(req)
+      const { sessionId, keystrokes: clientKeystrokes } = await readSessionJson(req)
       // The link is rebuilt server-side from the queue; the client never supplies a URL.
-      const row = (await allRows()).find((r) => r.sessionId === sessionId) || (await findInTree(sessionId))
+      const w = await refreshed()
+      const row = w.rows.find((r) => r.sessionId === sessionId) || findInTree(await treeOf(w), sessionId)
       if (!row) return send(res, 404, { error: 'not in queue' })
       if (!row.link) return send(res, 409, { error: 'terminal session: no desktop app session to open' })
       const isAgy = row.runtime === 'antigravity'
@@ -739,7 +429,7 @@ const server = http.createServer(async (req, res) => {
       let searchRes = { ok: true, keystrokesUsed: false, keystrokeFailed: false }
       if (isAgy) {
         const title = (row.title || row.name || row.sessionId || '').replace(/\r?\n/g, ' ').trim()
-        searchRes = await openAndSearchAntigravitySession(title, row.folder, allowKeystrokes)
+        searchRes = await openAntigravitySession(title, row.folder, allowKeystrokes)
       } else {
         await openUrl(row.link)
       }
@@ -761,6 +451,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/open-link') {
       // Only a file: link this session (or this schedule) really posted, and only an existing path; nothing the client names is opened as given.
       const { sessionId, schedule, url: link, reveal } = await readJson(req)
+      if (!schedule && (typeof sessionId !== 'string' || !sessionId)) return send(res, 400, { error: 'sessionId is required' })
       const known = schedule ? (await readJobs(ZARVIS_HOME)).some((j) => j.name === schedule && j.link === link) : (await readLinks(ZARVIS_HOME, sessionId)).some((l) => l.url === link)
       const plan = known ? openPlan(link) : null
       if (!plan) return send(res, 404, { error: 'not a file link of that session' })
@@ -768,7 +459,7 @@ const server = http.createServer(async (req, res) => {
       if (!real) return send(res, 404, { error: 'file not found' })
       // A symlink named report.html could point at a script: the real target must be a plain document too. Shift-click always shows it in the file manager.
       const mode = reveal === true || plan.mode !== 'open' || modeFor(real) !== 'open' ? 'reveal' : 'open'
-      if (!DRY_OPEN) await openPath(real, mode)
+      await openPath(real, mode)
       return send(res, 200, { ok: true, mode, dryRun: DRY_OPEN })
     }
     if (req.method === 'POST' && url.pathname === '/api/new') {
@@ -778,7 +469,7 @@ const server = http.createServer(async (req, res) => {
       // A new session in the selected row's repo, or a plain new session with nothing selected.
       // As with open, the folder comes from the queue on this side; the client never sends a path,
       // and the prompt is only ever a role tag built here from a validated role.
-      const row = sessionId ? (await allRows()).find((r) => r.sessionId === sessionId) : null
+      const row = sessionId ? (await refreshed()).rows.find((r) => r.sessionId === sessionId) : null
       const folder = await usableFolder(row?.folder)
       const marker = roleMarker(role, parent)
       // Managers and the interface also get one line saying where to learn the job; only the tag is parsed.
@@ -809,7 +500,8 @@ const server = http.createServer(async (req, res) => {
       if ((mode === 'handoff' || mode === 'review') && (!sessionId || typeof sessionId !== 'string')) {
         return send(res, 400, { error: 'sessionId is required' })
       }
-      const target = sessionId ? await resolveHandoffTarget(sessionId) : null
+      const w = sessionId ? await refreshed() : null
+      const target = w && typeof sessionId === 'string' ? await handoffTarget(w, w.rows, sessionId) : null
       if (sessionId && !target) return send(res, 404, { error: 'session not found' })
 
       let folder = ''
@@ -881,40 +573,43 @@ const server = http.createServer(async (req, res) => {
       }))
       return send(res, 200, out)
     }
-    if (req.method === 'GET' && url.pathname === '/api/tree') return send(res, 200, await currentTree())
+    if (req.method === 'GET' && url.pathname === '/api/tree') {
+      const tree = await treeOf(await latest())
+      return send(res, 200, scanError ? { ...tree, scanError } : tree)
+    }
     if (req.method === 'POST' && url.pathname === '/api/classify') {
-      const { sessionId, role, parent } = await readJson(req)
+      const { sessionId, role, parent } = await readSessionJson(req)
       await setRole(sessionId, role || NO_ROLE, parent || '') // empty = the `x` key: explicitly no role
-      await Promise.all([tick(), writeRoster().catch((e) => console.error('roster failed:', e.message))])
+      await refreshAll()
       return send(res, 200, { ok: true })
     }
     if (req.method === 'POST' && url.pathname === '/api/rename') {
-      const { sessionId, name } = await readJson(req)
+      const { sessionId, name } = await readSessionJson(req)
       await setOverlay(sessionId, name)
-      await tick()
+      await tickAndLog()
       return send(res, 200, { ok: true })
     }
     if (req.method === 'POST' && ['/api/park', '/api/unpark', '/api/done'].includes(url.pathname)) {
-      const body = await readJson(req)
+      const body = await readSessionJson(req)
       if (url.pathname === '/api/park') await parkSession(body.sessionId, body)
       else if (url.pathname === '/api/unpark') await unparkSession(body.sessionId)
       else await setDone(body.sessionId, body.done !== false)
-      await Promise.all([tick(), writeRoster().catch((e) => console.error('roster failed:', e.message))])
+      await refreshAll()
       return send(res, 200, { ok: true })
     }
     // "I've seen it" on a Ready for review card (`ack: false` takes it back). The server decides what may be
     // acknowledged; `resultAt` is the result the client was showing, so one that finished since is never hidden.
     if (req.method === 'POST' && url.pathname === '/api/ack') {
-      const { sessionId, ack, resultAt } = await readJson(req)
+      const { sessionId, ack, resultAt } = await readSessionJson(req)
       if (ack === false) await setAcked(sessionId, null)
       else {
-        const row = (await allRows()).find((r) => r.sessionId === sessionId)
+        const row = (await refreshed()).rows.find((r) => r.sessionId === sessionId)
         if (!row) return send(res, 404, { error: 'not in queue' })
         if (!row.readyForReview && !row.acknowledged) return send(res, 409, { error: 'only a session ready for review can be acknowledged' })
         if (resultAt !== undefined && resultAt !== row.resultAt) return send(res, 409, { error: 'it has a newer result: look again' })
         await setAcked(sessionId, ackEntry(row))
       }
-      await Promise.all([tick(), writeRoster().catch((e) => console.error('roster failed:', e.message))])
+      await refreshAll()
       return send(res, 200, { ok: true })
     }
     if (req.method === 'GET') {
@@ -930,16 +625,21 @@ const server = http.createServer(async (req, res) => {
 })
 
 await scmObserver.init().catch(() => {})
-await tick()
+await tickAndLog()
 refreshGitTelemetry().catch(() => {})
-setInterval(tick, 1000).unref?.()
+setInterval(tickAndLog, 1000).unref?.()
 setInterval(() => refreshGitTelemetry().catch((e) => console.error('git telemetry failed:', e.message)), 20_000).unref?.()
-scmObserver.start()
-writeRoster().catch(() => {})
-if (process.env.ZARVIS_COSTS_WARM !== '0') usageScanner.refresh().catch(() => {}) // warm the cache so the first Costs view is quick
 setInterval(() => writeRoster().catch((e) => console.error('roster failed:', e.message)), 5000).unref?.()
 setInterval(() => { for (const c of clients) c.write(': hb\n\n') }, 15000).unref?.()
+server.on('error', (e) => {
+  console.error(e.code === 'EADDRINUSE' ? `Zarvis: port ${PORT} is already in use. Is Zarvis already running? Set ZARVIS_PORT to use another.` : `Zarvis: ${e.message}`)
+  process.exit(1)
+})
 server.listen(PORT, HOST, () => {
   PORT = server.address().port
   console.log(`Zarvis → http://${HOST}:${PORT}${DRY_OPEN ? '  (dry-open)' : ''}${KEYSTROKES_ALLOWED ? '  (keystrokes-enabled)' : ''}`)
+  // Started only once the port is ours, so a second copy exits without having begun them.
+  scmObserver.start()
+  writeRoster().catch(() => {})
+  if (process.env.ZARVIS_COSTS_WARM !== '0') usageScanner.refresh().catch(() => {}) // warm the cache so the first Costs view is quick
 })

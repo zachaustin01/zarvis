@@ -3,7 +3,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { parseScheduledTask } from '../lib/hook-common.mjs'
@@ -11,10 +10,10 @@ import { classify, childrenOf, foldScheduledRuns, NO_ROLE } from '../lib/roles.m
 import { roleRegistry, readScheduledRuns } from '../lib/registry.mjs'
 import { projectResolver } from '../lib/lookup.mjs'
 import { renderMine } from '../lib/roster.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
+import { id, rec } from './helpers/fixtures.mjs'
 
 const HOOK = new URL('../hooks/zarvis-hook.mjs', import.meta.url).pathname
-const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
-const rec = (n, extra = {}) => ({ sessionId: `local_${id(n)}`, cliSessionId: id(n), title: `S${n}`, cwd: `/r/${n}`, ...extra })
 const AUTO = 'This is an automated run of a scheduled task. The user is not present to answer questions.'
 const envelope = (name, file, text, attrs = '') => `<scheduled-task name="${name}" file="${file}"${attrs}>\n${AUTO}\n\n${text}\n</scheduled-task>`
 
@@ -31,48 +30,40 @@ test('parseScheduledTask reads only the envelope attributes', () => {
 })
 
 test('the hook records every scheduled run, tagged or not, from the first prompt only', async () => {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-runs-'))
-  try {
-    const file = path.join(home, 't', 'daily-board', 'SKILL.md')
-    await fsp.mkdir(path.dirname(file), { recursive: true })
-    await fsp.writeFile(file, '---\nname: daily-board\n---\n\nCheck the board.\n')
-    const run = (mode, sid, prompt) => spawnSync('node', [HOOK, mode], { input: JSON.stringify({ session_id: sid, prompt }), env: { ...process.env, ZARVIS_HOME: home } })
-    const read = async (dir, sid) => JSON.parse(await fsp.readFile(path.join(home, dir, `${sid}.json`), 'utf8').catch(() => 'null'))
+  const home = tmpDir('zarvis-runs-')
+  const file = path.join(home, 't', 'daily-board', 'SKILL.md')
+  await fsp.mkdir(path.dirname(file), { recursive: true })
+  await fsp.writeFile(file, '---\nname: daily-board\n---\n\nCheck the board.\n')
+  const run = (mode, sid, prompt) => spawnSync('node', [HOOK, mode], { input: JSON.stringify({ session_id: sid, prompt }), env: { ...process.env, ZARVIS_HOME: home } })
+  const read = async (dir, sid) => JSON.parse(await fsp.readFile(path.join(home, dir, `${sid}.json`), 'utf8').catch(() => 'null'))
 
-    run('idle', id(1), '')
-    run('start', id(1), envelope('daily-board', file, 'Check the board.'))
-    assert.equal((await read('runs', id(1))).task, 'daily-board')
-    assert.equal(await read('roles', id(1)), null, 'an untagged run has no role tag')
+  run('idle', id(1), '')
+  run('start', id(1), envelope('daily-board', file, 'Check the board.'))
+  assert.equal((await read('runs', id(1))).task, 'daily-board')
+  assert.equal(await read('roles', id(1)), null, 'an untagged run has no role tag')
 
-    run('start', id(2), 'an ordinary first prompt')
-    run('start', id(2), envelope('daily-board', file, 'Check the board.'))
-    assert.equal(await read('runs', id(2)), null, 'not the first prompt')
+  run('start', id(2), 'an ordinary first prompt')
+  run('start', id(2), envelope('daily-board', file, 'Check the board.'))
+  assert.equal(await read('runs', id(2)), null, 'not the first prompt')
 
-    const tagged = path.join(home, 't', 'tagged', 'SKILL.md')
-    await fsp.mkdir(path.dirname(tagged), { recursive: true })
-    await fsp.writeFile(tagged, `[zarvis: role=worker parent=${id(9)}]\nDo it.`)
-    run('start', id(3), envelope('tagged', tagged, `[zarvis: role=worker parent=${id(9)}]\nDo it.`))
-    assert.equal((await read('runs', id(3))).task, 'tagged')
-    assert.equal((await read('roles', id(3))).parent, id(9))
-  } finally {
-    await fsp.rm(home, { recursive: true, force: true })
-  }
+  const tagged = path.join(home, 't', 'tagged', 'SKILL.md')
+  await fsp.mkdir(path.dirname(tagged), { recursive: true })
+  await fsp.writeFile(tagged, `[zarvis: role=worker parent=${id(9)}]\nDo it.`)
+  run('start', id(3), envelope('tagged', tagged, `[zarvis: role=worker parent=${id(9)}]\nDo it.`))
+  assert.equal((await read('runs', id(3))).task, 'tagged')
+  assert.equal((await read('roles', id(3))).parent, id(9))
 })
 
 test('roleRegistry carries the task onto the role entry; a hand-set role keeps it', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-runs-'))
-  try {
-    await fsp.writeFile(path.join(dir, `${id(1)}.json`), JSON.stringify({ sessionId: id(1), task: 'daily', at: 5 }))
-    await fsp.writeFile(path.join(dir, `${id(2)}.json`), JSON.stringify({ sessionId: id(2), task: 'daily', at: 9 }))
-    await fsp.writeFile(path.join(dir, `${id(3)}.json`), JSON.stringify({ sessionId: id(4), task: 'misfiled' }))
-    await fsp.writeFile(path.join(dir, 'junk.json'), '{')
-    assert.deepEqual((await readScheduledRuns(dir)).map((r) => r.sessionId).sort(), [id(1), id(2)])
-    const roles = await roleRegistry({ roles: { [id(2)]: { role: NO_ROLE } } }, dir)
-    assert.deepEqual(roles[id(1)], { role: '', parent: '', task: 'daily', runAt: 5 })
-    assert.deepEqual(roles[id(2)], { role: NO_ROLE, parent: '', task: 'daily', runAt: 9 })
-  } finally {
-    await fsp.rm(dir, { recursive: true, force: true })
-  }
+  const dir = tmpDir('zarvis-runs-')
+  await fsp.writeFile(path.join(dir, `${id(1)}.json`), JSON.stringify({ sessionId: id(1), task: 'daily', at: 5 }))
+  await fsp.writeFile(path.join(dir, `${id(2)}.json`), JSON.stringify({ sessionId: id(2), task: 'daily', at: 9 }))
+  await fsp.writeFile(path.join(dir, `${id(3)}.json`), JSON.stringify({ sessionId: id(4), task: 'misfiled' }))
+  await fsp.writeFile(path.join(dir, 'junk.json'), '{')
+  assert.deepEqual((await readScheduledRuns(dir)).map((r) => r.sessionId).sort(), [id(1), id(2)])
+  const roles = await roleRegistry({ roles: { [id(2)]: { role: NO_ROLE } } }, dir)
+  assert.deepEqual(roles[id(1)], { role: '', parent: '', task: 'daily', runAt: 5 })
+  assert.deepEqual(roles[id(2)], { role: NO_ROLE, parent: '', task: 'daily', runAt: 9 })
 })
 
 test("a scheduled run attaches to its project's live manager unless its own parent is live", () => {

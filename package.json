@@ -3,7 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "description": "Read-only attention queue over Claude Code desktop sessions. Zero dependencies.",
+  "description": "Local dashboard and command-line tools that organize Claude Code and Antigravity sessions into managers and workers. Zero dependencies.",
+  "keywords": ["claude-code", "antigravity", "ai-agents", "multi-agent", "orchestration", "dashboard", "developer-tools"],
+  "homepage": "https://github.com/zachaustin01/zarvis#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/zachaustin01/zarvis.git" },
+  "bugs": { "url": "https://github.com/zachaustin01/zarvis/issues" },
   "type": "module",
   "engines": { "node": ">=22.13" },
   "scripts": {

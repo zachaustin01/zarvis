@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
+import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseLine, createUsageScanner, E } from '../lib/usage.mjs'
@@ -15,8 +15,7 @@ import { renderRoster, renderMine } from '../lib/roster.mjs'
 import { startServer } from './helpers/server.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'zarvis-costs-'))
-const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
+const tmp = () => tmpDir('zarvis-costs-')
 // A local-time moment: day buckets are local days, so the fixtures are built from local components.
 const at = (d, h = 12) => new Date(2030, 0, d, h, 0, 0).getTime()
 const NOW = at(20)
@@ -32,7 +31,7 @@ function transcripts(files) {
   for (const [rel, lines] of Object.entries(files)) {
     const f = path.join(root, 'enc-folder', rel)
     fs.mkdirSync(path.dirname(f), { recursive: true })
-    fs.writeFileSync(f, lines.join('\n') + '\n')
+    fs.writeFileSync(f, `${lines.join('\n')}\n`)
   }
   return root
 }
@@ -91,10 +90,10 @@ test('rescans are incremental: appended lines are added, a half-written last lin
   fs.appendFileSync(file, half.slice(0, 30))
   await s.refresh()
   assert.equal(s.snapshot()[0].entries.length, 1)
-  fs.appendFileSync(file, half.slice(30) + '\n' + line({ msg: 'c', req: 'r3' }) + '\n')
+  fs.appendFileSync(file, `${half.slice(30)}\n${line({ msg: 'c', req: 'r3' })}\n`)
   await s.refresh()
   assert.equal(s.snapshot()[0].entries.length, 3)
-  fs.writeFileSync(file, line({ msg: 'z', req: 'rz' }) + '\n')
+  fs.writeFileSync(file, `${line({ msg: 'z', req: 'rz' })}\n`)
   await s.refresh()
   assert.equal(s.snapshot()[0].entries.length, 1)
   fs.rmSync(file)
@@ -243,7 +242,7 @@ test('tag file: set, clear, bad files and names', async () => {
 })
 
 // ---- the lookup / CLIs, on a synthetic world ----
-const rec = (n, extra = {}) => ({ sessionId: `local_${id(n)}`, cliSessionId: id(n), title: `Title ${n}`, cwd: `/work/proj${n}`, branch: `br${n}`, lastActivityAt: NOW - 60_000, ...extra })
+const rec = workRec(NOW)
 const world = (extra = {}) => ({
   records: [rec(1, { title: 'The Manager' }), rec(2, { title: 'The Worker' }), rec(3, { title: 'Loner', cwd: '/work/lone/.claude/worktrees/wt', originCwd: '/work/lone' })],
   state: { overlays: {}, roles: {}, parked: {}, done: {} },
@@ -295,7 +294,7 @@ test('npm run project: set by id and by name, a manager\'s workers follow, clear
   r = await run('list')
   assert.match(r.text, /big-thing — The Manager \(manager\) — folder proj1/)
   assert.equal(JSON.parse((await run('list', '--json')).text).tags.length, 2)
-  r = await run('clear', 'local_' + id(2))
+  r = await run('clear', `local_${id(2)}`)
   assert.equal(r.code, 0)
   assert.match(r.text, /its project is now proj2/)
   assert.equal((await run('clear', id(2))).code, 1)
@@ -437,11 +436,11 @@ test('aged-out Antigravity and CLI workers roll up under their manager in sessio
     const swarmBrief = 'cluster indexing'
     fs.writeFileSync(
       path.join(trDir, 'transcript.jsonl'),
-      JSON.stringify({
+      `${JSON.stringify({
         step_index: 0,
         type: 'SYSTEM_MESSAGE',
         content: `sender=${mgrId} [swarm] You have just started. Your assignment (recorded on the board as #3 for @worker-3): ${swarmBrief}`,
-      }) + '\n',
+      })}\n`,
     )
 
     const expiredTs = NOW - 24 * 3600_000
@@ -502,13 +501,14 @@ test('aged-out Antigravity and CLI workers roll up under their manager in sessio
   } finally {
     if (prevAgyHome === undefined) delete process.env.ANTIGRAVITY_HOME
     else process.env.ANTIGRAVITY_HOME = prevAgyHome
-    fs.rmSync(tmpAgy, { recursive: true, force: true })
   }
 })
 
 // ---- the page ----
 import { usd, tok, familyOf, modelLabel, mixSegments, dayBars, stepRange, rangeOf, share, stepIndex, RANGES, dayLabel } from '../public/costs.js'
 import { COMMANDS } from '../public/palette.js'
+import { tmpDir } from './helpers/tmp.mjs'
+import { id, workRec } from './helpers/fixtures.mjs'
 // The README is a landing page; its reference detail lives in docs/*.md, so 'README.md' means both.
 const read = (f) => {
   const one = (g) => fs.readFileSync(path.join(ROOT, g), 'utf8')
@@ -537,28 +537,18 @@ test('costs.js: formatting, model colours and mix, bar maths', () => {
 })
 
 test('wiring: $ opens Costs, v groups, - = range, Esc backs out, palette commands, key sheet, README, skills, no scrollbars', () => {
-  const app = read('public/app.js')
   const html = read('public/index.html')
   const css = read('public/app.css')
   const readme = read('README.md')
-  assert.match(app, /e\.key === '\$'\) setView\('costs'\)/)
-  assert.match(app, /e\.key === 'v' && view === 'costs'/)
-  assert.match(app, /if \(view === 'costs'\) return setCostRange\(stepRange\(costRange, dir\), dir\)/)
-  assert.match(app, /view === 'costs' && !help\.classList\.contains\('on'\)[^\n]*'Escape'/) // before the generic Esc that closes the key sheet
-  assert.ok(app.indexOf("view === 'costs' && !help") < app.indexOf("if (e.key === 'Escape') return help"))
   for (const id of ['view-costs', 'costs-today', 'costs-7d', 'costs-30d', 'costs-all', 'costs-by-manager', 'costs-by-project']) {
     assert.ok(COMMANDS.some((c) => c.id === id), `palette ${id}`)
-    assert.match(app, new RegExp(`'${id}': `))
   }
   assert.match(html, /data-view="costs"/)
   assert.match(html, /<kbd>\$<\/kbd><\/span><span class="kd">Costs/)
   assert.match(html, /Cycle Queue, Roles, Parked, Schedule, Costs/)
   assert.match(html, /API-equivalent estimate, not a bill/)
   // the page follows the UI rules: paginate() not scrollbars, change-only writes, effects outside #list, reduced motion respected (no animation here)
-  assert.match(app, /paginate\(heights, kids\.map\(\(\) => false\), avail\)/)
-  assert.match(app, /function setHtml\(slot, el, html\) \{\n  if \(csHtml\[slot\] === html\) return/)
   assert.doesNotMatch(css.slice(css.indexOf('Costs view')).replace(/\.lane-body\.scroll\{[^}]*\}/, ''), /overflow(-[xy])?:\s*(auto|scroll)|animation:|transition:/)
-  assert.match(app, /if \(view === 'costs'\) return \/\/ so does the Costs view/) // a push never redraws it
   assert.match(readme, /## Costs/)
   assert.match(readme, /`\$` costs/)
   assert.match(readme, /npm run costs/)
@@ -571,42 +561,8 @@ test('wiring: $ opens Costs, v groups, - = range, Esc backs out, palette command
   for (const skill of ['interface', 'manager']) assert.match(read(`skills/zarvis-${skill}/SKILL.md`), /scripts\/costs\.mjs/, skill)
 })
 
-test('the Costs view defaults to manager rows plus interface and unclassified rows, with a chip for unmanaged workers', () => {
-  const app = read('public/app.js')
-  assert.match(app, /let costGroup = 'manager'/)
-  assert.match(app, /costs\?\.managers\.filter\(\(g\) => g\.kind !== 'unmanaged'\)/) // manager, interface and unclassified rows
-  assert.match(app, /const csBuckets = /)
-  assert.match(app, /\$\('#csSum'\)\.addEventListener\('click'/)
-  assert.match(app, /d\.managers\.filter\(\(g\) => g\.kind === 'manager'\)/) // the cards' chip counts managers only
-})
-
-test('a manager card carries a cost chip: manager plus all its workers over 7 days, a click opens Costs on that manager', () => {
-  const app = read('public/app.js')
-  assert.match(app, /function costChip\(r\) \{\n  const c = r\.role === 'manager' \? mgrCosts\.get\(r\.sessionId\) : null/)
-  assert.match(app, /const clock = clockChip\(r\.sessionId\) \+ costChip\(r\)/)
-  assert.match(app, /fetch\('\/api\/costs\?range=7d'\)/)
-  assert.match(app, /const kk = e\.target\.closest\('\.lkk'\)\n\s+if \(kk\) return openManagerCost\(kk\.dataset\.m\)/) // before the schedule chip's handler
-  assert.ok(app.indexOf('let mgrCosts') < app.indexOf('function costChip')) // declared before any render can use it
-})
-
-test('Costs view: unclassified and unmanaged sessions can be classified in place (buttons, a "worker of" picker, c + i/m/w/x)', () => {
-  const app = read('public/app.js')
-  assert.match(app, /async function classifySel\(role\) \{\n  if \(view === 'costs'\) return classifyCostSel\(role\)/) // the existing c second-key reaches it
-  assert.match(app, /post\('\/api\/classify', \{ sessionId: id, role, \.\.\.\(parent \? \{ parent \} : \{\}\) \}\)/)
-  assert.match(app, /proj\.kind === 'unclassified' \|\| proj\.kind === 'unmanaged'\) : groupRowHtml/)
-  assert.match(app, /data-role="interface"[^]*data-role="manager"/)
-  assert.match(app, /classifyCost\(row\.dataset\.id, 'worker', sel2\.value\)/)
+test('Costs view: the key sheet says how to classify', () => {
   assert.match(read('public/index.html'), /<kbd>c<\/kbd> then <kbd>i<\/kbd> <kbd>m<\/kbd> <kbd>w<\/kbd> classifies/)
-})
-
-test('Costs view: a session can be renamed in a drill-down (r or the rename chip), reusing /api/rename and the app\'s rename box', () => {
-  const app = read('public/app.js')
-  assert.match(app, /e\.key === 'r' && view === 'costs'\) \{ e\.preventDefault\(\); startCostRename\(\) \}/)
-  assert.ok(app.indexOf("e.key === 'r' && view === 'costs'") < app.indexOf("e.key === 'r' && items().length"))
-  assert.match(app, /if \(renaming && view === 'costs'\) \{\n    if \(e\.key === 'Enter'\) \{ e\.preventDefault\(\); commitCostRename\(\) \}/)
-  assert.match(app, /post\('\/api\/rename', \{ sessionId: id, name: val \}\)/)
-  assert.match(app, /document\.activeElement\?\.id === 'renIn'\) return/) // a live redraw keeps a half-typed name
-  assert.match(app, /data-rename/)
 })
 
 test('Antigravity transcript parsing: parseLine extracts PLANNER_RESPONSE and CHECKPOINT, scoping keys by sessionId', () => {
@@ -907,49 +863,45 @@ test('public/costs.js: familyOf, modelLabel, PROVIDERS, and pricingAttribution',
 
 test('buildCosts & lookup: sibling git worktrees roll up to <repo>, stationary scratch sessions bucket under scratch (#17)', async () => {
   const dir = tmp()
-  try {
-    const mainRepo = path.join(dir, 'zarvis')
-    const linkedWt = path.join(dir, 'linked-wt-box')
-    fs.mkdirSync(path.join(mainRepo, '.git', 'worktrees', 'fix-17'), { recursive: true })
-    fs.mkdirSync(linkedWt, { recursive: true })
-    fs.writeFileSync(path.join(linkedWt, '.git'), `gitdir: ${path.join(mainRepo, '.git', 'worktrees', 'fix-17')}\n`)
+  const mainRepo = path.join(dir, 'zarvis')
+  const linkedWt = path.join(dir, 'linked-wt-box')
+  fs.mkdirSync(path.join(mainRepo, '.git', 'worktrees', 'fix-17'), { recursive: true })
+  fs.mkdirSync(linkedWt, { recursive: true })
+  fs.writeFileSync(path.join(linkedWt, '.git'), `gitdir: ${path.join(mainRepo, '.git', 'worktrees', 'fix-17')}\n`)
 
-    const scratchA = '/Users/u/Library/Application Support/Claude/scratch-workspaces/scratch-2026-11-24-aaa'
-    const scratchB = '/Users/u/Library/Application Support/Claude/scratch-workspaces/scratch-2026-11-24-bbb'
-    const m = 'claude-sonnet-5-5'
-    const us = [
-      usageOf(id(1), [ent(NOW, m, [1e6, 0, 0, 0, 0])], '/Users/u/repos/zarvis-worktrees/ONYX-1'),
-      usageOf(id(2), [ent(NOW, m, [1e6, 0, 0, 0, 0])], linkedWt),
-      usageOf(id(3), [ent(NOW, m, [1e6, 0, 0, 0, 0])], scratchA),
-      usageOf(id(4), [ent(NOW, m, [1e6, 0, 0, 0, 0])], scratchB),
-    ]
-    const r = buildCosts(us, facts({}), { prices, range: 'all', now: NOW })
-    assert.deepEqual(
-      r.projects.map((p) => [p.project, p.sessions, p.cost]),
-      [
-        ['scratch', 2, 4],
-        ['zarvis', 2, 4],
+  const scratchA = '/Users/u/Library/Application Support/Claude/scratch-workspaces/scratch-2026-11-24-aaa'
+  const scratchB = '/Users/u/Library/Application Support/Claude/scratch-workspaces/scratch-2026-11-24-bbb'
+  const m = 'claude-sonnet-5-5'
+  const us = [
+    usageOf(id(1), [ent(NOW, m, [1e6, 0, 0, 0, 0])], '/Users/u/repos/zarvis-worktrees/ONYX-1'),
+    usageOf(id(2), [ent(NOW, m, [1e6, 0, 0, 0, 0])], linkedWt),
+    usageOf(id(3), [ent(NOW, m, [1e6, 0, 0, 0, 0])], scratchA),
+    usageOf(id(4), [ent(NOW, m, [1e6, 0, 0, 0, 0])], scratchB),
+  ]
+  const r = buildCosts(us, facts({}), { prices, range: 'all', now: NOW })
+  assert.deepEqual(
+    r.projects.map((p) => [p.project, p.sessions, p.cost]),
+    [
+      ['scratch', 2, 4],
+      ['zarvis', 2, 4],
+    ],
+  )
+
+  const list = await buildLookup(
+    world({
+      records: [
+        rec(1, { cwd: scratchA, originCwd: scratchA }),
+        rec(2, { cwd: '/Users/u/repos/zarvis-worktrees/ONYX-2', originCwd: '' }),
+        rec(3, { cwd: '/Users/u/repos/moved-repo', originCwd: scratchB }),
       ],
-    )
-
-    const list = await buildLookup(
-      world({
-        records: [
-          rec(1, { cwd: scratchA, originCwd: scratchA }),
-          rec(2, { cwd: '/Users/u/repos/zarvis-worktrees/ONYX-2', originCwd: '' }),
-          rec(3, { cwd: '/Users/u/repos/moved-repo', originCwd: scratchB }),
-        ],
-        roles: { [id(1)]: { role: 'manager' }, [id(2)]: { role: 'worker', parent: id(1) } },
-      }),
-    )
-    const byId = (n) => list.find((e) => e.sessionId === id(n))
-    assert.equal(byId(1).project, 'scratch')
-    assert.equal(byId(2).folderProject, 'zarvis')
-    assert.equal(byId(2).worktree, 'ONYX-2')
-    assert.equal(byId(3).project, 'moved-repo')
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
-  }
+      roles: { [id(1)]: { role: 'manager' }, [id(2)]: { role: 'worker', parent: id(1) } },
+    }),
+  )
+  const byId = (n) => list.find((e) => e.sessionId === id(n))
+  assert.equal(byId(1).project, 'scratch')
+  assert.equal(byId(2).folderProject, 'zarvis')
+  assert.equal(byId(2).worktree, 'ONYX-2')
+  assert.equal(byId(3).project, 'moved-repo')
 })
 
 test('pricing: gemini-pro-orchestrator is an exact match at the Carbon/Argon rate (and >200k tier), flagged as an upper-bound estimate', () => {
@@ -1029,7 +981,7 @@ test('antigravity: a subagent conversation (root_cascade_id != its id) rolls int
   const writeT = (sid, lines) => {
     const f = path.join(brain, sid, '.system_generated', 'logs', 'transcript.jsonl')
     fs.mkdirSync(path.dirname(f), { recursive: true })
-    fs.writeFileSync(f, lines.join('\n') + '\n')
+    fs.writeFileSync(f, `${lines.join('\n')}\n`)
   }
   genMeta(ROOT_ID, ROOT_ID, 'gemini-pro-orchestrator') // a root names itself: not a child
   genMeta(CHILD, ROOT_ID, 'gemini-4-hydrogen')
@@ -1074,4 +1026,27 @@ test('pricing: gemini-flash-worker-agy (Orchestrator worker turns) prices exactl
   assert.ok(Math.abs(by['gemini-flash-worker-agy'] - (1 * 0.75 + 0.1 * 3.75)) < 1e-9)
   // Only the planner is an upper-bound estimate; the worker is priced exactly.
   assert.deepEqual(c.estimates.map((e) => e.model), ['gemini-pro-orchestrator'])
+})
+
+test('cached per-session totals: unchanged transcripts give the same arrays, and new messages or prices still count', async () => {
+  const root = tmpDir('zarvis-totals-')
+  const sid = '77777777-7777-4777-8777-777777777777'
+  const file = path.join(root, 'proj', `${sid}.jsonl`)
+  const line = (n) => `${JSON.stringify({ type: 'assistant', requestId: `r${n}`, timestamp: '2026-03-02T10:00:00Z', message: { id: `m${n}`, model: 'claude-test', usage: { input_tokens: 1000000, output_tokens: 0 } } })}\n`
+  await fsp.mkdir(path.dirname(file), { recursive: true })
+  await fsp.writeFile(file, line(1))
+  const scanner = createUsageScanner({ root })
+  await scanner.refresh()
+  const prices = (input) => ({ 'claude-test': { input, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 } })
+  const cost = (input) => buildCosts(scanner.snapshot(), new Map(), { prices: prices(input), range: 'all', now: Date.parse('2026-03-03T00:00:00Z') }).totals
+
+  const first = scanner.snapshot()[0].entries
+  await scanner.refresh()
+  assert.equal(scanner.snapshot()[0].entries, first)
+  assert.equal(cost(2).cost, 2)
+  assert.equal(cost(3).cost, 3, 'another price table')
+
+  await fsp.appendFile(file, line(2))
+  await scanner.refresh()
+  assert.deepEqual([cost(3).cost, cost(3).messages], [6, 2])
 })

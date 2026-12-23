@@ -1,9 +1,9 @@
 // The one way tests start server.mjs: a throwaway HOME, no background scans, and a port the OS picks.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { tmpDir } from './tmp.mjs'
 
 const SERVER = fileURLToPath(new URL('../../server.mjs', import.meta.url))
 
@@ -13,9 +13,10 @@ const INHERITED = /^(ZARVIS_|ANTIGRAVITY_|CLAUDE_|GEMINI_|XDG_|APPDATA$|LOCALAPP
 /**
  * Start a server and wait until it listens. `env` adds to (or overrides) the sandbox defaults.
  * Returns { base, port, stop }; `stop` kills the server and removes the temp HOME.
+ * `onStderr` receives what it logs instead of the test's own stderr.
  */
-export async function startServer(env = {}) {
-  const userHome = fs.mkdtempSync(path.join(os.tmpdir(), 'zarvis-server-home-'))
+export async function startServer(env = {}, { onStderr } = {}) {
+  const userHome = tmpDir('zarvis-server-home-')
   const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !INHERITED.test(k)))
   const proc = spawn(process.execPath, [SERVER], {
     env: {
@@ -30,8 +31,9 @@ export async function startServer(env = {}) {
       ZARVIS_SCM_POLL: '0',
       ...env,
     },
-    stdio: ['ignore', 'pipe', 'inherit'],
+    stdio: ['ignore', 'pipe', onStderr ? 'pipe' : 'inherit'],
   })
+  if (onStderr) proc.stderr.on('data', (d) => onStderr(String(d)))
   const exited = new Promise((resolve) => proc.once('exit', resolve))
   const stop = async () => {
     proc.kill()

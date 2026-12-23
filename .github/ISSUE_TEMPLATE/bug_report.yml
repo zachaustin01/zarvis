@@ -16,6 +16,20 @@ body:
     id: versions
     attributes:
       label: Node version and OS
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Coding agent
+      options:
+        - Claude Code
+        - Antigravity
+        - Both
+        - Not related to an agent
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `npm run doctor`
+      render: text
   - type: markdown
     attributes:
       value: Please remove personal paths, emails and session ids from anything you paste.

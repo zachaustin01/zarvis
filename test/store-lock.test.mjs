@@ -3,7 +3,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { addLink, readLinks, removeLink, linksFile } from '../lib/links.mjs'
@@ -13,11 +12,12 @@ import { addCue, readCues, removeCue, cuesFile } from '../lib/cues.mjs'
 import { appendNotifications, readNotifications } from '../lib/notifications.mjs'
 import { trackTasks, readAllTasks } from '../lib/tasks.mjs'
 import { withLock } from '../lib/store.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const lib = (name) => new URL(`../lib/${name}`, import.meta.url).href
 const sid = (n) => `${n.repeat(8)}-0000-4000-8000-000000000000`
 const SID = sid('f')
-const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-store-'))
+const tmp = () => tmpDir('zarvis-store-')
 
 /** Run `body` in one process per name, all released at once so their writes really overlap. */
 async function race(names, imports, body) {

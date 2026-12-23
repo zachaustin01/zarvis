@@ -9,14 +9,15 @@
  *                                                       restarts `promptAt` and clears the last report (one the app injects,
  *                                                       such as a <task-notification>, keeps both)
  *   PreToolUse / PermissionDenied            -> `resume` blocked marker off, working on
- *   PostToolUse                              -> `work`   working marker refreshed (clock kept); a successful `git push` /
+ *   PostToolUse                              -> `work`   working marker refreshed (clock kept), blocked marker off if this is the
+ *                                                       call that was waiting; a successful `git push` /
  *                                                       `gh pr create` also appends a ticker event (see autoEvents); SendUserFile / Artifact
  *                                                       publish pin a link chip (see autoLinks)
  *   Stop / SessionStart                      -> `idle`   blocked marker off, working marker says idle; but if the turn
  *                                                       ended on a question for the user (see askedQuestion), a blocked
  *                                                       marker with kind "question" is written instead. The idle marker
  *                                                       keeps the turn's wrap_up recap and last text (lib/review.mjs),
- *                                                       and `resultAt`, when that turn finished (see resultStamp)
+ *                                                       and `resultAt`, when that turn finished (see resultStamp in lib/hook-common.mjs)
  *   SessionEnd                               -> `done`   both markers off (and the background-task and link files); an idle
  *                                                       worker keeps its idle marker, report and links (not on /clear)
  *   SubagentStop                             -> `agentstop` blocked marker off if that subagent owned it
@@ -43,11 +44,6 @@
 import path from 'node:path'
 import {
   GUARD_TIMEOUT_MS,
-  getHome,
-  isSafeId,
-  readTail,
-  readJson,
-  writeAtomic,
   clearMarker,
   readStdinJson,
   stripLeadingSystemReminders,
@@ -63,7 +59,15 @@ import {
   buildClaimsContext,
   runAutoEvents,
   runAutoLinks,
+  summaryLine,
+  writeMarker,
+  endTurn,
+  resultStamp,
 } from '../lib/hook-common.mjs'
+import { questionMarker, stateMarker } from '../lib/markers.mjs'
+import { isSafeId, readJson, readTail, zarvisHome } from '../lib/files.mjs'
+
+export { resultStamp } // defined with the other shared hook rules; tests import it from here
 
 /** One-line summary of a tool_use input. */
 export function summarizeInput(name, input) {
@@ -220,10 +224,6 @@ export function wrapUpRecap(tailText) {
   return ''
 }
 
-const SUMMARY_MAX = 300
-/** One line of at most SUMMARY_MAX characters: what a card shows. */
-export const summaryLine = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, SUMMARY_MAX)
-
 /** What a finished turn said, for the card: { recap, lastText }, each one line. Exported for tests. */
 export function turnSummary(tailText) {
   return { recap: summaryLine(wrapUpRecap(tailText)), lastText: summaryLine(lastAssistantText(tailText)) }
@@ -240,18 +240,21 @@ export function isAutomatedPrompt(payload) {
   return AUTOMATED_PROMPT.test(stripLeadingSystemReminders(typeof payload?.prompt === 'string' ? payload.prompt : ''))
 }
 
-/** The blocked marker for a session whose turn ended waiting on the user's answer. Exported for tests. */
-export function buildQuestionMarker(payload, q, now = Date.now()) {
+/** Who a marker is about, as a Claude Code payload says it. */
+function sessionOf(payload) {
   return {
     sessionId: payload.session_id,
-    kind: 'question',
-    at: now,
     cwd: typeof payload.cwd === 'string' ? payload.cwd : '',
-    message: 'Waiting for your answer',
-    tool: '',
-    command: q.ask,
     transcriptPath: typeof payload.transcript_path === 'string' ? payload.transcript_path : '',
   }
+}
+
+/** The blocked marker for a session whose turn ended waiting on the user's answer. Exported for tests. */
+export const buildQuestionMarker = (payload, q, now = Date.now()) => questionMarker(sessionOf(payload), { ask: q.ask }, now)
+
+/** Whether this PostToolUse payload is the tool call the blocked marker was waiting on. */
+function ranBlockedCall(blocked, payload) {
+  return Boolean(blocked?.tool) && blocked.tool === payload.tool_name && blocked.command === summarizeInput(blocked.tool, payload.tool_input)
 }
 
 /** Build the marker for a Notification payload. Exported for tests. */
@@ -275,13 +278,11 @@ export async function buildMarker(payload, now = Date.now()) {
     tool = /use (\S+)/.exec(payload.message)?.[1] || ''
   }
   return {
-    sessionId: payload.session_id,
+    ...sessionOf(payload),
     at: now,
-    cwd: typeof payload.cwd === 'string' ? payload.cwd : '',
     message: typeof payload.message === 'string' ? payload.message.slice(0, 2000) : '',
     tool,
     command,
-    transcriptPath: typeof payload.transcript_path === 'string' ? payload.transcript_path : '',
     ...(agentId ? { agentId, agentType: typeof payload.agent_type === 'string' ? payload.agent_type.slice(0, 100) : '' } : {}),
   }
 }
@@ -301,39 +302,8 @@ export function mergeNotification(prev, next) {
   return { ...next, tool: prev.tool, command: prev.command, ...(prev.agentId ? { agentId: prev.agentId, agentType: prev.agentType || '' } : {}) }
 }
 
-/**
- * The working marker for a payload. `prev` keeps the turn's start time across refreshes, and `promptAt` (when the
- * user last sent a prompt) across every state. `extra` adds fields: the idle marker's recap and last text.
- */
-export function buildWorking(payload, prev, now = Date.now(), state = 'working', extra = {}) {
-  const at = Number(prev?.at)
-  // The clock carries over only while the state does: working -> working keeps the turn start.
-  const keep = Number.isFinite(at) && at > 0 && (prev?.state ?? 'working') === state
-  const promptAt = Number(prev?.promptAt)
-  return {
-    sessionId: payload.session_id,
-    state,
-    at: keep ? at : now,
-    seen: now,
-    cwd: typeof payload.cwd === 'string' ? payload.cwd : '',
-    transcriptPath: typeof payload.transcript_path === 'string' ? payload.transcript_path : '',
-    ...(Number.isFinite(promptAt) && promptAt > 0 ? { promptAt } : {}),
-    ...extra,
-  }
-}
-
-/**
- * Which finished result an idle marker holds (lib/review.mjs, acknowledge). Every Stop is a new one, so it gets a new
- * `resultAt`. A SessionStart finishes nothing: it keeps the idle marker's stamp, or says `noResult` when there is none
- * to keep (the app had shut the session down, or it was mid-turn). Exported for tests.
- */
-export function resultStamp(payload, prev, now = Date.now()) {
-  if (payload.hook_event_name !== 'SessionStart') return { resultAt: now }
-  if (prev?.state !== 'idle') return { noResult: true }
-  if (prev.noResult) return { noResult: true }
-  const at = prev.resultAt || prev.at // a marker an older hook wrote has only its own time
-  return at ? { resultAt: at } : {}
-}
+/** The working (or idle) marker for a payload; see stateMarker. `extra` adds fields: the idle marker's recap and last text. */
+export const buildWorking = (payload, prev, now = Date.now(), state = 'working', extra = {}) => stateMarker(sessionOf(payload), prev, now, state, extra)
 
 /**
  * The role tag for a UserPromptSubmit payload, or null. Exported for tests. Only a tag at the very
@@ -419,7 +389,7 @@ async function main() {
   if (!payload) return
   const id = payload?.session_id
   if (!isSafeId(id)) return
-  const home = getHome()
+  const home = zarvisHome()
   const file = path.join(home, 'blocked', `${id}.json`)
   const workFile = path.join(home, 'working', `${id}.json`)
   const rolesDir = path.join(home, 'roles')
@@ -435,7 +405,7 @@ async function main() {
   if (mode === 'set') {
     const next = await buildMarker(payload)
     const prev = await readJson(file)
-    await writeAtomic(file, payload.hook_event_name === 'Notification' ? mergeNotification(prev, next) : next)
+    await writeMarker(file, payload.hook_event_name === 'Notification' ? mergeNotification(prev, next) : next)
   } else if (mode === 'agentstop') {
     // A subagent finished: if its own prompt is the pending one, that prompt is gone.
     if (agentId && (await readJson(file))?.agentId === agentId) await clearMarker(file)
@@ -446,9 +416,9 @@ async function main() {
     // idle marker, report and links, so it stays in Ready for review (lib/review.mjs, up to 7 days) until it is
     // parked, marked done, archived or deleted. `/clear` replaces the session, so that one clears as before.
     const idle = await readJson(workFile)
-    const keep = payload.reason !== 'clear' && !agentId && idle?.state === 'idle' && (await isWorker(home, id))
+    const keep = payload.reason !== 'clear' && !agentId && idle?.state === 'idle' && (await import('../lib/registry.mjs')).roleOf(home, id) === 'worker'
     // `ended` keeps the roster honest: listed, but its process is gone. The next hook event writes a fresh marker.
-    if (keep) await writeAtomic(workFile, { ...idle, ended: true })
+    if (keep) await writeMarker(workFile, { ...idle, ended: true })
     await Promise.all([
       clearMarker(file),
       keep ? null : clearMarker(workFile),
@@ -468,6 +438,8 @@ async function main() {
     }
   } else if (mode === 'idle') {
     if (agentId) return // a subagent's lifecycle event says nothing about the visible session
+    // Compaction starts the "session" again in the middle of a turn: nothing has started or finished.
+    if (payload.hook_event_name === 'SessionStart' && payload.source === 'compact') return
     let tail = null
     if (typeof payload.transcript_path === 'string' && payload.hook_event_name !== 'SessionStart') {
       try {
@@ -476,30 +448,15 @@ async function main() {
         /* transcript missing or unreadable: plain idle */
       }
     }
-    // A turn can end while a background subagent still waits on a prompt: that prompt stands.
-    if (!(await readJson(file))?.agentId) {
-      const q = tail ? askedQuestion(tail) : null
-      if (q) await writeAtomic(file, buildQuestionMarker(payload, q))
-      else await clearMarker(file)
-    }
-    if (tail && payload.hook_event_name !== 'SessionStart') {
-      try {
-        const { readReport, parseStructuredReport, writeReport } = await import('../lib/reports.mjs')
-        if (!(await readReport(home, id))) {
-          const parsed = parseStructuredReport(lastAssistantText(tail))
-          if (parsed) await writeReport(home, id, parsed)
-        }
-      } catch {
-        /* report extraction is best effort */
-      }
-    }
+    const q = tail ? askedQuestion(tail) : null
+    await endTurn(home, id, { question: q && buildQuestionMarker(payload, q), lastText: tail ? lastAssistantText(tail) : '' })
     // The card's summary when there is no report (lib/review.mjs). SessionStart reads no transcript: keep what the
     // last Stop found.
     const prevWork = await readJson(workFile)
     const summary = tail ? turnSummary(tail) : prevWork?.state === 'idle' ? { recap: prevWork.recap || '', lastText: prevWork.lastText || '' } : {}
     const extra = Object.fromEntries(Object.entries(summary).filter(([, v]) => v))
     Object.assign(extra, resultStamp(payload, prevWork))
-    await writeAtomic(workFile, buildWorking(payload, prevWork ? { promptAt: prevWork.promptAt } : null, Date.now(), 'idle', extra))
+    await writeMarker(workFile, buildWorking(payload, prevWork ? { promptAt: prevWork.promptAt } : null, Date.now(), 'idle', extra))
     await backgroundTasks('idle', payload, home)
     if (payload.hook_event_name !== 'SessionStart') await checkWorkerContextWarn({ sessionId: id, transcriptPath: payload.transcript_path, home })
   } else if (mode === 'start' || mode === 'resume' || mode === 'work') {
@@ -523,13 +480,13 @@ async function main() {
     } else if (!agentId && spawnsWorker(payload)) {
       await writeRoleTag(rolesDir, id, { sessionId: id, role: 'manager', parent: '', at: Date.now() })
     }
-    if (mode !== 'work') {
-      // Another agent's tool call must not clear a prompt it did not raise; the raising agent's own
-      // next event (it got its answer) does, and so does a new prompt.
-      const blocked = await readJson(file)
-      if (mode === 'start' || !blocked || (blocked.agentId || '') === agentId) await clearMarker(file)
-    }
-    await writeAtomic(workFile, buildWorking(payload, prev))
+    // Another agent's tool call must not clear a prompt it did not raise; the raising agent's own
+    // next event (it got its answer) does, and so does a new prompt. After a tool ran (`work`), only
+    // the very call that was waiting counts: parallel calls finish while another still waits.
+    const blocked = await readJson(file)
+    const sameAgent = (blocked?.agentId || '') === agentId
+    if (mode === 'work' ? sameAgent && ranBlockedCall(blocked, payload) : mode === 'start' || !blocked || sameAgent) await clearMarker(file)
+    await writeMarker(workFile, buildWorking(payload, prev))
     if (mode === 'work') {
       await runAutoEvents(payload, home)
       await runAutoLinks(payload, home)
@@ -540,18 +497,8 @@ async function main() {
   }
 }
 
-/**
- * Whether the session is a worker, as the role registry sees it: a role set by hand in state.json wins over the tag the
- * hook found in the first prompt. Unreadable files mean no. Exported for tests.
- */
-export async function isWorker(home, id) {
-  const byHand = (await readJson(path.join(home, 'state.json')))?.roles?.[id]
-  if (byHand && typeof byHand === 'object') return byHand.role === 'worker'
-  return (await readJson(path.join(home, 'roles', `${id}.json`)))?.role === 'worker'
-}
-
 /** Auto-schedules logger for Claude Code `CronCreate` / `CronDelete` calls. Best-effort, never throws. */
-export async function autoSchedulesClaude(payload, home = getHome()) {
+export async function autoSchedulesClaude(payload, home = zarvisHome()) {
   try {
     const tool = payload?.tool_name
     if (tool !== 'CronCreate' && tool !== 'CronDelete') return

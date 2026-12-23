@@ -1,25 +1,26 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { runEvent, parseArgs } from '../lib/events-cli.mjs'
 import { buildEvent, appendEvent, readEvents, maybeTrim, eventsFile, autoEventsFor, logAutoEvents, autoEventsEnabled } from '../lib/events.mjs'
+import { autoLinksFor } from '../lib/links.mjs'
 import { startServer } from './helpers/server.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
+import { cli as runCli } from './helpers/fixtures.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const HOOK = path.join(ROOT, 'hooks/zarvis-hook.mjs')
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'zarvis-ev-'))
+const tmp = () => tmpDir('zarvis-ev-')
 const SID = 'abcdef12-3456-7890-abcd-ef1234567890'
 const NOW = 1_800_000_000_000
 
 async function cli(argv, opts = {}) {
   const home = opts.home || tmp()
-  const out = [], errs = []
-  const code = await runEvent(argv, { home, now: NOW, env: opts.env || {}, log: (l) => out.push(l), err: (l) => errs.push(l) })
+  const { code, out, err: errs } = await runCli(runEvent, argv, { home, now: NOW, env: opts.env || {} })
   return { code, out, errs, home, lines: () => (fs.existsSync(eventsFile(home)) ? fs.readFileSync(eventsFile(home), 'utf8').split('\n').filter(Boolean) : []) }
 }
 
@@ -43,6 +44,7 @@ test('CLI: text capped at 200, control characters and newlines flattened, words 
   const ev = JSON.parse(r.lines()[0])
   assert.equal(ev.text.length, 200)
   assert.equal(r.lines().length, 1)
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what must be gone
   assert.ok(!/[\u0000-\u001f\u007f]/.test(ev.text))
   assert.match(ev.text, /^a b \[31mc D x+/)
 })
@@ -98,7 +100,7 @@ test('rotation keeps the newest 500 once past 1000 lines, and is a no-op below',
   const home = tmp()
   const file = eventsFile(home)
   const mk = (n) => JSON.stringify({ at: 1000 + n, kind: 'info', text: `e${n} ${'p'.repeat(100)}` })
-  fs.writeFileSync(file, Array.from({ length: 1001 }, (_, i) => mk(i)).join('\n') + '\n')
+  fs.writeFileSync(file, `${Array.from({ length: 1001 }, (_, i) => mk(i)).join('\n')}\n`)
   assert.equal(await maybeTrim(file, { checkBytes: 0 }), true)
   const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)
   assert.equal(lines.length, 500)
@@ -214,4 +216,33 @@ test('server: GET /api/events (JSON) and the live payload carry pushed events; t
     assert.match(chunk, /"events":\[\{/)
     await reader.cancel()
   })
+})
+
+test('a wrapped or API pull request is logged, as the link chips already counted it', () => {
+  const texts = (command) => autoEventsFor({ tool_name: 'Bash', tool_input: { command }, tool_response: '' }).map((e) => e.text)
+  assert.deepEqual(texts('env GH_TOKEN=x gh pr create --fill'), ['opened a PR'])
+  assert.deepEqual(texts('gh api repos/o/r/pulls -f title=x'), ['opened a PR'])
+})
+
+test('CLI: --auto that cannot save exits 2', async () => {
+  const home = tmp()
+  fs.writeFileSync(path.join(home, 'state.json'), '{ nope')
+  const errors = []
+  const code = await runEvent(['--auto', 'off'], { home, env: {}, log: () => assert.fail('nothing to report'), err: (s) => errors.push(s) })
+  assert.equal(code, 2)
+  assert.match(errors[0], /^event: .*not valid JSON/)
+})
+
+test('CLI: usage names every built-in kind', async () => {
+  const errors = []
+  await runEvent([], { home: tmp(), env: {}, log: () => {}, err: (s) => errors.push(s) })
+  for (const kind of ['push', 'pr', 'info', 'done', 'warn']) assert.match(errors.join('\n'), new RegExp(`[ |]${kind}\\|`))
+})
+
+test('`gh api` / `glab api` on the collection opens a request only when it sends a body or says POST', () => {
+  const texts = (command) => autoEventsFor({ tool_name: 'Bash', tool_input: { command }, tool_response: '' }).map((e) => e.text)
+  for (const list of ['gh api repos/o/r/pulls', 'gh api repos/o/r/pulls --paginate -q .[].number', 'glab api projects/1/merge_requests']) assert.deepEqual(texts(list), [], list)
+  for (const post of ['gh api repos/o/r/pulls --input body.json', 'gh api repos/o/r/pulls -ftitle=x', 'gh api repos/o/r/pulls --field=title=x', 'gh api -X POST repos/o/r/pulls']) assert.deepEqual(texts(post), ['opened a PR'], post)
+  assert.deepEqual(texts('glab api projects/1/merge_requests -F title=x'), ['opened an MR'])
+  assert.deepEqual(autoLinksFor({ tool_name: 'Bash', tool_input: { command: 'gh api repos/o/r/pulls' }, tool_response: 'https://github.com/o/r/pull/1' }), [])
 })

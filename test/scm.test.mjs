@@ -1,11 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 
 import {
   parseScmUrl,
+  fetchGitHubFacts,
   allowedHosts,
   isHostAllowed,
   scmEnabled,
@@ -17,13 +17,14 @@ import {
 } from '../lib/scm.mjs'
 import { prEvents, autoEventsFor, scmTransitionEvent } from '../lib/events.mjs'
 import { WAKE_TYPES, isWakeReady, lifecycleOf } from '../lib/lifecycle.mjs'
-import { cleanPark, parkSession, readState } from '../lib/state.mjs'
+import { cleanPark, readState } from '../lib/state.mjs'
 import { runPark } from '../lib/park-cli.mjs'
 import { buildLookup } from '../lib/lookup.mjs'
 import { renderMine } from '../lib/roster.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
 async function mkHome() {
-  return fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-scm-test-'))
+  return tmpDir('zarvis-scm-test-')
 }
 
 test('parseScmUrl parses GitHub PR and GitLab MR URLs (including nested groups and self-managed hosts)', () => {
@@ -98,163 +99,155 @@ test('deriveScmStatus follows exact precedence order', () => {
 
 test('observer rejects unallowlisted hosts without invoking CLI, polls allowlisted GitHub/GitLab, caches facts, and deduplicates transition events', async () => {
   const home = await mkHome()
-  try {
-    const calls = []
-    const events = []
-    let now = 1_700_000_000_000
-    let ghChecksState = 'failure'
+  const calls = []
+  const events = []
+  let now = 1_700_000_000_000
+  let ghChecksState = 'failure'
 
-    const execFileFn = async (cmd, args) => {
-      calls.push([cmd, ...args])
-      const joined = args.join(' ')
-      if (cmd === 'gh') {
-        if (joined.includes('/pulls/10/reviews')) {
-          return { stdout: JSON.stringify([{ user: { login: 'rev1' }, state: 'APPROVED' }]) }
-        }
-        if (joined.includes('/pulls/10')) {
-          return {
-            stdout: [
-              'HTTP/2 200',
-              'ETag: "pr-etag-1"',
-              '',
-              JSON.stringify({
-                state: 'open',
-                draft: false,
-                mergeable: true,
-                mergeable_state: 'clean',
-                head: { sha: 'abc123' },
-              }),
-            ].join('\r\n'),
-          }
-        }
-        if (joined.includes('/check-runs')) {
-          return {
-            stdout: JSON.stringify({
-              check_runs: [
-                { name: 'unit-tests', status: 'completed', conclusion: ghChecksState },
-                { name: 'lint', status: 'completed', conclusion: 'success' },
-              ],
-            }),
-          }
-        }
+  const execFileFn = async (cmd, args) => {
+    calls.push([cmd, ...args])
+    const joined = args.join(' ')
+    if (cmd === 'gh') {
+      if (joined.includes('/pulls/10/reviews')) {
+        return { stdout: JSON.stringify([{ user: { login: 'rev1' }, state: 'APPROVED' }]) }
       }
-      if (cmd === 'glab') {
-        if (joined.includes('/discussions')) {
-          return { stdout: JSON.stringify([{ notes: [{ resolvable: true, resolved: false }] }]) }
-        }
-        if (joined.includes('/approvals')) {
-          return { stdout: JSON.stringify({ approved: false, approvals_left: 1, approved_by: [] }) }
-        }
-        if (joined.includes('/merge_requests/5')) {
-          return {
-            stdout: JSON.stringify({
-              state: 'opened',
+      if (joined.includes('/pulls/10')) {
+        return {
+          stdout: [
+            'HTTP/2 200',
+            'ETag: "pr-etag-1"',
+            '',
+            JSON.stringify({
+              state: 'open',
               draft: false,
-              has_conflicts: false,
-              merge_status: 'can_be_merged',
-              head_pipeline: { id: 99, status: 'success' },
+              mergeable: true,
+              mergeable_state: 'clean',
+              head: { sha: 'abc123' },
             }),
-          }
+          ].join('\r\n'),
         }
       }
-      throw new Error(`unexpected call: ${cmd} ${args.join(' ')}`)
+      if (joined.includes('/check-runs')) {
+        return {
+          stdout: JSON.stringify({
+            check_runs: [
+              { name: 'unit-tests', status: 'completed', conclusion: ghChecksState },
+              { name: 'lint', status: 'completed', conclusion: 'success' },
+            ],
+          }),
+        }
+      }
     }
-
-    const observer = createScmObserver({
-      home,
-      env: { ZARVIS_SCM_HOSTS: 'gitlab.corp.local' },
-      execFileFn,
-      nowFn: () => now,
-      readStateFn: async () => ({ done: { doneSess: true } }),
-      readLinksFn: async () => ({
-        sess1: [
-          { url: 'https://github.com/acme/repo/pull/10', label: 'PR #10' },
-          { url: 'https://untrusted.example.com/x/y/pull/99', label: 'PR #99' },
-        ],
-        sess2: [
-          { url: 'https://gitlab.corp.local/team/svc/-/merge_requests/5', label: 'MR !5' },
-        ],
-        doneSess: [
-          { url: 'https://github.com/acme/repo/pull/77', label: 'PR #77' },
-        ],
-      }),
-      onTransition: async (t) => {
-        const ev = scmTransitionEvent(t, now)
-        if (ev) events.push(ev)
-      },
-    })
-
-    await observer.pollOnce()
-
-    // Untrusted host and done session must never be queried
-    assert.equal(calls.some((c) => c.join(' ').includes('untrusted.example.com')), false)
-    assert.equal(calls.some((c) => c.join(' ').includes('pulls/77')), false)
-    // Self-managed GitLab uses --hostname
-    assert.equal(calls.some((c) => c[0] === 'glab' && c.includes('--hostname') && c.includes('gitlab.corp.local')), true)
-
-    // Only ci_failed emits on first poll (unresolved is not in SCM_EVENT_STATES)
-    assert.equal(events.length, 1)
-    assert.equal(events[0].kind, 'warn')
-    assert.match(events[0].text, /PR #10 CI failed \(unit-tests\)/)
-
-    // Cache file written atomically
-    const disk = await readScmCache(home)
-    assert.equal(disk['https://github.com/acme/repo/pull/10'].ci, 'fail')
-    assert.deepEqual(disk['https://github.com/acme/repo/pull/10'].failingChecks, ['unit-tests'])
-    assert.equal(disk['https://gitlab.corp.local/team/svc/-/merge_requests/5'].unresolvedThreads, 1)
-
-    // Second poll with unchanged state does not duplicate event
-    now += 60_000
-    await observer.pollOnce()
-    assert.equal(events.length, 1)
-
-    // When CI turns green, transitions to ready_to_merge
-    ghChecksState = 'success'
-    now += 60_000
-    await observer.pollOnce()
-    assert.equal(events.length, 2)
-    assert.equal(events[1].kind, 'info')
-    assert.match(events[1].text, /PR #10 ready to merge/)
-  } finally {
-    await fsp.rm(home, { recursive: true, force: true })
+    if (cmd === 'glab') {
+      if (joined.includes('/discussions')) {
+        return { stdout: JSON.stringify([{ notes: [{ resolvable: true, resolved: false }] }]) }
+      }
+      if (joined.includes('/approvals')) {
+        return { stdout: JSON.stringify({ approved: false, approvals_left: 1, approved_by: [] }) }
+      }
+      if (joined.includes('/merge_requests/5')) {
+        return {
+          stdout: JSON.stringify({
+            state: 'opened',
+            draft: false,
+            has_conflicts: false,
+            merge_status: 'can_be_merged',
+            head_pipeline: { id: 99, status: 'success' },
+          }),
+        }
+      }
+    }
+    throw new Error(`unexpected call: ${cmd} ${args.join(' ')}`)
   }
+
+  const observer = createScmObserver({
+    home,
+    env: { ZARVIS_SCM_HOSTS: 'gitlab.corp.local' },
+    execFileFn,
+    nowFn: () => now,
+    readStateFn: async () => ({ done: { doneSess: true } }),
+    readLinksFn: async () => ({
+      sess1: [
+        { url: 'https://github.com/acme/repo/pull/10', label: 'PR #10' },
+        { url: 'https://untrusted.example.com/x/y/pull/99', label: 'PR #99' },
+      ],
+      sess2: [
+        { url: 'https://gitlab.corp.local/team/svc/-/merge_requests/5', label: 'MR !5' },
+      ],
+      doneSess: [
+        { url: 'https://github.com/acme/repo/pull/77', label: 'PR #77' },
+      ],
+    }),
+    onTransition: async (t) => {
+      const ev = scmTransitionEvent(t, now)
+      if (ev) events.push(ev)
+    },
+  })
+
+  await observer.pollOnce()
+
+  // Untrusted host and done session must never be queried
+  assert.equal(calls.some((c) => c.join(' ').includes('untrusted.example.com')), false)
+  assert.equal(calls.some((c) => c.join(' ').includes('pulls/77')), false)
+  // Self-managed GitLab uses --hostname
+  assert.equal(calls.some((c) => c[0] === 'glab' && c.includes('--hostname') && c.includes('gitlab.corp.local')), true)
+
+  // Only ci_failed emits on first poll (unresolved is not in SCM_EVENT_STATES)
+  assert.equal(events.length, 1)
+  assert.equal(events[0].kind, 'warn')
+  assert.match(events[0].text, /PR #10 CI failed \(unit-tests\)/)
+
+  // Cache file written atomically
+  const disk = await readScmCache(home)
+  assert.equal(disk['https://github.com/acme/repo/pull/10'].ci, 'fail')
+  assert.deepEqual(disk['https://github.com/acme/repo/pull/10'].failingChecks, ['unit-tests'])
+  assert.equal(disk['https://gitlab.corp.local/team/svc/-/merge_requests/5'].unresolvedThreads, 1)
+
+  // Second poll with unchanged state does not duplicate event
+  now += 60_000
+  await observer.pollOnce()
+  assert.equal(events.length, 1)
+
+  // When CI turns green, transitions to ready_to_merge
+  ghChecksState = 'success'
+  now += 60_000
+  await observer.pollOnce()
+  assert.equal(events.length, 2)
+  assert.equal(events[1].kind, 'info')
+  assert.match(events[1].text, /PR #10 ready to merge/)
 })
 
 test('observer applies cooldown on HTTP 429 and ENOENT without crashing', async () => {
   const home = await mkHome()
-  try {
-    let calls = 0
-    let now = 1_700_000_000_000
-    const observer = createScmObserver({
-      home,
-      env: {},
-      nowFn: () => now,
-      readStateFn: async () => ({}),
-      readLinksFn: async () => ({
-        s1: [{ url: 'https://github.com/acme/repo/pull/1', label: 'PR #1' }],
-        s2: [{ url: 'https://gitlab.com/acme/repo/-/merge_requests/2', label: 'MR !2' }],
-      }),
-      execFileFn: async (cmd) => {
-        calls++
-        if (cmd === 'gh') {
-          throw Object.assign(new Error('HTTP 429'), { stderr: 'API rate limit exceeded Retry-After: 120' })
-        }
-        throw Object.assign(new Error('spawn glab ENOENT'), { code: 'ENOENT' })
-      },
-    })
+  let calls = 0
+  let now = 1_700_000_000_000
+  const observer = createScmObserver({
+    home,
+    env: {},
+    nowFn: () => now,
+    readStateFn: async () => ({}),
+    readLinksFn: async () => ({
+      s1: [{ url: 'https://github.com/acme/repo/pull/1', label: 'PR #1' }],
+      s2: [{ url: 'https://gitlab.com/acme/repo/-/merge_requests/2', label: 'MR !2' }],
+    }),
+    execFileFn: async (cmd) => {
+      calls++
+      if (cmd === 'gh') {
+        throw Object.assign(new Error('HTTP 429'), { stderr: 'API rate limit exceeded Retry-After: 120' })
+      }
+      throw Object.assign(new Error('spawn glab ENOENT'), { code: 'ENOENT' })
+    },
+  })
 
-    await observer.pollOnce()
-    assert.equal(calls, 2)
-    assert.equal(observer.getCooldowns().has('github:github.com'), true)
-    assert.equal(observer.getCooldowns().has('gitlab:gitlab.com'), true)
+  await observer.pollOnce()
+  assert.equal(calls, 2)
+  assert.equal(observer.getCooldowns().has('github:github.com'), true)
+  assert.equal(observer.getCooldowns().has('gitlab:gitlab.com'), true)
 
-    // Subsequent poll during cooldown makes 0 CLI calls
-    now += 30_000
-    await observer.pollOnce()
-    assert.equal(calls, 2)
-  } finally {
-    await fsp.rm(home, { recursive: true, force: true })
-  }
+  // Subsequent poll during cooldown makes 0 CLI calls
+  now += 30_000
+  await observer.pollOnce()
+  assert.equal(calls, 2)
 })
 
 test('prEvents and autoEventsFor recognize glab mr create, glab mr new, and glab api merge_requests', () => {
@@ -293,31 +286,27 @@ test('wake-on-PR parking: WAKE_TYPES, cleanPark, isWakeReady, and npm run park -
   assert.equal(isWakeReady(parked, 2000, [{ status: 'merged', checkedAt: 1500 }]), true)
 
   const home = await mkHome()
-  try {
-    const stateFile = path.join(home, 'state.json')
-    const deps = {
-      records: [
-        { sessionId: 'local_m', cliSessionId: 'manager-0001', title: 'Manager', cwd: '/opt/repo' },
-        { sessionId: 'local_w', cliSessionId: 'worker-0001', title: 'Worker', cwd: '/opt/repo' },
-      ],
-      sessions: [],
-      roles: { 'manager-0001': { role: 'manager' }, 'worker-0001': { role: 'worker', parent: 'manager-0001' } },
-      blocked: [],
-      working: [],
-    }
-    const logs = []
-    const code = await runPark(
-      ['park', 'worker-0001', '--by', 'manager-0001', '--reason', 'Waiting on PR', '--wake', 'pr'],
-      { deps, stateFile, now: 5000, log: (s) => logs.push(s), err: (s) => logs.push(s) },
-    )
-    assert.equal(code, 0)
-    const state = await readState(stateFile)
-    assert.deepEqual(state.parked['worker-0001'].wake, { type: 'pr' })
-    const lc = lifecycleOf(state, 'worker-0001', 6000, () => 'Manager', [{ status: 'merged', checkedAt: 5500 }])
-    assert.equal(lc.wakeReady, true)
-  } finally {
-    await fsp.rm(home, { recursive: true, force: true })
+  const stateFile = path.join(home, 'state.json')
+  const deps = {
+    records: [
+      { sessionId: 'local_m', cliSessionId: 'manager-0001', title: 'Manager', cwd: '/opt/repo' },
+      { sessionId: 'local_w', cliSessionId: 'worker-0001', title: 'Worker', cwd: '/opt/repo' },
+    ],
+    antigravity: [],
+    roles: { 'manager-0001': { role: 'manager' }, 'worker-0001': { role: 'worker', parent: 'manager-0001' } },
+    markers: [],
+    working: [],
   }
+  const logs = []
+  const code = await runPark(
+    ['park', 'worker-0001', '--by', 'manager-0001', '--reason', 'Waiting on PR', '--wake', 'pr'],
+    { deps, stateFile, now: 5000, log: (s) => logs.push(s), err: (s) => logs.push(s) },
+  )
+  assert.equal(code, 0)
+  const state = await readState(stateFile)
+  assert.deepEqual(state.parked['worker-0001'].wake, { type: 'pr' })
+  const lc = lifecycleOf(state, 'worker-0001', 6000, () => 'Manager', [{ status: 'merged', checkedAt: 5500 }])
+  assert.equal(lc.wakeReady, true)
 })
 
 test('lookup and roster include concise PR/MR summaries', async () => {
@@ -370,4 +359,124 @@ test('lookup and roster include concise PR/MR summaries', async () => {
     unclassified: [],
   }, 'm1')
   assert.match(roster, /PR #10: CI fail \(2\)/)
+})
+
+test('allow-host and remove-host report a corrupt state.json in one line and leave it alone', async () => {
+  const { runScmCli } = await import('../lib/scm-cli.mjs')
+  const home = tmpDir('zarvis-scm-cli-')
+  const file = path.join(home, 'state.json')
+  await fsp.writeFile(file, '{ nope')
+  for (const cmd of ['allow-host', 'remove-host']) {
+    const errors = []
+    const code = await runScmCli([cmd, 'git.example.com'], { home, log: () => {}, errLog: (s) => errors.push(s) })
+    assert.equal(code, 2)
+    assert.equal(errors.length, 1)
+    assert.match(errors[0], /^zarvis scm: .*state\.json is not valid JSON/)
+    assert.equal(await fsp.readFile(file, 'utf8'), '{ nope')
+  }
+})
+
+test('scm --json without a subcommand lists the hosts', async () => {
+  const { runScmCli } = await import('../lib/scm-cli.mjs')
+  const home = tmpDir('zarvis-scm-cli-')
+  const out = []
+  assert.equal(await runScmCli(['--json'], { home, env: {}, log: (s) => out.push(s), errLog: () => {} }), 0)
+  assert.ok(JSON.parse(out[0]).allowed.includes('github.com'))
+})
+
+// A GitHub PR behind a fake `gh`: a matching ETag answers 304, `answers` can be changed between polls, and a section
+// set to an Error makes its request fail.
+function fakeGitHub(answers) {
+  const calls = []
+  const execFileFn = async (_cmd, args) => {
+    calls.push(args.join(' '))
+    const path = args.find((a) => a.startsWith('repos/'))
+    const key = path.includes('/check-runs') ? 'checks' : path.includes('/reviews') ? 'reviews' : 'pr'
+    const answer = answers[key]
+    if (answer instanceof Error) throw answer
+    const body = JSON.stringify(answer)
+    const etag = `"${key}-${body.length}-${[...body].reduce((n, c) => (n * 31 + c.charCodeAt(0)) | 0, 0)}"`
+    if (args.includes(`If-None-Match: ${etag}`)) return { stdout: 'HTTP/2 304\r\n\r\n' }
+    return { stdout: ['HTTP/2 200', `ETag: ${etag}`, '', body].join('\r\n') }
+  }
+  return { execFileFn, calls }
+}
+
+const PR_URL = 'https://github.com/acme/app/pull/7'
+const openPr = { state: 'open', draft: false, mergeable: true, head: { sha: 'abc' } }
+const checkRuns = (status, conclusion) => ({ check_runs: [{ name: 'unit', status, conclusion }] })
+
+async function watch(answers, { start = 1_700_000_000_000 } = {}) {
+  const home = await mkHome()
+  const gh = fakeGitHub(answers)
+  const events = []
+  const clock = { now: start }
+  const observer = createScmObserver({ home, env: {}, execFileFn: gh.execFileFn, readStateFn: async () => ({}), readLinksFn: async () => ({ 'session-1': [{ url: PR_URL }] }), onTransition: async (t) => events.push(t.status), nowFn: () => (clock.now += 1000) })
+  const poll = async () => {
+    await observer.pollOnce()
+    return prSummariesForLinks([{ url: PR_URL }], observer.getCache())[0]
+  }
+  return { home, gh, events, clock, poll }
+}
+
+test('checks are still read when the pull request itself is unchanged (304), so pending does not stick', async () => {
+  const answers = { pr: openPr, checks: checkRuns('in_progress', null), reviews: [] }
+  const w = await watch(answers)
+  assert.equal((await w.poll()).ci, 'pending')
+  answers.checks = checkRuns('completed', 'success')
+  assert.equal((await w.poll()).ci, 'pass')
+  assert.equal((await w.poll()).status, 'ready_to_merge', 'all three answering 304 keeps the facts')
+})
+
+test('a failed checks or reviews request keeps the last known answer, so ci_failed is not announced twice', async () => {
+  const review = [{ user: { login: 'r' }, state: 'CHANGES_REQUESTED' }]
+  const answers = { pr: openPr, checks: checkRuns('completed', 'failure'), reviews: review }
+  const w = await watch(answers)
+  assert.equal((await w.poll()).status, 'ci_failed')
+  answers.checks = new Error('HTTP 502')
+  answers.reviews = new Error('HTTP 502')
+  const during = await w.poll()
+  assert.equal(during.status, 'ci_failed')
+  assert.deepEqual(during.failingChecks, ['unit'])
+  assert.equal(during.changesRequested, true)
+  answers.checks = checkRuns('completed', 'failure')
+  await w.poll()
+  assert.deepEqual(w.events, ['ci_failed'])
+})
+
+test('a merged pull request is not polled again; a closed one only once an hour, in case it is reopened', async () => {
+  const answers = { pr: { ...openPr, state: 'closed' }, checks: { check_runs: [] }, reviews: [] }
+  const w = await watch(answers)
+  assert.equal((await w.poll()).status, 'closed')
+  const asked = w.gh.calls.length
+  await w.poll()
+  assert.equal(w.gh.calls.length, asked)
+
+  answers.pr = openPr
+  w.clock.now += 61 * 60_000
+  assert.equal((await w.poll()).state, 'open', 'reopened')
+
+  answers.pr = { ...openPr, state: 'closed', merged: true }
+  assert.equal((await w.poll()).status, 'merged')
+  const after = w.gh.calls.length
+  w.clock.now += 24 * 3600_000
+  await w.poll()
+  assert.equal(w.gh.calls.length, after)
+})
+
+test('a 304 from `gh`, which exits non-zero and repeats the token-expiry header, is not a sign-in failure', async () => {
+  const headers = 'Github-Authentication-Token-Expiration: 2027-01-01 00:00:00 UTC'
+  const etagStore = new Map()
+  let unchanged = false
+  const execFileFn = async (cmd, args) => {
+    const key = args.join(' ')
+    const body = key.includes('check-runs') ? { check_runs: [] } : key.includes('/reviews') ? [] : { state: 'open', head: { sha: 'abc' } }
+    if (!unchanged) return { stdout: ['HTTP/2 200 OK', 'Etag: "e"', headers, '', JSON.stringify(body)].join('\r\n') }
+    throw Object.assign(new Error(`Command failed: ${cmd} ${key}\ngh: HTTP 304`), { code: 1, stderr: 'gh: HTTP 304\n', stdout: ['HTTP/2 304 Not Modified', headers, '', ''].join('\r\n') })
+  }
+  const parsed = parseScmUrl('https://github.com/acme/authentication/pull/7')
+  const first = await fetchGitHubFacts(parsed, { execFileFn, etagStore })
+  unchanged = true
+  const second = await fetchGitHubFacts(parsed, { execFileFn, etagStore, prevFacts: first })
+  assert.equal(second.state, 'open')
 })

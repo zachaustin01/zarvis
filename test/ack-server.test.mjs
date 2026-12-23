@@ -2,11 +2,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { startServer } from './helpers/server.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
-const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ack-'))
+const tmp = () => tmpDir('zarvis-ack-')
 const W = 'aaaaaaaa-1111-4111-8111-00000000000a'
 const B = 'bbbbbbbb-2222-4222-8222-00000000000b'
 

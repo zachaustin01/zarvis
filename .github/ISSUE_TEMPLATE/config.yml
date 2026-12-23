@@ -1,1 +1,8 @@
 blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/zachaustin01/zarvis/security/advisories/new
+    about: Report it privately, not as a public issue.
+  - name: Troubleshooting
+    url: https://github.com/zachaustin01/zarvis/blob/main/docs/troubleshooting.md
+    about: Empty queue, missing skills, stale state.

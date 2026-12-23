@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import {
   MAX_NOTIFICATIONS,
@@ -15,75 +14,72 @@ import {
   sendOsNotification,
 } from '../lib/notifications.mjs'
 import { startServer } from './helpers/server.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
-const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-notif-'))
+const tmp = () => tmpDir('zarvis-notif-')
 
 test('notifications store: append, deduplicate, cap at 100, validate on read, mark read, clear', async () => {
   const home = await tmp()
-  try {
-    assert.deepEqual(await readNotifications(home), [])
+  assert.deepEqual(await readNotifications(home), [])
 
-    // Corrupt file reads as empty without throwing
-    await fsp.writeFile(notificationsFile(home), '{not-json')
-    assert.deepEqual(await readNotifications(home), [])
+  // Corrupt file reads as empty without throwing
+  await fsp.writeFile(notificationsFile(home), '{not-json')
+  assert.deepEqual(await readNotifications(home), [])
 
-    // Append + dedupeKey deduplication + invalid filtering
-    const r1 = await appendNotifications(home, [
-      { kind: 'blocked', sessionId: 'sess-1', sessionName: 'Worker 1', title: 'Worker 1: Needs permission', detail: 'Run npm test', dedupeKey: 'blocked:sess-1:100', at: 1000 },
-      { kind: 'blocked', sessionId: 'sess-1', sessionName: 'Worker 1', title: 'Duplicate', detail: 'Dup', dedupeKey: 'blocked:sess-1:100', at: 1001 },
-      { kind: 'unknown_kind', sessionId: 'sess-1', title: 'Bad kind', dedupeKey: 'bad:1', at: 1002 },
-      { kind: 'pr_event', sessionId: 'sess-2', sessionName: 'Worker 2', title: 'PR failed', detail: 'CI failed', url: 'javascript:alert(1)', dedupeKey: 'pr:sess-2:1', at: 2000 },
-    ])
-    assert.equal(r1.added.length, 2)
-    assert.equal(r1.unreadCount, 2)
-    assert.equal(r1.notifications[0].kind, 'pr_event')
-    assert.equal(r1.notifications[0].url, undefined) // javascript: URL stripped
+  // Append + dedupeKey deduplication + invalid filtering
+  const r1 = await appendNotifications(home, [
+    { kind: 'blocked', sessionId: 'sess-1', sessionName: 'Worker 1', title: 'Worker 1: Needs permission', detail: 'Run npm test', dedupeKey: 'blocked:sess-1:100', at: 1000 },
+    { kind: 'blocked', sessionId: 'sess-1', sessionName: 'Worker 1', title: 'Duplicate', detail: 'Dup', dedupeKey: 'blocked:sess-1:100', at: 1001 },
+    { kind: 'unknown_kind', sessionId: 'sess-1', title: 'Bad kind', dedupeKey: 'bad:1', at: 1002 },
+    { kind: 'pr_event', sessionId: 'sess-2', sessionName: 'Worker 2', title: 'PR failed', detail: 'CI failed', url: 'javascript:alert(1)', dedupeKey: 'pr:sess-2:1', at: 2000 },
+  ])
+  assert.equal(r1.added.length, 2)
+  assert.equal(r1.unreadCount, 2)
+  assert.equal(r1.notifications[0].kind, 'pr_event')
+  assert.equal(r1.notifications[0].url, undefined) // javascript: URL stripped
 
-    // Re-appending same dedupeKey across calls is ignored
-    const r2 = await appendNotifications(home, [
-      { kind: 'blocked', sessionId: 'sess-1', sessionName: 'Worker 1', title: 'Worker 1: Needs permission', detail: 'Run npm test', dedupeKey: 'blocked:sess-1:100', at: 3000 },
-    ])
-    assert.equal(r2.added.length, 0)
-    assert.equal(r2.notifications.length, 2)
+  // Re-appending same dedupeKey across calls is ignored
+  const r2 = await appendNotifications(home, [
+    { kind: 'blocked', sessionId: 'sess-1', sessionName: 'Worker 1', title: 'Worker 1: Needs permission', detail: 'Run npm test', dedupeKey: 'blocked:sess-1:100', at: 3000 },
+  ])
+  assert.equal(r2.added.length, 0)
+  assert.equal(r2.notifications.length, 2)
 
-    // Mark one read
-    const firstId = r2.notifications[0].id
-    const m1 = await markNotificationsRead(home, { ids: [firstId] })
-    assert.equal(m1.changed, true)
-    assert.equal(m1.unreadCount, 1)
+  // Mark one read
+  const firstId = r2.notifications[0].id
+  const m1 = await markNotificationsRead(home, { ids: [firstId] })
+  assert.equal(m1.changed, true)
+  assert.equal(m1.unreadCount, 1)
 
-    // Mark all read
-    const m2 = await markNotificationsRead(home, { all: true })
-    assert.equal(m2.changed, true)
-    assert.equal(m2.unreadCount, 0)
+  // Mark all read
+  const m2 = await markNotificationsRead(home, { all: true })
+  assert.equal(m2.changed, true)
+  assert.equal(m2.unreadCount, 0)
 
-    // Clear one
-    const c1 = await clearNotifications(home, { id: firstId })
-    assert.equal(c1.changed, true)
-    assert.equal(c1.notifications.length, 1)
+  // Clear one
+  const c1 = await clearNotifications(home, { id: firstId })
+  assert.equal(c1.changed, true)
+  assert.equal(c1.notifications.length, 1)
 
-    // Clear all
-    const c2 = await clearNotifications(home, { all: true })
-    assert.equal(c2.changed, true)
-    assert.equal(c2.notifications.length, 0)
+  // Clear all
+  const c2 = await clearNotifications(home, { all: true })
+  assert.equal(c2.changed, true)
+  assert.equal(c2.notifications.length, 0)
 
-    // Cap at MAX_NOTIFICATIONS (100) newest
-    const batch = Array.from({ length: MAX_NOTIFICATIONS + 20 }, (_, i) => ({
-      kind: 'wake_ready',
-      sessionId: `sess-${i}`,
-      sessionName: `Session ${i}`,
-      title: `Wake ${i}`,
-      detail: 'Ready',
-      dedupeKey: `wake:${i}`,
-      at: 10_000 + i,
-    }))
-    const r3 = await appendNotifications(home, batch)
-    assert.equal(r3.notifications.length, MAX_NOTIFICATIONS)
-    assert.equal(r3.notifications[0].at, 10_000 + MAX_NOTIFICATIONS + 19)
-    assert.equal(r3.notifications[MAX_NOTIFICATIONS - 1].at, 10_000 + 20)
-  } finally {
-    await fsp.rm(home, { recursive: true, force: true })
-  }
+  // Cap at MAX_NOTIFICATIONS (100) newest
+  const batch = Array.from({ length: MAX_NOTIFICATIONS + 20 }, (_, i) => ({
+    kind: 'wake_ready',
+    sessionId: `sess-${i}`,
+    sessionName: `Session ${i}`,
+    title: `Wake ${i}`,
+    detail: 'Ready',
+    dedupeKey: `wake:${i}`,
+    at: 10_000 + i,
+  }))
+  const r3 = await appendNotifications(home, batch)
+  assert.equal(r3.notifications.length, MAX_NOTIFICATIONS)
+  assert.equal(r3.notifications[0].at, 10_000 + MAX_NOTIFICATIONS + 19)
+  assert.equal(r3.notifications[MAX_NOTIFICATIONS - 1].at, 10_000 + 20)
 })
 
 test('notifyBlockedAfterSec: defaults to 15, reads state, env overrides', () => {
@@ -150,7 +146,6 @@ test('sendOsNotification: uses execFile with argv (no shell interpolation) on da
 test('server: /api/notifications* endpoints, SSE unreadNotifications, and requestAllowed guard', async () => {
   const home = await tmp()
   const desktop = await tmp()
-  const markers = await tmp()
   const cliId = '44444444-4444-4444-8444-444444444444'
   const deskId = `local_${cliId}`
 
@@ -160,7 +155,7 @@ test('server: /api/notifications* endpoints, SSE unreadNotifications, and reques
     JSON.stringify({ sessionId: deskId, cliSessionId: cliId, title: 'Blocked Worker', cwd: '/tmp/repo', lastActivityAt: Date.now() }),
   )
   await fsp.writeFile(
-    path.join(home, 'blocked-' + cliId + '.json').replace('blocked-', ''),
+    path.join(home, `blocked-${cliId}.json`).replace('blocked-', ''),
     '',
   ).catch(() => {})
   // Write a blocked marker in ZARVIS_HOME/blocked/<id>.json
@@ -219,9 +214,30 @@ test('server: /api/notifications* endpoints, SSE unreadNotifications, and reques
   } finally {
     await server.stop()
     await Promise.all([
-      fsp.rm(home, { recursive: true, force: true }).catch(() => {}),
-      fsp.rm(desktop, { recursive: true, force: true }).catch(() => {}),
-      fsp.rm(markers, { recursive: true, force: true }).catch(() => {}),
     ])
   }
+})
+
+test('a cleared or evicted alert stays gone while its condition holds, and alerts again once it has ended', async () => {
+  const home = await tmp()
+  const item = (key, at = 1000) => ({ kind: 'wake_ready', sessionId: 'sess-1', title: key, dedupeKey: key, at })
+  const tick = (items, max) => appendNotifications(home, items, { current: true, ...(max ? { max } : {}) })
+
+  await tick([item('wake:a')])
+  await clearNotifications(home, { all: true })
+  assert.equal((await tick([item('wake:a')])).added.length, 0)
+  assert.equal((await tick([item('wake:a')])).notifications.length, 0)
+  // A one-off append (the resource CLI) respects the clear and does not end other conditions.
+  await appendNotifications(home, [item('resource:x')])
+  assert.equal((await appendNotifications(home, [item('wake:a')])).added.length, 0)
+
+  await tick([])
+  assert.equal((await tick([item('wake:a')])).added.length, 1, 'the condition ended and came back')
+
+  // More conditions than the list holds: the ones pushed out are not added again every tick.
+  await clearNotifications(home, { all: true })
+  await tick([])
+  const three = [item('k:1', 3000), item('k:2', 2000), item('k:3', 1000)]
+  assert.deepEqual((await tick(three, 2)).added.map((n) => n.dedupeKey), ['k:1', 'k:2'])
+  assert.equal((await tick(three, 2)).added.length, 0)
 })

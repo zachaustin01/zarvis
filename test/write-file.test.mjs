@@ -2,16 +2,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { run } from '../scripts/setup.mjs'
 import { applyFile } from '../lib/plugin-install.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const skip = process.platform === 'win32' && 'POSIX modes and symlinks'
-const tmpdir = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-write-'))
+const tmpdir = () => tmpDir('zarvis-write-')
 const mode = async (f) => (await fsp.stat(f)).mode & 0o777
 const isLink = async (f) => (await fsp.lstat(f)).isSymbolicLink()
 const backups = async (dir) => (await fsp.readdir(dir)).filter((f) => f.includes('zarvis-backup')).map((f) => path.join(dir, f))

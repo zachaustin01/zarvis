@@ -5,6 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { renderRoster, renderIndex, buildIndex, fromTree, managerView, renderManagerView, bucketOf, WORKER_BUCKETS, INDEX_MAX_MANAGERS } from '../lib/roster.mjs'
 import { runRoster } from '../lib/roster-cli.mjs'
+import { cli as runCli } from './helpers/fixtures.mjs'
 
 const NOW = 1_800_000_000_000
 const HOUR = 3600_000
@@ -99,10 +100,8 @@ function worldOf({ managers, workers, claims, resources }) {
 }
 
 async function cli(args, w) {
-  const out = []
-  const errs = []
-  const code = await runRoster(args, { deps: w, now: NOW, env: {}, log: (l) => out.push(l), err: (l) => errs.push(l) })
-  return { code, out: out.join('\n'), err: errs.join('\n') }
+  const { code, out, err } = await runCli(runRoster, args, { deps: w, now: NOW, env: {} })
+  return { code, out: out.join('\n'), err: err.join('\n') }
 }
 
 const kb = (s) => Buffer.byteLength(s) / 1024
@@ -198,7 +197,7 @@ test('parked and aged-out sessions stay findable with get and list --query', asy
   assert.equal(got.parked, true)
   assert.equal(got.managerId, mid(80))
   assert.equal(got.park.handoffNote, NOTE)
-  assert.match((await cli(['get', wid(400)], w)).out, /parked: finished task400x — \d{4}-\d{2}-\d{2}\n    note: Branch feat\/x, PR 12 merged/)
+  assert.match((await cli(['get', wid(400)], w)).out, /parked: finished task400x — \d{4}-\d{2}-\d{2}\n {4}note: Branch feat\/x, PR 12 merged/)
   w.state.parked[wid(399)] = { ...w.state.parked[wid(399)], handoffNote: 'Left the zebrafish migration half done.' }
   const byNote = JSON.parse((await cli(['list', '--query', 'zebrafish', '--all', '--json'], w)).out)
   assert.deepEqual(byNote.sessions.map((e) => e.sessionId), [wid(399)], 'the handoff note is searched')

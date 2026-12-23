@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { addHooks, hasHooks, hookCommand, removeHooks, HOOK_EVENTS } from '../lib/hook-config.mjs'
 import { fileURLToPath } from 'node:url'
 import { run, render } from '../scripts/setup.mjs'
 import { execFile } from 'node:child_process'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const HOOK = '/opt/zarvis/hooks/zarvis-hook.mjs'
 const OTHER = { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo mine' }] }
@@ -69,7 +69,7 @@ test('hookCommand quotes paths with spaces and shell characters', () => {
 })
 
 test('setup installs, backs up, re-runs cleanly and uninstalls', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-setup-'))
+  const dir = tmpDir('zarvis-setup-')
   const file = path.join(dir, 'settings.json')
   await fsp.writeFile(file, JSON.stringify({ hooks: { PreToolUse: [OTHER] } }))
   const logs = []
@@ -90,7 +90,7 @@ test('setup installs, backs up, re-runs cleanly and uninstalls', async () => {
 })
 
 test('setup creates a missing file, and refuses to touch invalid JSON', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-setup-'))
+  const dir = tmpDir('zarvis-setup-')
   const fresh = path.join(dir, 'nested', 'settings.json')
   await run(['--settings', fresh], () => {})
   assert.equal(JSON.parse(await fsp.readFile(fresh, 'utf8')).hooks.Notification.length, 1)
@@ -102,7 +102,7 @@ test('setup creates a missing file, and refuses to touch invalid JSON', async ()
 })
 
 test('--dry-run writes nothing', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-setup-'))
+  const dir = tmpDir('zarvis-setup-')
   const file = path.join(dir, 'settings.json')
   const logs = []
   await run(['--dry-run', '--settings', file], (s) => logs.push(s))
@@ -115,7 +115,7 @@ const SKILL_SRC = new URL('../skills/zarvis-interface/SKILL.md', import.meta.url
 const MANAGER_SRC = new URL('../skills/zarvis-manager/SKILL.md', import.meta.url)
 
 async function sandbox() {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-skill-'))
+  const dir = tmpDir('zarvis-skill-')
   const settings = path.join(dir, 'settings.json')
   const dest = path.join(dir, 'skills', 'zarvis-interface', 'SKILL.md')
   return { dir, settings, dest, run: (args) => run([...args, '--settings', settings], () => {}) }
@@ -255,8 +255,12 @@ test('a skill rendered for a moved clone is replaced and removed without a backu
 
 test('the installed park command survives clone paths with $, backticks, quotes and spaces', async () => {
   const template = await fsp.readFile(MANAGER_SRC, 'utf8')
-  const base = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-q-'))
+  const base = tmpDir('zarvis-q-')
   const odd = ['$HOME dir', 'back`tick`', 'dq"uote', "sq'uote", 'sp ace', '$(touch pwned)']  // (a backslash in a directory name is refused by Node's ESM loader itself, whatever the quoting)
+  // `list --by` refuses an id Zarvis does not know, so the session needs a desktop record.
+  const org = path.join(base, 'desktop', 'account', 'org')
+  await fsp.mkdir(org, { recursive: true })
+  await fsp.writeFile(path.join(org, 'local_q.json'), JSON.stringify({ sessionId: 'local_q', cliSessionId: 'aaaaaaaa-0000-4000-8000-000000000000' }))
   for (const name of odd) {
     const clone = path.join(base, name)
     await fsp.mkdir(path.join(clone, 'scripts'), { recursive: true })
@@ -266,7 +270,7 @@ test('the installed park command survives clone paths with $, backticks, quotes 
     const text = render(template, clone)
     const line = text.split('\n').find((l) => l.includes('park.mjs" list'))
     const cmd = line.replace('<your session id>', 'aaaaaaaa-0000-4000-8000-000000000000')
-    const env = { ...process.env, ZARVIS_HOME: path.join(base, 'home'), ZARVIS_DESKTOP_SESSIONS: path.join(base, 'none'), HOME: '/nonexistent-home' }
+    const env = { ...process.env, ZARVIS_HOME: path.join(base, 'home'), ZARVIS_DESKTOP_SESSIONS: path.join(base, 'desktop'), HOME: '/nonexistent-home' }
     const out = await new Promise((resolve) => execFile('sh', ['-c', cmd], { env, cwd: base }, (err, stdout, stderr) => resolve({ err, stdout, stderr })))
     assert.equal(out.err, null, `${name}: ${out.stderr}`)
     assert.match(out.stdout, /nothing parked/, name)
@@ -304,4 +308,41 @@ test('the manager skill tells managers to tag workers, set a Reporting line in e
   assert.match(text, /\[zarvis: role=worker parent=<your session id>\]/)
   assert.match(text, /Reporting: user review/)
   assert.match(text, /Batch review feedback/)
+})
+
+const SETUP = fileURLToPath(new URL('../scripts/setup.mjs', import.meta.url))
+
+/** Run the real script with a throwaway HOME and cwd. */
+async function runScript(args) {
+  const home = tmpDir('zarvis-setup-home-')
+  const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home }
+  const res = await new Promise((resolve) => {
+    execFile(process.execPath, [SETUP, ...args], { cwd: home, env, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ code: err?.code ?? 0, stdout, stderr }))
+  })
+  return { ...res, home }
+}
+
+test('a flag with a missing value stops setup before anything is written', async () => {
+  for (const flag of ['--settings', '--skills-dir', '--antigravity-hooks', '--antigravity-skills-dir', '--plugin-dir']) {
+    for (const args of [[flag, '--dry-run'], [flag]]) {
+      const r = await runScript(args)
+      assert.equal(r.code, 1, args.join(' '))
+      assert.match(r.stderr, new RegExp(`zarvis setup: ${flag} needs a value`))
+      assert.deepEqual(await fsp.readdir(r.home), [], `${args.join(' ')} wrote nothing`)
+    }
+  }
+})
+
+test('a piped --dry-run larger than the pipe buffer arrives in full', async () => {
+  const dir = tmpDir('zarvis-setup-')
+  const file = path.join(dir, 'settings.json')
+  await fsp.writeFile(file, JSON.stringify({ note: 'x'.repeat(400 * 1024) }))
+  const r = await runScript(['--dry-run', '--settings', file])
+  assert.equal(r.code, 0)
+  assert.ok(r.stdout.length > 400 * 1024)
+  assert.match(r.stdout, /zarvis-worker[^\n]*SKILL\.md\n$/, 'the last line is there')
+})
+
+test('--claude-only with --antigravity-only is refused', async () => {
+  await assert.rejects(run(['--claude-only', '--antigravity-only', '--dry-run'], () => {}), /cannot be combined/)
 })

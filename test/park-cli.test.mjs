@@ -1,17 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { runPark, parseArgs, find } from '../lib/park-cli.mjs'
+import { runPark, parseArgs } from '../lib/park-cli.mjs'
+import { find } from '../lib/cli.mjs'
 import { readState, setDone } from '../lib/state.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
+import { id, rec } from './helpers/fixtures.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 
-const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
-const rec = (n, extra = {}) => ({ sessionId: `local_${id(n)}`, cliSessionId: id(n), title: `S${n}`, cwd: `/r/${n}`, ...extra })
 const NOW = 1_800_000_000_000
 const IFACE = 1, MGR = 2, W = 3, OTHER_W = 4, OTHER_MGR = 5, STRAY = 6
 
@@ -25,14 +25,14 @@ function world(extra = {}) {
       [id(OTHER_MGR)]: { role: 'manager' },
       [id(OTHER_W)]: { role: 'worker', parent: id(OTHER_MGR) },
     },
-    blocked: [],
+    markers: [],
     working: [],
     ...extra,
   }
 }
 
 async function harness(w = world()) {
-  const stateFile = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-park-')), 'state.json')
+  const stateFile = path.join(tmpDir('zarvis-park-'), 'state.json')
   const out = []
   const errs = []
   const run = async (args) => ({ code: await runPark(args, { deps: w, stateFile, now: NOW, log: (l) => out.push(l), err: (l) => errs.push(l) }), out: out.splice(0), err: errs.splice(0) })
@@ -95,7 +95,7 @@ test('--by is required and ids must be plain', async () => {
 
 test('refuses a blocked or working worker unless --force; idle and stale markers are fine', async () => {
   const w = world({
-    blocked: [{ sessionId: id(W), at: NOW - 1000 }],
+    markers: [{ sessionId: id(W), at: NOW - 1000 }],
   })
   const h = await harness(w)
   const r = await h.run(park(W, MGR))
@@ -106,7 +106,7 @@ test('refuses a blocked or working worker unless --force; idle and stale markers
   const busy = await harness(world({ working: [{ sessionId: id(W), state: 'working', at: NOW - 5000, seen: NOW - 5000 }] }))
   assert.match((await busy.run(park(W, MGR))).err[0], /is working/)
 
-  const calm = await harness(world({ working: [{ sessionId: id(W), state: 'idle', at: NOW - 5000, seen: NOW - 5000 }], blocked: [{ sessionId: id(W), at: NOW - 13 * 3600 * 1000 }] }))
+  const calm = await harness(world({ working: [{ sessionId: id(W), state: 'idle', at: NOW - 5000, seen: NOW - 5000 }], markers: [{ sessionId: id(W), at: NOW - 13 * 3600 * 1000 }] }))
   assert.equal((await calm.run(park(W, MGR))).code, 0, 'idle and long-stale markers do not block')
   const quiet = await harness(world({ working: [{ sessionId: id(W), state: 'working', at: NOW - 3600e3, seen: NOW - 3600e3 }] }))
   assert.equal((await quiet.run(park(W, MGR))).code, 0, 'a working marker quiet for an hour is stale')
@@ -232,7 +232,7 @@ test('a worker can park and unpark itself (requiring --note and ignoring own wor
       [id(OTHER_W)]: { role: 'worker', parent: id(OTHER_MGR) },
     },
     working: [{ sessionId: id(W), state: 'working', at: NOW - 2000, seen: NOW - 10 }],
-    blocked: [{ sessionId: id(W), at: NOW - 1000 }],
+    markers: [{ sessionId: id(W), at: NOW - 1000 }],
   })
   const h = await harness(w)
 
@@ -377,7 +377,7 @@ test('done-children marks a manager\'s open and parked workers done, refuses bus
   assert.match((await base.run(['done-children', id(W), '--by', id(MGR)])).err[0], /unexpected argument/)
 
   // Refuses when any child is blocked or working unless --force
-  const busy = await harness(makeWorld({ blocked: [{ sessionId: id(W2), at: NOW - 500 }] }))
+  const busy = await harness(makeWorld({ markers: [{ sessionId: id(W2), at: NOW - 500 }] }))
   const refused = await busy.run(['done-children', '--by', id(MGR)])
   assert.equal(refused.code, 1)
   assert.match(refused.err[0], /still has 1 busy worker \(“S7” .* is blocked\)/)
@@ -414,7 +414,7 @@ for (const parentRole of ['unclassified', 'worker', 'manager']) {
     if (parentRole === 'worker') roles[id(PARENT)] = { role: 'worker', parent: id(MGR) }
     if (parentRole === 'manager') roles[id(PARENT)] = { role: 'manager' }
     const sessions = [PARENT, CHILD, SIB].map((n) => ({ sessionId: id(n), title: `A${n}`, cwd: `/agy/${n}`, runtime: 'antigravity' }))
-    const h = await harness(world({ sessions, roles }))
+    const h = await harness(world({ antigravity: sessions, roles }))
 
     const r = await h.run(park(CHILD, PARENT))
     assert.equal(r.code, 0, r.err.join('\n'))
@@ -447,12 +447,12 @@ test('a non-manager parent may not park or mark done a busy subagent, even with 
   assert.equal((await m.run(park(W, MGR, ['--force']))).code, 0)
 })
 
-test('recognizes Antigravity sessions via world.sessions in runPark and via scanAntigravitySessions in liveDeps (#15)', async () => {
+test('recognizes Antigravity sessions via world.antigravity in runPark and via scanAntigravitySessions in liveDeps (#15)', async () => {
   const AGY_MGR = 8
   const AGY_W = 9
   const w = {
     records: [],
-    sessions: [
+    antigravity: [
       { sessionId: id(AGY_MGR), title: 'Agy Coordinator', cwd: '/r/agy', runtime: 'antigravity' },
       { sessionId: id(AGY_W), title: 'Agy Worker', cwd: '/r/agy-wt', runtime: 'antigravity' },
     ],
@@ -460,7 +460,7 @@ test('recognizes Antigravity sessions via world.sessions in runPark and via scan
       [id(AGY_MGR)]: { role: 'manager' },
       [id(AGY_W)]: { role: 'worker', parent: id(AGY_MGR) },
     },
-    blocked: [],
+    markers: [],
     working: [{ sessionId: id(AGY_W), state: 'idle', cwd: '/r/agy-wt-fresh', at: NOW - 5000, seen: NOW - 5000 }],
   }
   const h = await harness(w)
@@ -485,58 +485,83 @@ test('recognizes Antigravity sessions via world.sessions in runPark and via scan
   assert.deepEqual((await readState(h.stateFile)).done, { [id(AGY_W)]: true, [id(AGY_MGR)]: true })
 
   // Isolated child-process check of liveDeps() + scripts/park.mjs against temp dirs only
-  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-park-live-'))
-  try {
-    const fakeHome = path.join(tmpRoot, 'home')
-    const zarvisHome = path.join(tmpRoot, 'zarvis')
-    const desktopDir = path.join(tmpRoot, 'desktop')
-    const agyHome = path.join(tmpRoot, 'agy')
-    const trDir = path.join(agyHome, 'brain', id(AGY_W), '.system_generated', 'logs')
-    await fsp.mkdir(trDir, { recursive: true })
-    await fsp.mkdir(path.join(zarvisHome, 'roles'), { recursive: true })
-    await fsp.mkdir(desktopDir, { recursive: true })
-    await fsp.mkdir(fakeHome, { recursive: true })
-    await fsp.writeFile(
-      path.join(trDir, 'transcript.jsonl'),
-      JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: '<USER_REQUEST>Ship issue 15</USER_REQUEST>' }) + '\n',
-    )
-    await fsp.writeFile(
-      path.join(zarvisHome, 'roles', `${id(AGY_W)}.json`),
-      JSON.stringify({ sessionId: id(AGY_W), role: 'worker', parent: id(AGY_MGR), at: NOW }),
-    )
+  const tmpRoot = tmpDir('zarvis-park-live-')
+  const fakeHome = path.join(tmpRoot, 'home')
+  const zarvisHome = path.join(tmpRoot, 'zarvis')
+  const desktopDir = path.join(tmpRoot, 'desktop')
+  const agyHome = path.join(tmpRoot, 'agy')
+  const trDir = path.join(agyHome, 'brain', id(AGY_W), '.system_generated', 'logs')
+  await fsp.mkdir(trDir, { recursive: true })
+  await fsp.mkdir(path.join(zarvisHome, 'roles'), { recursive: true })
+  await fsp.mkdir(desktopDir, { recursive: true })
+  await fsp.mkdir(fakeHome, { recursive: true })
+  await fsp.writeFile(
+    path.join(trDir, 'transcript.jsonl'),
+    `${JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: '<USER_REQUEST>Ship issue 15</USER_REQUEST>' })}\n`,
+  )
+  await fsp.writeFile(
+    path.join(zarvisHome, 'roles', `${id(AGY_W)}.json`),
+    JSON.stringify({ sessionId: id(AGY_W), role: 'worker', parent: id(AGY_MGR), at: NOW }),
+  )
 
-    const env = {
-      ...process.env,
-      HOME: fakeHome,
-      ZARVIS_HOME: zarvisHome,
-      ZARVIS_DESKTOP_SESSIONS: desktopDir,
-      ANTIGRAVITY_HOME: agyHome,
-    }
-    const probe = await new Promise((resolve, reject) =>
-      execFile(
-        process.execPath,
-        ['--input-type=module', '-e', 'import { liveDeps } from "./lib/park-cli.mjs"; console.log(JSON.stringify(await liveDeps()))'],
-        { cwd: ROOT, env },
-        (error, stdout, stderr) => (error ? reject(new Error(stderr || error.message)) : resolve(JSON.parse(stdout))),
-      ),
-    )
-    const found = probe.sessions.find((s) => s.sessionId === id(AGY_W))
-    assert.ok(found, 'liveDeps() includes scanned Antigravity session')
-    assert.equal(found.title, 'Ship issue 15')
-
-    const cli = await new Promise((resolve) =>
-      execFile(
-        process.execPath,
-        [path.join(ROOT, 'scripts', 'park.mjs'), 'park', id(AGY_W), '--by', id(AGY_W), '--reason', 'shipped', '--note', 'verified npm test'],
-        { cwd: ROOT, env },
-        (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }),
-      ),
-    )
-    assert.equal(cli.code, 0, cli.stderr)
-    assert.match(cli.stdout, /parked “Ship issue 15”/)
-    const diskState = await readState(path.join(zarvisHome, 'state.json'))
-    assert.equal(diskState.parked[id(AGY_W)].parkedBy, id(AGY_W))
-  } finally {
-    await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => {})
+  const env = {
+    ...process.env,
+    HOME: fakeHome,
+    ZARVIS_HOME: zarvisHome,
+    ZARVIS_DESKTOP_SESSIONS: desktopDir,
+    ANTIGRAVITY_HOME: agyHome,
   }
+  const probe = await new Promise((resolve, reject) =>
+    execFile(
+      process.execPath,
+      ['--input-type=module', '-e', 'import { liveDeps } from "./lib/world.mjs"; console.log(JSON.stringify(await liveDeps()))'],
+      { cwd: ROOT, env },
+      (error, stdout, stderr) => (error ? reject(new Error(stderr || error.message)) : resolve(JSON.parse(stdout))),
+    ),
+  )
+  const found = probe.antigravity.find((s) => s.sessionId === id(AGY_W))
+  assert.ok(found, 'liveDeps() includes scanned Antigravity session')
+  assert.equal(found.title, 'Ship issue 15')
+
+  const cli = await new Promise((resolve) =>
+    execFile(
+      process.execPath,
+      [path.join(ROOT, 'scripts', 'park.mjs'), 'park', id(AGY_W), '--by', id(AGY_W), '--reason', 'shipped', '--note', 'verified npm test'],
+      { cwd: ROOT, env },
+      (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }),
+    ),
+  )
+  assert.equal(cli.code, 0, cli.stderr)
+  assert.match(cli.stdout, /parked “Ship issue 15”/)
+  const diskState = await readState(path.join(zarvisHome, 'state.json'))
+  assert.equal(diskState.parked[id(AGY_W)].parkedBy, id(AGY_W))
+})
+
+test('list --by an unknown session is refused instead of listing everyone\'s', async () => {
+  const h = await harness()
+  await h.run(park(W, MGR))
+  const r = await h.run(['list', '--by', id(9)])
+  assert.equal(r.code, 1)
+  assert.deepEqual(r.out, [])
+  assert.match(r.err[0], /is not a live session Zarvis knows/)
+  assert.equal((await h.run(['list', '--by', `local_${id(MGR)}`])).out.length, 1)
+})
+
+test('a corrupt state file is an error, not "nothing parked"', async () => {
+  const h = await harness()
+  await fsp.writeFile(h.stateFile, '{ nope')
+  const r = await h.run(['list'])
+  assert.equal(r.code, 2)
+  assert.deepEqual(r.out, [])
+  assert.match(r.err[0], /^park: .*not valid JSON/)
+})
+
+test('a flag where a value belongs is a missing value, so --reason --dry-run parks nothing', async () => {
+  const h = await harness()
+  const r = await h.run(['park', id(W), '--by', id(MGR), '--reason', '--dry-run'])
+  assert.equal(r.code, 1)
+  assert.match(r.err[0], /--reason needs a value/)
+  assert.deepEqual((await readState(h.stateFile)).parked, {})
+  assert.equal(parseArgs(['park', 'x', '--note', '--force was used']).note, '--force was used', 'free text may start with dashes')
+  assert.equal(parseArgs(['park', 'x', '--note=--force']).note, '--force')
 })

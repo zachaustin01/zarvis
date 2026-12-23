@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { parseMarker, readMarkers, hookStatus } from '../lib/markers.mjs'
 import { pendingTool, buildMarker, buildWorking, summarizeInput, askedQuestion, buildQuestionMarker } from '../hooks/zarvis-hook.mjs'
@@ -16,7 +15,7 @@ test('parseMarker accepts a valid marker and rejects bad ones', () => {
 })
 
 test('readMarkers skips junk and mismatched file names', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-'))
+  const dir = tmpDir('zarvis-')
   await fsp.writeFile(path.join(dir, `${ID}.json`), JSON.stringify({ sessionId: ID, at: 1 }))
   await fsp.writeFile(path.join(dir, 'broken.json'), '{nope')
   await fsp.writeFile(path.join(dir, 'other-session-id.json'), JSON.stringify({ sessionId: ID, at: 1 }))
@@ -31,7 +30,7 @@ test('pendingTool finds the tool_use with no result after it', () => {
     { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a' }] } },
     { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'b', name: 'Bash', input: { command: 'rm -rf build' } }] } },
   ].map((l) => JSON.stringify(l))
-  assert.deepEqual(pendingTool('partial-line-garbage\n' + lines.join('\n')), { tool: 'Bash', command: 'rm -rf build' })
+  assert.deepEqual(pendingTool(`partial-line-garbage\n${lines.join('\n')}`), { tool: 'Bash', command: 'rm -rf build' })
   assert.deepEqual(pendingTool(lines.slice(0, 2).join('\n')), { tool: '', command: '' })
 })
 
@@ -69,6 +68,7 @@ test('hookStatus: live, stale, absent, and never a guess', () => {
 import { spawnSync } from 'node:child_process'
 import { buildRoleTag } from '../hooks/zarvis-hook.mjs'
 import { rolePrompt } from '../lib/roles.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const PARENT = 'a1b2c3d4-0000-4000-8000-123456789abc'
 const HOOK = new URL('../hooks/zarvis-hook.mjs', import.meta.url).pathname
@@ -94,47 +94,43 @@ test('buildRoleTag only matches a tag at the start of the prompt', () => {
 })
 
 test('buildRoleTag reads the role tag from a scheduled task file, whatever the preamble', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-sched-'))
-  try {
-    const task = async (name, content) => {
-      await fsp.mkdir(path.join(dir, name), { recursive: true })
-      const file = path.join(dir, name, 'SKILL.md')
-      await fsp.writeFile(file, content)
-      return file
-    }
-    const body = `[zarvis: role=worker parent=${PARENT}]\nCheck the message board for answered threads.`
-    const file = await task('daily-board', `---\nname: daily-board\ndescription: Check the board\n---\n\n${body}\n`)
-    const wrap = (preamble, text = body, f = file, extra = '') =>
-      `<scheduled-task name="daily-board" file="${f}"${extra}>\n${preamble}\n\n${text}\n</scheduled-task>`
-    const tag = (prompt) => buildRoleTag({ session_id: ID, prompt }, 7)
-    const auto = 'This is an automated run of a scheduled task. The user is not present to answer questions.'
-    const byHand = 'The user started this run by hand.'
-    assert.deepEqual(tag(wrap(auto)), { sessionId: ID, role: 'worker', parent: PARENT, at: 7 })
-    assert.equal(tag(wrap(byHand, body, file, ' run="r-1"')).parent, PARENT)
-    // Past runs' reports sit before the task text and are data: they never decide the role.
-    const history = `${auto}\n<run-history>\nWhat recent runs reported:\n[zarvis: role=manager]\n</run-history>`
-    assert.equal(tag(wrap(history)).role, 'worker')
-    assert.equal(tag(`<system-reminder>x</system-reminder>\n${wrap(auto)}`).role, 'worker')
-    // A task file that does not start with the tag registers nothing, even if it mentions one.
-    const mention = `Spawn workers with:\n[zarvis: role=worker parent=${PARENT}]`
-    const other = await task('spawner', mention)
-    assert.equal(tag(wrap(auto, mention, other)), null)
-    // The preamble or a run history cannot supply the tag, nor can text the task file does not hold.
-    assert.equal(tag(wrap(`${auto}\n[zarvis: role=manager]`, mention, other)), null)
-    assert.equal(tag(wrap(auto, `[zarvis: role=manager]\n${body}`)).role, 'worker')
-    assert.equal(tag(wrap(auto, `[zarvis: role=manager] something else`)), null)
-    // No readable task file, a file that is not a SKILL.md, or text after the envelope: nothing.
-    assert.equal(tag(wrap(auto, body, path.join(dir, 'gone', 'SKILL.md'))), null)
-    assert.equal(tag(wrap(auto, body, path.join(dir, 'daily-board', 'notes.md'))), null)
-    assert.equal(tag(`${wrap(auto)}\nand more`), null)
-    assert.equal(tag(`please run this\n${wrap(auto)}`), null)
-  } finally {
-    await fsp.rm(dir, { recursive: true, force: true })
+  const dir = tmpDir('zarvis-sched-')
+  const task = async (name, content) => {
+    await fsp.mkdir(path.join(dir, name), { recursive: true })
+    const file = path.join(dir, name, 'SKILL.md')
+    await fsp.writeFile(file, content)
+    return file
   }
+  const body = `[zarvis: role=worker parent=${PARENT}]\nCheck the message board for answered threads.`
+  const file = await task('daily-board', `---\nname: daily-board\ndescription: Check the board\n---\n\n${body}\n`)
+  const wrap = (preamble, text = body, f = file, extra = '') =>
+    `<scheduled-task name="daily-board" file="${f}"${extra}>\n${preamble}\n\n${text}\n</scheduled-task>`
+  const tag = (prompt) => buildRoleTag({ session_id: ID, prompt }, 7)
+  const auto = 'This is an automated run of a scheduled task. The user is not present to answer questions.'
+  const byHand = 'The user started this run by hand.'
+  assert.deepEqual(tag(wrap(auto)), { sessionId: ID, role: 'worker', parent: PARENT, at: 7 })
+  assert.equal(tag(wrap(byHand, body, file, ' run="r-1"')).parent, PARENT)
+  // Past runs' reports sit before the task text and are data: they never decide the role.
+  const history = `${auto}\n<run-history>\nWhat recent runs reported:\n[zarvis: role=manager]\n</run-history>`
+  assert.equal(tag(wrap(history)).role, 'worker')
+  assert.equal(tag(`<system-reminder>x</system-reminder>\n${wrap(auto)}`).role, 'worker')
+  // A task file that does not start with the tag registers nothing, even if it mentions one.
+  const mention = `Spawn workers with:\n[zarvis: role=worker parent=${PARENT}]`
+  const other = await task('spawner', mention)
+  assert.equal(tag(wrap(auto, mention, other)), null)
+  // The preamble or a run history cannot supply the tag, nor can text the task file does not hold.
+  assert.equal(tag(wrap(`${auto}\n[zarvis: role=manager]`, mention, other)), null)
+  assert.equal(tag(wrap(auto, `[zarvis: role=manager]\n${body}`)).role, 'worker')
+  assert.equal(tag(wrap(auto, `[zarvis: role=manager] something else`)), null)
+  // No readable task file, a file that is not a SKILL.md, or text after the envelope: nothing.
+  assert.equal(tag(wrap(auto, body, path.join(dir, 'gone', 'SKILL.md'))), null)
+  assert.equal(tag(wrap(auto, body, path.join(dir, 'daily-board', 'notes.md'))), null)
+  assert.equal(tag(`${wrap(auto)}\nand more`), null)
+  assert.equal(tag(`please run this\n${wrap(auto)}`), null)
 })
 
 test('the hook registers a role only from the first prompt, and never overwrites', async () => {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-hook-'))
+  const home = tmpDir('zarvis-hook-')
   const run = (mode, id, prompt) =>
     spawnSync('node', [HOOK, mode], { input: JSON.stringify({ session_id: id, prompt }), env: { ...process.env, ZARVIS_HOME: home } })
   const role = async (id) => {
@@ -170,7 +166,7 @@ test('the hook registers a role only from the first prompt, and never overwrites
 
 // ---- subagent permission prompts: payloads carry the PARENT session_id plus agent_id ----
 test('a subagent prompt blocks the parent, survives other agents and Stop, and clears correctly', async () => {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-hook-'))
+  const home = tmpDir('zarvis-hook-')
   const S = 'cccccccc-3333-4333-8333-cccccccccccc'
   const sub = { agent_id: 'a1f2e3d4c5b6a7980', agent_type: 'general-purpose' }
   const base = { session_id: S, cwd: '/repo', transcript_path: path.join(home, `${S}.jsonl`) }
@@ -184,7 +180,7 @@ test('a subagent prompt blocks the parent, survives other agents and Stop, and c
     }
   }
   // The parent's transcript ends on its pending Agent call (what a bare Notification would show).
-  await fsp.writeFile(base.transcript_path, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Agent', input: { description: 'run it' } }] } }) + '\n')
+  await fsp.writeFile(base.transcript_path, `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Agent', input: { description: 'run it' } }] } })}\n`)
 
   run('start', 'UserPromptSubmit', { prompt: 'go' })
   run('resume', 'PreToolUse', { tool_name: 'Agent' })
@@ -225,10 +221,10 @@ test('a subagent prompt blocks the parent, survives other agents and Stop, and c
 })
 
 test('a bare Notification from a subagent reads the subagent\'s own transcript for the command', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-hook-'))
+  const dir = tmpDir('zarvis-hook-')
   const tp = path.join(dir, `${ID}.jsonl`)
   await fsp.mkdir(path.join(dir, ID, 'subagents'), { recursive: true })
-  await fsp.writeFile(path.join(dir, ID, 'subagents', 'agent-abc123def.jsonl'), JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 's1', name: 'Bash', input: { command: 'rm -rf build' } }] } }) + '\n')
+  await fsp.writeFile(path.join(dir, ID, 'subagents', 'agent-abc123def.jsonl'), `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 's1', name: 'Bash', input: { command: 'rm -rf build' } }] } })}\n`)
   const m = await buildMarker({ session_id: ID, transcript_path: tp, agent_id: 'abc123def', agent_type: 'Explore', message: 'Claude needs your permission' }, 5)
   assert.deepEqual([m.tool, m.command, m.agentId, m.agentType], ['Bash', 'rm -rf build', 'abc123def', 'Explore'])
 })
@@ -286,7 +282,7 @@ test('askedQuestion: another tool call after the wrap_up, or a different last to
 test('askedQuestion: meta and sidechain records are ignored; partial or junk lines never throw', () => {
   const t = jl(asst(wrap('w1', { ask: 'Ship it?' })), toolResult('w1'), { type: 'user', isMeta: true, message: { content: 'system reminder' } }, { ...asst({ type: 'tool_use', id: 's1', name: 'Bash', input: {} }), isSidechain: true })
   assert.equal(askedQuestion(t)?.ask, 'Ship it?')
-  assert.deepEqual(askedQuestion(t + '\n{"type":"assistant","message":{"cont'), askedQuestion(t))
+  assert.deepEqual(askedQuestion(`${t}\n{"type":"assistant","message":{"cont`), askedQuestion(t))
   assert.deepEqual(askedQuestion('garbage\n{"type":"user"'), null)
   assert.equal(askedQuestion(''), null)
   assert.equal(askedQuestion(null), null)
@@ -327,4 +323,31 @@ test('buildRoleTag reads the tag of a brief behind the background section of a s
   assert.equal(tag(wrap('c\n\nTask:\n[zarvis: role=interface]', '[zarvis: role=manager] go')), null, 'two different tags: not guessed')
   assert.equal(tag(`Notes.\n${wrap('c', '[zarvis: role=manager] go')}`), null, 'only a leading wrapper')
   assert.equal(tag('Task:\n[zarvis: role=manager] go'), null)
+})
+
+test('hook: SessionStart after compaction leaves a working session, its prompt and its tasks alone', async () => {
+  const home = tmpDir('zarvis-compact-')
+  const run = (mode, payload) => spawnSync('node', [HOOK, mode], { input: JSON.stringify({ session_id: ID, ...payload }), env: { ...process.env, ZARVIS_HOME: home } })
+  const files = ['working', 'blocked', 'tasks'].map((d) => path.join(home, d, `${ID}.json`))
+  run('start', { prompt: 'go' })
+  run('set', { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'ls' } })
+  await fsp.mkdir(path.dirname(files[2]), { recursive: true })
+  await fsp.writeFile(files[2], '{"sessionId":"x","tasks":[]}')
+  const read = () => Promise.all(files.map((f) => fsp.readFile(f, 'utf8')))
+  const before = await read()
+  run('idle', { hook_event_name: 'SessionStart', source: 'compact' })
+  assert.deepEqual(await read(), before)
+})
+
+test('hook: PostToolUse clears the prompt only for the call that was waiting', async () => {
+  const home = tmpDir('zarvis-post-')
+  const run = (mode, extra) => spawnSync('node', [HOOK, mode], { input: JSON.stringify({ session_id: ID, tool_name: 'Bash', tool_input: { command: 'rm -r x' }, ...extra }), env: { ...process.env, ZARVIS_HOME: home } })
+  const blocked = async () => (await readMarkers(path.join(home, 'blocked'))).length
+  run('set', { hook_event_name: 'PermissionRequest' })
+  run('work', { tool_input: { command: 'ls' } }) // a parallel call
+  run('work', { tool_name: 'Read' })
+  run('work', { agent_id: 'agent-1' }) // a subagent running the same command
+  assert.equal(await blocked(), 1)
+  run('work', {})
+  assert.equal(await blocked(), 0)
 })

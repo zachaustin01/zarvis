@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
@@ -24,8 +23,6 @@ import {
   jiraKey,
   gitInvocations,
   isReadOnlyGit,
-  managerOf,
-  roleOf,
   isPrimaryCheckout,
   readCheckoutPolicy,
   isWholeTree,
@@ -37,8 +34,10 @@ import {
   STALE_MS,
 } from '../lib/claims.mjs'
 import { runClaims } from '../lib/claims-cli.mjs'
+import { managerOf, roleOf } from '../lib/registry.mjs'
 import { renderRoster } from '../lib/roster.mjs'
 import { startServer } from './helpers/server.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const HOOK = fileURLToPath(new URL('../hooks/zarvis-hook.mjs', import.meta.url))
 const sid = (c) => `${c.repeat(8)}-0000-4000-8000-000000000000`
@@ -48,7 +47,7 @@ const C = sid('c')
 const NOW = 1_800_000_000_000
 const MIN = 60_000
 
-const tmp = (p = 'zarvis-claims-') => fs.mkdtempSync(path.join(os.tmpdir(), p))
+const tmp = (p = 'zarvis-claims-') => tmpDir(p)
 
 /** A fake checkout: a directory with .git/HEAD on `branch` (or detached at `sha`). */
 function repo(branch = 'main', { sha } = {}) {
@@ -127,7 +126,10 @@ test('git commands claim: plain, git -C from elsewhere, chained, env prefixed', 
 test('gitInvocations: the shell forms it understands, and the directory each runs in', () => {
   const g = (cmd, cwd = '/w') => gitInvocations(cmd, cwd).map((i) => [i.dir, i.sub])
   assert.deepEqual(g('git status'), [['/w', 'status']])
-  assert.deepEqual(g('cd x && git add -A; git commit -m "a && git push"'), [['/w', 'add'], ['/w', 'commit']])
+  assert.deepEqual(g('cd x && git add -A; git commit -m "a && git push"'), [['/w/x', 'add'], ['/w/x', 'commit']])
+  assert.deepEqual(g('(cd /b && git pull); git add .'), [['/b', 'pull'], ['/w', 'add']])
+  assert.deepEqual(g('echo $(cd -P ../b && git rev-parse HEAD) && git commit'), [['/b', 'rev-parse'], ['/w', 'commit']])
+  assert.deepEqual(g('cd "$D" && git push; cd - ; git push'), [['/w', 'push'], ['/w', 'push']])
   assert.deepEqual(g('git -C /other -c core.x=1 --no-pager log'), [['/other', 'log']])
   assert.deepEqual(g('git -C sub -C deeper pull', '/w'), [['/w/sub/deeper', 'pull']])
   assert.deepEqual(g('echo $(git rev-parse HEAD) && /usr/bin/git fetch'), [['/w', 'rev-parse'], ['/w', 'fetch']])
@@ -286,7 +288,7 @@ test('read-only git never claims or asks; any non-read-only git in a chain still
   const w = world()
   const r = repo()
   guard(edit(A, path.join(r, 'a')), w.ctx(A))
-  for (const cmd of ['git log', 'git -C ' + r + ' show HEAD', 'git diff && git status | head', 'git grep x; git blame y', 'git branch -a', 'git remote -v']) {
+  for (const cmd of ['git log', `git -C ${r} show HEAD`, 'git diff && git status | head', 'git grep x; git blame y', 'git branch -a', 'git remote -v']) {
     assert.equal(guard(bash(B, cmd, r), w.ctx(B)), null, cmd)
     assert.deepEqual(touchedRoots(bash(B, cmd, r)), [], cmd)
     assert.deepEqual(claimOf(w, r).pending, {}, 'no pending ask recorded')
@@ -400,7 +402,10 @@ test('a sharer takes over from a dead holder with a cheap check; a live holder d
   guardPost(pre, w.ctx(B))
   let spawned = 0
   const ctx = w.ctx(B)
-  ctx.deps = { kill: w.deps.kill, lstart: () => (spawned++, 'x') }
+  ctx.deps = { kill: w.deps.kill, lstart: () => {
+    spawned++
+    return 'x'
+  } }
   assert.equal(guard(edit(B, path.join(r, 'c')), ctx), null)
   assert.equal(spawned, 0)
   w.alive.delete(w.pid[A])
@@ -799,7 +804,8 @@ function linkedWorktree(main, name = 'wt-1', dirPath = null) {
   const gitdir = path.join(main, '.git', 'worktrees', name)
   fs.mkdirSync(gitdir, { recursive: true })
   fs.writeFileSync(path.join(gitdir, 'HEAD'), `ref: refs/heads/feat/${name}\n`)
-  const wt = dirPath ? (fs.mkdirSync(dirPath, { recursive: true }), fs.realpathSync(dirPath)) : fs.realpathSync(tmp('zarvis-wt-'))
+  if (dirPath) fs.mkdirSync(dirPath, { recursive: true })
+    const wt = fs.realpathSync(dirPath || tmp('zarvis-wt-'))
   fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${gitdir}\n`)
   fs.mkdirSync(path.join(wt, 'src'), { recursive: true })
   return wt
@@ -934,4 +940,161 @@ test('checkoutPolicy protectedPrimaryCheckouts: boolean true and path/name lists
   const parsed = JSON.parse(sub.out)
   assert.equal(parsed.hookSpecificOutput.permissionDecision, 'deny')
   assert.match(parsed.hookSpecificOutput.permissionDecisionReason, /protected primary checkout/)
+})
+
+test('createClaim: a write cut off half way leaves no claim file to disable the guard', (t) => {
+  const dir = tmp()
+  const file = path.join(dir, 'claim.json')
+  const write = fs.writeFileSync
+  t.mock.method(fs, 'writeFileSync', (target, _data, opts) => {
+    write(target, '', opts)
+    throw new Error('killed')
+  })
+  assert.throws(() => createClaim(file, { v: 1 }), /killed/)
+  assert.deepEqual(fs.readdirSync(dir), [])
+})
+
+test('guard: `cd B && git commit` claims B, not the checkout the session is in', () => {
+  const w = world()
+  const here = repo()
+  const there = repo()
+  guard(bash(A, `cd ${there} && git commit -m x`, here), w.ctx(A))
+  assert.equal(claimOf(w, there).holder.sessionId, A)
+  assert.equal(claimOf(w, here), null)
+})
+
+test('an empty claim file left by older code is claimed afresh, not a way past the guard', () => {
+  const w = world()
+  const r = repo()
+  fs.mkdirSync(claimsDir(w.home), { recursive: true })
+  fs.writeFileSync(path.join(claimsDir(w.home), `${claimId(r)}.json`), '')
+  assert.equal(guard(edit(A, path.join(r, 'a.js')), w.ctx(A)), null)
+  assert.equal(claimOf(w, r).holder.sessionId, A)
+  assert.match(guard(edit(B, path.join(r, 'b.js')), w.ctx(B)).hookSpecificOutput.permissionDecisionReason, /is claimed by/)
+})
+
+// The session holds `here`; `B` is another checkout. Each command may still write `here`, so each must ask.
+test('guard: the starting checkout stays guarded unless a `cd` certainly leaves it', () => {
+  const w = world()
+  const here = repo()
+  const B_DIR = repo()
+  guard(bash(A, 'git add .', here), w.ctx(A))
+  const commands = [
+    'cd $(git rev-parse --show-toplevel) && git commit -m x',
+    'cd `git rev-parse --show-toplevel` && git reset --hard',
+    'cd "$(git rev-parse --show-toplevel)" && git commit -m x',
+    'cd "`git rev-parse --show-toplevel`" && git reset --hard',
+    'cd $REPO && git commit -m x',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax, not a template
+    'cd ${REPO} && git commit -m x',
+    'cd - && git commit -m x',
+    'git -C "$REPO" commit -m x',
+    'cd B; cd -; git commit',
+    "cd B && cd '$OLDPWD' && git commit",
+    'cd B; cd $REPO; git commit',
+    "cd B && git -C '$REPO' commit",
+    'cd B && git -C /nonexistent commit',
+    'false && cd B; git commit',
+    'true || cd B; git commit',
+    'true || cd B && git commit',
+    'if false; then cd B; fi; git commit',
+    'case x in y) cd B;; esac; git commit',
+    'f() { cd B; }; git commit',
+    '(cd B); git commit',
+    'cd B | cat; git commit',
+    'cd B | git commit',
+    'cd B & git commit',
+    'cd /nonexistent || git commit',
+    'cd B || git commit',
+    'cd ../rep?; git commit',
+    'cat <<EOF\ncd B\nEOF\ngit commit',
+    "cat <<'EOF' > notes\nit's done\nEOF\ngit add . && git commit -m x",
+    '# cd B\ngit commit',
+    "# don't forget\ngit commit",
+    'true # && cd B\ngit commit',
+    'cd B; pushd HERE; git commit',
+    'cd B && pushd HERE && git commit',
+    'cd B\ngit commit',
+    'true && \\\n git commit',
+  ]
+  for (const written of commands) {
+    const command = written.replace(/\bB\b/g, B_DIR).replace(/\bHERE\b/g, here)
+    for (const f of fs.readdirSync(claimsDir(w.home))) if (f !== `${claimId(here)}.json`) fs.rmSync(path.join(claimsDir(w.home), f))
+    assert.match(guard(bash(B, command, here), w.ctx(B))?.hookSpecificOutput.permissionDecisionReason ?? 'no ask', /is claimed by/, written)
+  }
+})
+
+test('guard: a globbed `cd` or `-C` also guards the checkouts it can match', () => {
+  for (const written of ['cd GLOB; git commit', 'cd GLOB && git commit', 'git -C GLOB commit']) {
+    const w = world()
+    const here = repo()
+    const there = repo()
+    guard(bash(A, 'git add .', there), w.ctx(A))
+    const command = written.replace('GLOB', `${there.slice(0, -1)}?`)
+    assert.match(guard(bash(B, command, here), w.ctx(B))?.hookSpecificOutput.permissionDecisionReason ?? 'no ask', /is claimed by/, written)
+  }
+})
+
+// The session is in `here`, `B` is free, and `A` is claimed by someone else: each command writes `A`.
+test('guard: git pointed elsewhere, or reached through a symlink, still asks about that checkout', () => {
+  const w = world()
+  const a = repo()
+  const b = repo()
+  const here = repo()
+  fs.symlinkSync(path.join(a, 'src'), path.join(b, 'link'))
+  guard(bash(A, 'git add .', a), w.ctx(A))
+  const commands = [
+    'cd B && git --git-dir=A/.git --work-tree=A commit',
+    'cd B && git --git-dir A/.git --work-tree A commit',
+    'cd B && git --work-tree=A commit',
+    'cd B && GIT_DIR=A/.git GIT_WORK_TREE=A git commit',
+    'cd B && env GIT_INDEX_FILE=A/.git/index git commit',
+    'cd B/link && git commit',
+    'git -C B/link commit',
+  ]
+  for (const written of commands) {
+    const command = written.replace(/\bA\b/g, a).replace(/\bB\b/g, b)
+    assert.match(guard(bash(B, command, here), w.ctx(B))?.hookSpecificOutput.permissionDecisionReason ?? 'no ask', /is claimed by/, written)
+  }
+  // A file not made yet, under the link.
+  assert.match(guard(edit(B, path.join(b, 'link', 'new', 'f.js')), w.ctx(B))?.hookSpecificOutput.permissionDecisionReason ?? 'no ask', /is claimed by/)
+})
+
+test('guard: git pointed elsewhere keeps the starting checkout guarded, and `)#` is not a comment', () => {
+  const w = world()
+  const here = repo()
+  const there = repo()
+  guard(bash(A, 'git add .', here), w.ctx(A))
+  const commands = [
+    'cd B && git --git-dir="$D" commit',
+    'cd B && GIT_DIR=$D git commit',
+    'echo $(date)#tag; git commit',
+    'echo $((1+2))#; git commit',
+  ]
+  for (const written of commands) {
+    const command = written.replace(/\bB\b/g, there)
+    assert.match(guard(bash(B, command, here), w.ctx(B))?.hookSpecificOutput.permissionDecisionReason ?? 'no ask', /is claimed by/, written)
+  }
+})
+
+test('guard: a certain `cd` or `-C` claims the other checkout only', () => {
+  const commands = [
+    'cd B && git commit -m x',
+    'cd B && git add . && git commit -m x',
+    'cd B &&\n  git commit -m x',
+    'cd B \\\n  && git commit -m x',
+    'cd B && git commit -m x 2>&1',
+    'cd B && git commit -m "$(cat <<\'EOF\'\nit\'s done; cd -\nEOF\n)"',
+    'cd B && git commit -m x # then push',
+    'git -C B commit -m x',
+    'git status; git -C B commit -m x',
+  ]
+  for (const written of commands) {
+    const w = world()
+    const here = repo()
+    const there = repo()
+    guard(bash(A, written.replace(/\bB\b/g, there), here), w.ctx(A))
+    assert.equal(claimOf(w, there)?.holder.sessionId, A, written)
+    assert.equal(claimOf(w, here), null, written)
+  }
 })

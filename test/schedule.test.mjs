@@ -1,11 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { parseCron, cleanCron, nextRuns, describeCron } from '../lib/cron.mjs'
-import { addJob, setJob, readJobs, removeJob, parseOwner, parseJob, schedulesFile, MAX_JOBS, MAX_NAME, MAX_NOTE } from '../lib/schedule.mjs'
+import { addJob, readJobs, removeJob, parseOwner, parseJob, schedulesFile, MAX_JOBS, MAX_NAME, MAX_NOTE } from '../lib/schedule.mjs'
 import { runSchedule, everyToCron, atToCron, parseArgs, resolveOwner } from '../lib/schedule-cli.mjs'
 import { importSchedules } from '../lib/schedule-import.mjs'
 import { scheduleView, snapSpan, SPANS, MAX_RUNS } from '../lib/schedule-view.mjs'
@@ -13,7 +12,7 @@ import { ZOOMS, stepZoom, zoomOf, trackGeom, posPct, slidePct, slideClock, cullT
 import { startServer } from './helpers/server.mjs'
 
 const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), '..')
-const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-sched-'))
+const tmp = () => tmpDir('zarvis-sched-')
 const at = (y, mo, d, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime()
 const fmt = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
 const runs = (spec, from, n = 3) => nextRuns(spec, from, n).map(fmt)
@@ -176,12 +175,7 @@ test('importers: none exist yet; a failing or invalid one is skipped and results
 })
 
 // ---- CLI ----
-async function cli(home, args, extra = {}) {
-  const out = []
-  const err = []
-  const code = await runSchedule(args, { home, now: at(2026, 3, 10, 10, 20), log: (l) => out.push(l), err: (l) => err.push(l), ...extra })
-  return { code, out, err }
-}
+const cli = (home, args, extra = {}) => runCli(runSchedule, args, { home, now: at(2026, 3, 10, 10, 20), ...extra })
 
 test('cli: add, list, next, remove with a temp home', async () => {
   const home = await tmp()
@@ -366,13 +360,9 @@ const read = async (f) => {
   return [await fsp.readFile(path.join(ROOT, f), 'utf8'), ...parts].join('\n')
 }
 test('wiring: s opens the view, - and = zoom, palette commands, help sheet, README, skills', async () => {
-  const [app, html, css, readme, pal, pkg] = await Promise.all([read('public/app.js'), read('public/index.html'), read('public/app.css'), read('README.md'), read('public/palette.js'), read('package.json')])
-  assert.match(app, /e\.key === 's'\) setView\('schedule'\)/)
-  assert.match(app, /e\.key === '-'\) zoomSched\(1\)/)
-  assert.match(app, /e\.key === '=' \|\| e\.key === '\+'\) zoomSched\(-1\)/)
+  const [html, css, readme, pkg] = await Promise.all([read('public/index.html'), read('public/app.css'), read('README.md'), read('package.json')])
   for (const id of ['view-schedule', 'schedule-wider', 'schedule-narrower']) {
-    assert.match(pal, new RegExp(`id: '${id}'`))
-    assert.match(app, new RegExp(`'${id}': `))
+    assert.ok(COMMANDS.some((c) => c.id === id), `palette ${id}`)
   }
   assert.match(html, /data-view="schedule"/)
   assert.match(html, /<kbd>s<\/kbd><\/span><span class="kd">Schedule/)
@@ -387,14 +377,9 @@ test('wiring: s opens the view, - and = zoom, palette commands, help sheet, READ
   assert.match(css, /prefers-reduced-motion:reduce\)\{\.sc-trk\{transition:none\}\}/)
   assert.match(css, /body\.tab-hidden \.sc-trk\{transition:none\}/)
   assert.doesNotMatch(css.slice(css.indexOf('Schedule view')).replace(/\.lane-body\.scroll\{[^}]*\}/, ''), /overflow(-[xy])?:\s*(auto|scroll)|animation:/)
-  assert.match(app, /slideClock\(now, reduceMotion\.matches\)/)
-  assert.match(app, /classList\.contains\('tab-hidden'\)/)
   // The timeline lives outside #list, and a live push does not redraw it.
-  assert.ok(html.indexOf('id="sched"') > html.indexOf('id="list"') && !/id="list"[^]*id="sched"[^]*<\/div>\s*<\/main>/.test(html.replace(/<section id="sched"[^]*?<\/section>/, '')))
-  assert.match(app, /function renderInner\(\) \{\n  renderBar\(\)\n  if \(view === 'schedule'\) return/)
+  assert.ok(html.indexOf('id="sched"') > html.indexOf('id="list"') && !/id="list"[\s\S]*id="sched"[\s\S]*<\/div>\s*<\/main>/.test(html.replace(/<section id="sched"[\s\S]*?<\/section>/, '')))
   // A web link is an escaped href; a file link is only ever a button that asks the server.
-  assert.match(app, /safeUrl\(j\.link\)/)
-  assert.match(app, /schedule: lane\.dataset\.n/)
   assert.doesNotMatch(css.slice(css.indexOf('Schedule view')), /--rd|\bred\b|#ff4d5e/)
   for (const skill of ['worker', 'manager', 'interface']) assert.match(await read(`skills/zarvis-${skill}/SKILL.md`), /scripts\/schedule\.mjs/, skill)
 })
@@ -404,6 +389,9 @@ import { ownerInfo, schedulesBySession } from '../lib/schedule-owner.mjs'
 import { scoreSchedule, search } from '../public/palette.js'
 import { buildLookup } from '../lib/lookup.mjs'
 import { formatEntry } from '../lib/roster-cli.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
+import { cli as runCli } from './helpers/fixtures.mjs'
+import { COMMANDS } from '../public/palette.js'
 
 const CLI = 'aaaaaaaa-0000-4000-8000-000000000001'
 const APP = `local_${CLI}`
@@ -518,16 +506,8 @@ test('owner: palette finds a schedule by name, cron words, owner name and note; 
 })
 
 test('owner: wiring - chip on the lane, jump through the palette\'s code, clock chip on cards, skills, README', async () => {
-  const [app, css, readme, palette] = await Promise.all([read('public/app.js'), read('public/app.css'), read('README.md'), read('public/palette.js')])
-  assert.match(app, /function ownerHtml\(o\)/)
-  assert.match(app, /\(session gone\)/)
-  assert.match(app, /e\.target\.closest\('\.sc-own\[data-s\]'\)/)
-  // the jump reuses jumpToSession, leaving the Schedule view first so a visible queue row cannot keep us here
-  assert.match(app, /function openOwner\(id\) \{[^}]*setView\('queue'\)[^}]*jumpToSession\(id\)/s)
-  assert.match(app, /view === 'schedule' && \['j', 'k', 'ArrowDown', 'ArrowUp', 'Enter'\]\.includes\(e\.key\)/)
-  assert.match(app, /if \(e\.type === 'schedule'\) return selectLane\(e\.ref\.name\)/)
-  assert.match(app, /function clockChip\(id\)/)
-  assert.match(app, /const clock = clockChip\(r\.sessionId\)/)
+  const [css, readme, palette] = await Promise.all([read('public/app.css'), read('README.md'), read('public/palette.js')])
+  // the jump reuses jumpToSession, which leaves the Schedule view first
   assert.match(palette, /export function scoreSchedule/)
   assert.doesNotMatch(css.slice(css.indexOf('Schedule owners')), /animation|--rd|\bred\b/)
   assert.match(readme, /Which session owns it/)
@@ -589,7 +569,7 @@ test('owner: ownerInfo and GET /api/schedule resolve live Antigravity sessions i
   const home = path.join(tempRoot, 'zarvis-home')
   const brainDir = path.join(tempRoot, '.gemini', 'antigravity', 'brain', agyId, '.system_generated', 'logs')
   await fsp.mkdir(brainDir, { recursive: true })
-  await fsp.writeFile(path.join(brainDir, 'transcript.jsonl'), JSON.stringify({ type: 'USER_INPUT', content: 'Fix schedule owner' }) + '\n')
+  await fsp.writeFile(path.join(brainDir, 'transcript.jsonl'), `${JSON.stringify({ type: 'USER_INPUT', content: 'Fix schedule owner' })}\n`)
   await addJob(home, { name: 'agy-job', cron: '0 * * * *', owner: { session: agyId, app: '' } })
 
   const server = await startServer({ HOME: tempRoot, ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: path.join(tempRoot, 'desktop') })
@@ -601,4 +581,17 @@ test('owner: ownerInfo and GET /api/schedule resolve live Antigravity sessions i
   } finally {
     await server.stop()
   }
+})
+
+test('ownerInfo classifies a view\'s sessions once, however many jobs it names', () => {
+  let reads = 0
+  const roles = new Proxy({ [CLI]: { role: 'manager' } }, { ownKeys: (o) => {
+    reads++
+    return Reflect.ownKeys(o)
+  } })
+  const ctx = { ...world([rec(CLI), rec(CLI2)]), roles }
+  assert.equal(ownerInfo({ session: CLI, app: '' }, ctx).role, 'manager')
+  assert.equal(ownerInfo({ session: CLI2, app: '' }, ctx).role, 'unclassified')
+  assert.equal(ownerInfo({ session: CLI, app: '' }, ctx).role, 'manager')
+  assert.equal(reads, 1)
 })

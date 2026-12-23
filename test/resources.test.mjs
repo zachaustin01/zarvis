@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -30,13 +29,14 @@ import { parseNotification, readNotifications } from '../lib/notifications.mjs'
 import { renderRoster } from '../lib/roster.mjs'
 import { STALE_MS } from '../lib/claims.mjs'
 import { startServer } from './helpers/server.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const sid = (c) => `${c.repeat(8)}-0000-4000-8000-000000000000`
 const A = sid('a')
 const B = sid('b')
 const C = sid('c')
 const NOW = 1_800_000_000_000
-const tmp = (p = 'zarvis-res-') => fs.mkdtempSync(path.join(os.tmpdir(), p))
+const tmp = (p = 'zarvis-res-') => tmpDir(p)
 const NOHOME = { HOME: tmp('zarvis-fakehome-'), PATH: process.env.PATH } // checks never see the real HOME
 
 /** Fake processes: a pid per session and which are alive. `checks` defaults to none. */
@@ -111,7 +111,10 @@ test('withResource: a file with no holder and no queue is removed; a stale lock 
   fs.writeFileSync(lock, 'dead')
   const old = new Date(Date.now() - 60_000)
   fs.utimesSync(lock, old, old)
-  const out = withResource(w.home, 'k', (res, o) => ((o.ran = true), null))
+  const out = withResource(w.home, 'k', (_res, o) => {
+    o.ran = true
+    return null
+  })
   assert.ok(out.ran, 'a lock left by a crashed writer is broken')
   assert.ok(!fs.existsSync(lock), 'the lock is removed after use')
 })

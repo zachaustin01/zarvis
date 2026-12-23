@@ -210,8 +210,6 @@ input:focus,textarea:focus{border-color:var(--cy)}
 .ov{position:fixed;inset:0;background:#05080dcc;display:none;align-items:flex-start;justify-content:center;padding-top:12vh;z-index:20}
 .ov.on{display:flex}
 .box{background:#0a111a;border:1px solid var(--cy);padding:16px 18px;width:min(560px,92vw)}
-.kv{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;font-size:13px}
-.kv b{font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:400;color:var(--cy)}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 
 .q.pkv .prompt{color:var(--t1)}
@@ -540,6 +538,10 @@ body.tab-hidden .pager #pgTxt{animation-play-state:paused!important}
 .upd-banner button{font:inherit;cursor:pointer;color:var(--void);background:var(--cy);border:0;padding:3px 12px}
 .upd-banner #updX{background:none;color:var(--t2);padding:0 4px;font-size:16px}
 .upd-box{width:min(420px,92vw)}
+/* The server's scan is failing: under the update banner, so both can show */
+.scan-banner{position:fixed;top:54px;left:50%;transform:translateX(-50%);z-index:35;width:max-content;max-width:min(760px,92vw);padding:7px 14px;
+ background:#1a0a10f2;border:1px solid var(--rd);color:var(--t1);font-size:13px;overflow-wrap:anywhere}
+.scan-banner[hidden]{display:none}
 .upd-msg{font-size:14px;color:var(--t1);margin:4px 0 6px}
 .upd-meta{color:var(--t3);margin-bottom:12px}
 .upd-btns{display:flex;gap:10px;margin-bottom:10px}
@@ -702,8 +704,6 @@ body.v-costs .wrap{max-width:1180px}
 .cs-spark{grid-column:2;grid-row:1/span 4;align-self:stretch;min-height:44px}
 .cs-spark svg{width:100%;height:100%;display:block}
 .cs-spark rect{fill:var(--cy);opacity:.8}.cs-spark rect.z{fill:var(--edge);opacity:1}
-.cs-hd{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--t2);margin:2px 0 8px}
-.cs-hd b{color:var(--cy);font-weight:400}
 .costs{padding-bottom:64px}
 .cs-foot{margin-top:6px;font-size:10px;color:var(--t3);letter-spacing:.04em}
 .cs-foot a{color:var(--t2)}

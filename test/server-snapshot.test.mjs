@@ -1,13 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { startServer } from './helpers/server.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-snap-'))
+const tmp = () => tmpDir('zarvis-snap-')
 
 test('server: /api/tree sets runtime and link on archived parked sessions, and /api/queue works with unified tick snapshot', async () => {
   const home = await tmp()
@@ -66,20 +64,43 @@ test('server: /api/tree sets runtime and link on archived parked sessions, and /
   }
 })
 
-test('server.mjs: tick() uses a single readWorldSnapshot() and archivedParked handles antigravity runtime', async () => {
-  const src = await fsp.readFile(path.join(ROOT, 'server.mjs'), 'utf8')
-  const tickMatch = src.match(/async function tick\(\)\s*\{[\s\S]*?\n\}/)
-  assert.ok(tickMatch, 'tick() exists')
-  const tickBody = tickMatch[0]
-  assert.match(tickBody, /readWorldSnapshot\(\)/)
-  assert.doesNotMatch(tickBody, /readMarkers\(/)
-  assert.doesNotMatch(tickBody, /scanDesktopRecords\(/)
-  assert.doesNotMatch(tickBody, /readState\(/)
+test('server: the interface keeps a row with no signal; rows carry context and links, never a transcript path; version and static types', async () => {
+  const home = tmp()
+  const desktop = tmp()
+  const [iface, worker] = ['aaaaaaaa', 'bbbbbbbb'].map((c) => `${c}-1111-4111-8111-00000000000a`)
+  const org = path.join(desktop, 'acct', 'org')
+  for (const dir of [org, path.join(home, 'roles'), path.join(home, 'working'), path.join(home, 'links')]) await fsp.mkdir(dir, { recursive: true })
+  const write = (file, value) => fsp.writeFile(file, JSON.stringify(value))
+  for (const [id, role] of [[iface, 'interface'], [worker, 'worker']]) {
+    await write(path.join(org, `local_${id}.json`), { sessionId: `local_${id}`, cliSessionId: id, title: role, cwd: home, lastActivityAt: Date.now() })
+    await write(path.join(home, 'roles', `${id}.json`), { sessionId: id, role, parent: '' })
+  }
+  const transcript = path.join(home, 'transcript.jsonl')
+  await fsp.writeFile(transcript, `${JSON.stringify({ type: 'assistant', message: { role: 'assistant', model: 'claude-sonnet-5', usage: { input_tokens: 50_000 } } })}\n`)
+  await write(path.join(home, 'working', `${worker}.json`), { sessionId: worker, cwd: home, at: Date.now(), state: 'working', transcriptPath: transcript })
+  const links = [{ url: 'https://example.com/run/1', label: 'run' }]
+  await write(path.join(home, 'links', `${worker}.json`), { sessionId: worker, links })
 
-  assert.match(src, /runtime:\s*n\.runtime\s*\|\|\s*'claude'/)
-  assert.match(src, /n\.runtime === 'antigravity'\s*\?\s*`antigravity:\/\/conversation\/\$\{n\.sessionId\}`\s*:\s*deepLinkFor\(n\.desktopSessionId\)/)
-  assert.match(src, /const agyMeta = enrichAgyMeta\(\{ records, roles, sessions: queue, cwds: allCwds \}\)/)
-  assert.match(src, /classify\(\{ records, roles, cwds: allCwds, sessions: queue, agyMeta, projectOf: projectResolver\(projectTags\) \}\)/)
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: desktop })
+  try {
+    const get = (route) => fetch(server.base + route)
+    const { queue } = await (await get('/api/queue')).json()
+    const tree = await (await get('/api/tree')).json()
+    const row = (id) => queue.find((r) => r.sessionId === id)
+    assert.equal(row(iface)?.state, 'unknown')
+    const node = [...tree.orphans, ...tree.unclassified].find((n) => n.sessionId === worker)
+    for (const r of [row(worker), node]) {
+      assert.equal(r.ctx.tokens, 50_000)
+      assert.deepEqual(r.links.map((l) => l.url), [links[0].url])
+    }
+    assert.ok(!JSON.stringify([queue, tree]).includes(transcript), 'the transcript path stays on the server')
+    assert.match((await (await get('/api/version')).json()).version, /\w/)
+    for (const [file, type] of [['/icon.svg', 'image/svg+xml'], ['/apple-touch-icon.png', 'image/png'], ['/manifest.webmanifest', 'application/manifest+json']]) {
+      assert.ok((await get(file)).headers.get('content-type').startsWith(type), file)
+    }
+  } finally {
+    await server.stop()
+  }
 })
 
 test('server: /api/tree enriches aged-out Antigravity role-only workers with title and antigravity runtime', async () => {
@@ -97,10 +118,10 @@ test('server: /api/tree enriches aged-out Antigravity role-only workers with tit
   await fsp.mkdir(path.join(agy, 'brain', workerId, '.system_generated', 'logs'), { recursive: true })
   await fsp.writeFile(
     path.join(agy, 'brain', workerId, '.system_generated', 'logs', 'transcript.jsonl'),
-    JSON.stringify({
+    `${JSON.stringify({
       type: 'SYSTEM_MESSAGE',
       content: `[Message] sender=${mgrId} content=You have just started. Your assignment (recorded on the board as #1 for @accuracy): Evaluate accuracy`,
-    }) + '\n',
+    })}\n`,
   )
 
   const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: desktop, ANTIGRAVITY_HOME: agy })
@@ -119,9 +140,6 @@ test('server: /api/tree enriches aged-out Antigravity role-only workers with tit
   } finally {
     await server.stop()
     await Promise.all([
-      fsp.rm(home, { recursive: true, force: true }).catch(() => {}),
-      fsp.rm(desktop, { recursive: true, force: true }).catch(() => {}),
-      fsp.rm(agy, { recursive: true, force: true }).catch(() => {}),
     ])
   }
 })

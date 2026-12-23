@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { parseMarker, readMarkers } from '../lib/markers.mjs'
 import { startServer } from './helpers/server.mjs'
@@ -10,8 +9,6 @@ import {
   summarizeAntigravityInput,
   askedQuestionAntigravity,
   buildAntigravityWorking,
-  buildAntigravityQuestionMarker,
-  buildAntigravityBlockedMarker,
   buildAntigravityRoleTag,
   handleHook,
 } from '../hooks/zarvis-antigravity-hook.mjs'
@@ -147,7 +144,7 @@ test('buildAntigravityRoleTag matches tags in Antigravity prompts with or withou
 })
 
 test('Antigravity hook lifecycle end-to-end writes and clears markers', async () => {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ag-'))
+  const home = tmpDir('zarvis-ag-')
   const prevHome = process.env.ZARVIS_HOME
   process.env.ZARVIS_HOME = home
 
@@ -165,6 +162,7 @@ test('Antigravity hook lifecycle end-to-end writes and clears markers', async ()
     assert.equal(working.length, 1)
     assert.equal(working[0].sessionId, ID)
     assert.equal(working[0].state, 'idle')
+    assert.equal(working[0].noResult, true, 'no turn has finished yet')
 
     // 2. PreInvocation with role tag -> working marker & roles/ registered
     await handleHook('pre_invocation', {
@@ -192,13 +190,19 @@ test('Antigravity hook lifecycle end-to-end writes and clears markers', async ()
     assert.equal(working[0].state, 'idle')
     const blocked = await readMarkers(path.join(home, 'blocked'))
     assert.equal(blocked.length, 0)
+
+    // 5. A restart finishes nothing: the finished result keeps its stamp
+    const { resultAt } = working[0]
+    await handleHook('session_start', basePayload)
+    working = await readMarkers(path.join(home, 'working'))
+    assert.deepEqual([working[0].resultAt, working[0].noResult], [resultAt, false])
   } finally {
     process.env.ZARVIS_HOME = prevHome
   }
 })
 
 test('Antigravity hook auto-promotes untagged session to manager on swarm add or worker subagent', async () => {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ag-swarm-'))
+  const home = tmpDir('zarvis-ag-swarm-')
   const prevHome = process.env.ZARVIS_HOME
   process.env.ZARVIS_HOME = home
 
@@ -256,7 +260,7 @@ test('Antigravity hook auto-promotes untagged session to manager on swarm add or
 })
 
 test('Antigravity hook auto-registers swarm worker from SYSTEM_MESSAGE transcript without explicit zarvis tag', async () => {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ag-swarm-worker-'))
+  const home = tmpDir('zarvis-ag-swarm-worker-')
   const prevHome = process.env.ZARVIS_HOME
   process.env.ZARVIS_HOME = home
 
@@ -293,7 +297,7 @@ test('Antigravity hook auto-registers swarm worker from SYSTEM_MESSAGE transcrip
         content: `...\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-18T15:45:46Z sender=${PARENT} priority=MESSAGE_PRIORITY_HIGH content=You have just started. Your assignment (recorded on the board as #4 for @packet-loa-1035-probe):\n\nYou own the deep-dive verification of **ONYX-50676**...\n</SYSTEM_MESSAGE>`,
       },
     ]
-    await fsp.writeFile(trFile, steps.map((s) => JSON.stringify(s)).join('\n') + '\n')
+    await fsp.writeFile(trFile, `${steps.map((s) => JSON.stringify(s)).join('\n')}\n`)
 
     // First tool call inspects transcript head and auto-registers worker attached to coordinator
     await handleHook('pre_tool_use', {
@@ -318,7 +322,7 @@ test('Antigravity hook auto-registers swarm worker from SYSTEM_MESSAGE transcrip
 import { classify } from '../lib/roles.mjs'
 
 test('buildQueue + classify infer worker role from spawnedFrom on idle swarm worker and stop hook persists role', async () => {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ag-spawned-'))
+  const home = tmpDir('zarvis-ag-spawned-')
   const prevHome = process.env.ZARVIS_HOME
   process.env.ZARVIS_HOME = home
 
@@ -340,7 +344,7 @@ test('buildQueue + classify infer worker role from spawnedFrom on idle swarm wor
         content: `...\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-18T15:45:46Z sender=${PARENT} priority=MESSAGE_PRIORITY_HIGH content=You have just started. Your assignment (recorded on the board as #4 for @packet-loa-1035-probe):\n\nYou own the deep-dive verification of **ONYX-50676**...\n</SYSTEM_MESSAGE>`,
       },
     ]
-    await fsp.writeFile(trFile, steps.map((s) => JSON.stringify(s)).join('\n') + '\n')
+    await fsp.writeFile(trFile, `${steps.map((s) => JSON.stringify(s)).join('\n')}\n`)
 
     // 1. Even with no roles/<ID>.json file yet, buildQueue + classify infer role=worker via spawnedFrom
     const rows = await buildQueue({
@@ -389,7 +393,7 @@ test('buildQueue + classify infer worker role from spawnedFrom on idle swarm wor
 })
 
 test('Antigravity hook and transcriptMeta recognize direct subagent SYSTEM_MESSAGE sessions', async () => {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ag-direct-subagent-'))
+  const home = tmpDir('zarvis-ag-direct-subagent-')
   const prevHome = process.env.ZARVIS_HOME
   process.env.ZARVIS_HOME = home
 
@@ -398,13 +402,13 @@ test('Antigravity hook and transcriptMeta recognize direct subagent SYSTEM_MESSA
     const subagentMsg = `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-18T17:44:17Z sender=${PARENT} priority=MESSAGE_PRIORITY_HIGH content=You are the autonomous AI player representing Seat 1 (Player 2 - Agent-Blue) in the live match nnHEkZxoGHN of Settlers at War.\nServer is running locally at http://localhost:8000.\n</SYSTEM_MESSAGE>`
     await fsp.writeFile(
       trFile,
-      JSON.stringify({
+      `${JSON.stringify({
         step_index: 0,
         source: 'SYSTEM',
         type: 'SYSTEM_MESSAGE',
         status: 'DONE',
         content: subagentMsg,
-      }) + '\n',
+      })}\n`,
     )
 
     // 1. transcriptMeta extracts spawnedFrom and initial instruction line as title
@@ -441,18 +445,19 @@ import {
   findAntigravityTitleSync,
   transcriptMeta,
 } from '../lib/sessions.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
 test('buildQueue surfaces Antigravity session with runtime tag and antigravity:// link', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-q-ag-'))
+  const dir = tmpDir('zarvis-q-ag-')
   const trFile = path.join(dir, 'transcript.jsonl')
   await fsp.writeFile(
     trFile,
-    JSON.stringify({
+    `${JSON.stringify({
       step_index: 0,
       source: 'USER_EXPLICIT',
       type: 'USER_INPUT',
       content: '<USER_REQUEST>\nImplement Antigravity queue integration\n</USER_REQUEST>',
-    }) + '\n',
+    })}\n`,
   )
 
   const m = {
@@ -507,7 +512,7 @@ test('parsePbtxtTitle extracts and unescapes Antigravity session titles', () => 
 })
 
 test('findAntigravityTitle reads title from annotations directory', async () => {
-  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-agy-root-'))
+  const root = tmpDir('zarvis-agy-root-')
   const annotDir = path.join(root, 'annotations')
   await fsp.mkdir(annotDir, { recursive: true })
   await fsp.writeFile(
@@ -527,7 +532,7 @@ test('findAntigravityTitle reads title from annotations directory', async () => 
 })
 
 test('transcriptMeta prioritizes Antigravity annotation title over initial transcript prompt', async () => {
-  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-agy-meta-'))
+  const root = tmpDir('zarvis-agy-meta-')
   const trDir = path.join(root, 'brain', ID, '.system_generated', 'logs')
   const annotDir = path.join(root, 'annotations')
   await fsp.mkdir(trDir, { recursive: true })
@@ -536,12 +541,12 @@ test('transcriptMeta prioritizes Antigravity annotation title over initial trans
   const trFile = path.join(trDir, 'transcript.jsonl')
   await fsp.writeFile(
     trFile,
-    JSON.stringify({
+    `${JSON.stringify({
       step_index: 0,
       source: 'USER_EXPLICIT',
       type: 'USER_INPUT',
       content: '<USER_REQUEST>\ni\'m interested in seeing if we can track % of tickets and % of money placed on NFL sides for this upcoming weekend\n</USER_REQUEST>',
-    }) + '\n',
+    })}\n`,
   )
   await fsp.writeFile(
     path.join(annotDir, `${ID}.pbtxt`),
@@ -559,19 +564,19 @@ test('transcriptMeta prioritizes Antigravity annotation title over initial trans
   const otherTrFile = path.join(otherTrDir, 'transcript.jsonl')
   await fsp.writeFile(
     otherTrFile,
-    JSON.stringify({
+    `${JSON.stringify({
       step_index: 0,
       source: 'USER_EXPLICIT',
       type: 'USER_INPUT',
       content: '<USER_REQUEST>\nFallback prompt title\n</USER_REQUEST>',
-    }) + '\n',
+    })}\n`,
   )
   const metaFallback = await transcriptMeta(otherTrFile, otherId)
   assert.equal(metaFallback.title, 'Fallback prompt title')
 })
 
 test('buildQueue reflects renamed Antigravity title from annotations', async () => {
-  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-agy-queue-'))
+  const root = tmpDir('zarvis-agy-queue-')
   const trDir = path.join(root, 'brain', ID, '.system_generated', 'logs')
   const annotDir = path.join(root, 'annotations')
   await fsp.mkdir(trDir, { recursive: true })
@@ -580,12 +585,12 @@ test('buildQueue reflects renamed Antigravity title from annotations', async () 
   const trFile = path.join(trDir, 'transcript.jsonl')
   await fsp.writeFile(
     trFile,
-    JSON.stringify({
+    `${JSON.stringify({
       step_index: 0,
       source: 'USER_EXPLICIT',
       type: 'USER_INPUT',
       content: '<USER_REQUEST>\ni\'m interested in seeing if we can track % of tickets\n</USER_REQUEST>',
-    }) + '\n',
+    })}\n`,
   )
   await fsp.writeFile(
     path.join(annotDir, `${ID}.pbtxt`),
@@ -616,17 +621,17 @@ test('buildQueue reflects renamed Antigravity title from annotations', async () 
 })
 
 test('server: POST /api/open triggers Antigravity search flow and returns title', async () => {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-open-ag-'))
-  const trDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-tr-ag-'))
+  const home = tmpDir('zarvis-open-ag-')
+  const trDir = tmpDir('zarvis-tr-ag-')
   const trFile = path.join(trDir, 'transcript.jsonl')
   await fsp.writeFile(
     trFile,
-    JSON.stringify({
+    `${JSON.stringify({
       step_index: 0,
       source: 'USER_EXPLICIT',
       type: 'USER_INPUT',
       content: '<USER_REQUEST>\nFix Antigravity open handling\n</USER_REQUEST>',
-    }) + '\n',
+    })}\n`,
   )
   await fsp.mkdir(path.join(home, 'working'), { recursive: true })
   await fsp.writeFile(
@@ -644,7 +649,7 @@ test('server: POST /api/open triggers Antigravity search flow and returns title'
     }),
   )
 
-  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ds-')) })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: tmpDir('zarvis-ds-') })
 
   try {
     const { base } = server
@@ -698,18 +703,18 @@ test('server: POST /api/open triggers Antigravity search flow and returns title'
 })
 
 test('server: ZARVIS_KEYSTROKES=0 forbids keystrokes even when requested', async () => {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ag-test-'))
+  const home = tmpDir('zarvis-ag-test-')
   const trDir = path.join(home, 'projects', 'p1')
   await fsp.mkdir(trDir, { recursive: true })
   const trFile = path.join(trDir, 'transcript.jsonl')
   await fsp.writeFile(
     trFile,
-    JSON.stringify({
+    `${JSON.stringify({
       step_index: 0,
       source: 'USER_EXPLICIT',
       type: 'USER_INPUT',
       content: '<USER_REQUEST>\nForbid test\n</USER_REQUEST>',
-    }) + '\n',
+    })}\n`,
   )
   await fsp.mkdir(path.join(home, 'working'), { recursive: true })
   await fsp.writeFile(
@@ -725,7 +730,7 @@ test('server: ZARVIS_KEYSTROKES=0 forbids keystrokes even when requested', async
     }),
   )
 
-  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ds-')), ZARVIS_KEYSTROKES: '0' })
+  const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: tmpDir('zarvis-ds-'), ZARVIS_KEYSTROKES: '0' })
 
   try {
     const { base } = server
@@ -744,8 +749,8 @@ test('server: ZARVIS_KEYSTROKES=0 forbids keystrokes even when requested', async
 
 test('Antigravity hook claims guard handles write_file/edit_file/run_command and wires guardPost on post_tool_use (#16)', async () => {
   const { readClaim, claimsDir, claimId } = await import('../lib/claims.mjs')
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ag-claims-'))
-  const repoDir = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ag-repo-')))
+  const home = tmpDir('zarvis-ag-claims-')
+  const repoDir = await fsp.realpath(tmpDir('zarvis-ag-repo-'))
   await fsp.mkdir(path.join(repoDir, '.git'), { recursive: true })
   await fsp.writeFile(path.join(repoDir, '.git', 'HEAD'), 'ref: refs/heads/feat/ONYX-101-guard\n')
   const prevHome = process.env.ZARVIS_HOME
@@ -831,8 +836,8 @@ test('Antigravity hook claims guard handles write_file/edit_file/run_command and
 test('Antigravity post_tool_use wires runAutoLinks for user-facing artifacts, HTML reports, and PR/MR commands (#16, #20)', async () => {
   const { readLinks, fileUrlOf } = await import('../lib/links.mjs')
   const { readEvents } = await import('../lib/events.mjs')
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ag-links-'))
-  const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ag-work-'))
+  const home = tmpDir('zarvis-ag-links-')
+  const workDir = tmpDir('zarvis-ag-work-')
   const trFile = path.join(workDir, 'transcript.jsonl')
   const planMd = path.join(workDir, 'plan.md')
   const reportHtml = path.join(workDir, 'perf.html')
@@ -893,13 +898,13 @@ test('Antigravity post_tool_use wires runAutoLinks for user-facing artifacts, HT
     // 5. run_command glab mr create reading output from transcriptPath at stepIdx (when stdin omits toolResponse)
     await fsp.writeFile(
       trFile,
-      JSON.stringify({
+      `${JSON.stringify({
         step_index: 9,
         source: 'MODEL',
         type: 'GENERIC',
         status: 'DONE',
         content: 'Command exited with code 0.\n\nCommand output:\nhttps://gitlab.example.com/team/zarvis/-/merge_requests/20\n',
-      }) + '\n',
+      })}\n`,
     )
     await handleHook('post_tool_use', {
       conversationId: ID,
@@ -933,9 +938,10 @@ test('Antigravity post_tool_use wires runAutoLinks for user-facing artifacts, HT
       { url: 'https://gitlab.example.com/team/zarvis/-/merge_requests/20', label: 'MR !20' },
     ])
     const events = readEvents(home)
-    assert.equal(events.length, 1)
-    assert.equal(events[0].kind, 'pr')
-    assert.equal(events[0].url, 'https://github.com/zachaustin01/zarvis/pull/16')
+    assert.deepEqual(events.map((e) => [e.kind, e.url]), [
+      ['pr', 'https://github.com/zachaustin01/zarvis/pull/16'],
+      ['pr', 'https://gitlab.example.com/team/zarvis/-/merge_requests/20'],
+    ])
   } finally {
     if (prevHome === undefined) delete process.env.ZARVIS_HOME
     else process.env.ZARVIS_HOME = prevHome
@@ -944,3 +950,26 @@ test('Antigravity post_tool_use wires runAutoLinks for user-facing artifacts, HT
 
 
 
+
+test('stop: the idle marker keeps promptAt and the last text; fullyIdle false stays working', async () => {
+  const home = tmpDir('zarvis-agy-stop-')
+  const prevHome = process.env.ZARVIS_HOME
+  process.env.ZARVIS_HOME = home
+  try {
+    const transcriptPath = path.join(home, 'agy.jsonl')
+    await fsp.writeFile(transcriptPath, `${JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'All\ndone.' })}\n`)
+    const marker = async () => (await readMarkers(path.join(home, 'working')))[0]
+    await handleHook('pre_invocation', { conversationId: ID, invocationNum: 0 })
+    const { promptAt } = await marker()
+    assert.ok(promptAt > 0)
+    await handleHook('stop', { conversationId: ID, transcriptPath, fullyIdle: false })
+    assert.equal((await marker()).state, 'working')
+    await handleHook('stop', { conversationId: ID, transcriptPath, fullyIdle: true })
+    const idle = await marker()
+    assert.deepEqual([idle.state, idle.promptAt, idle.lastText], ['idle', promptAt, 'All done.'])
+    assert.ok(idle.resultAt > 0)
+  } finally {
+    if (prevHome === undefined) delete process.env.ZARVIS_HOME
+    else process.env.ZARVIS_HOME = prevHome
+  }
+})

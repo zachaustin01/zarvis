@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { initiativeOf, buildQueue, deepLinkFor, newSessionLink, splitWorktree, agyWorktreeOf, pickRecord, projectPathOf, projectNameOf, isScratch } from '../lib/queue.mjs'
 
@@ -145,31 +144,27 @@ test('sibling <repo>-worktrees/<name> and .git-file linked worktrees roll up to 
   assert.equal(projectNameOf('C:\\Users\\u\\AppData\\Claude\\scratch-workspaces\\scratch-2026-11-24-abc', ''), 'scratch')
   assert.equal(projectNameOf('/Users/u/repos/zarvis-worktrees/ONYX-42', SCRATCH), 'zarvis')
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zarvis-wt-q-'))
-  try {
-    const mainRepo = path.join(dir, 'core-service')
-    const absWt = path.join(dir, 'custom-wt-dir')
-    const relWt = path.join(dir, 'other-name-worktrees', 'ignored-name')
-    fs.mkdirSync(path.join(mainRepo, '.git', 'worktrees', 'ONYX-77'), { recursive: true })
-    fs.mkdirSync(path.join(mainRepo, '.git', 'worktrees', 'rel-wt'), { recursive: true })
-    fs.mkdirSync(path.join(absWt, 'packages', 'api'), { recursive: true })
-    fs.mkdirSync(relWt, { recursive: true })
-    fs.writeFileSync(path.join(absWt, '.git'), `gitdir: ${path.join(mainRepo, '.git', 'worktrees', 'ONYX-77')}\n`)
-    fs.writeFileSync(path.join(relWt, '.git'), `gitdir: ${path.relative(relWt, path.join(mainRepo, '.git', 'worktrees', 'rel-wt'))}\n`)
+  const dir = tmpDir('zarvis-wt-q-')
+  const mainRepo = path.join(dir, 'core-service')
+  const absWt = path.join(dir, 'custom-wt-dir')
+  const relWt = path.join(dir, 'other-name-worktrees', 'ignored-name')
+  fs.mkdirSync(path.join(mainRepo, '.git', 'worktrees', 'ONYX-77'), { recursive: true })
+  fs.mkdirSync(path.join(mainRepo, '.git', 'worktrees', 'rel-wt'), { recursive: true })
+  fs.mkdirSync(path.join(absWt, 'packages', 'api'), { recursive: true })
+  fs.mkdirSync(relWt, { recursive: true })
+  fs.writeFileSync(path.join(absWt, '.git'), `gitdir: ${path.join(mainRepo, '.git', 'worktrees', 'ONYX-77')}\n`)
+  fs.writeFileSync(path.join(relWt, '.git'), `gitdir: ${path.relative(relWt, path.join(mainRepo, '.git', 'worktrees', 'rel-wt'))}\n`)
 
-    assert.deepEqual(splitWorktree(path.join(absWt, 'packages', 'api')), { root: mainRepo, worktree: 'ONYX-77' })
-    assert.deepEqual(splitWorktree(relWt), { root: mainRepo, worktree: 'rel-wt' })
-    assert.equal(projectNameOf(path.join(absWt, 'packages', 'api'), ''), 'core-service')
+  assert.deepEqual(splitWorktree(path.join(absWt, 'packages', 'api')), { root: mainRepo, worktree: 'ONYX-77' })
+  assert.deepEqual(splitWorktree(relWt), { root: mainRepo, worktree: 'rel-wt' })
+  assert.equal(projectNameOf(path.join(absWt, 'packages', 'api'), ''), 'core-service')
 
-    const d2 = { ...deps, findTranscript: async () => ({ file: '/t.jsonl' }), transcriptMeta: async () => ({ cwd: path.join(absWt, 'packages', 'api'), gitBranch: 'feat/x', title: 'CLI wt' }) }
-    const [row] = await buildQueue({ markers: [mk(D, 5)], records: [], now: NOW, deps: d2 })
-    assert.equal(row.project, 'core-service')
-    assert.equal(row.folder, mainRepo)
-    assert.equal(row.worktree, 'ONYX-77')
-    assert.equal(row.initiative, 'ONYX-77')
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
-  }
+  const d2 = { ...deps, findTranscript: async () => ({ file: '/t.jsonl' }), transcriptMeta: async () => ({ cwd: path.join(absWt, 'packages', 'api'), gitBranch: 'feat/x', title: 'CLI wt' }) }
+  const [row] = await buildQueue({ markers: [mk(D, 5)], records: [], now: NOW, deps: d2 })
+  assert.equal(row.project, 'core-service')
+  assert.equal(row.folder, mainRepo)
+  assert.equal(row.worktree, 'ONYX-77')
+  assert.equal(row.initiative, 'ONYX-77')
 })
 
 test('real worktree sessions keep the repo as their project even when the marker is the worktree', async () => {
@@ -190,8 +185,7 @@ import { classify } from '../lib/roles.mjs'
 import { annotateRows, visibleRows } from '../lib/lifecycle.mjs'
 
 test('pinnedRows keeps a signal-less interface session in the queue as "no signal", and nothing else', () => {
-  const rec = (n, extra = {}) => ({ sessionId: `local_${String(n).repeat(8)}-0000-4000-8000-000000000000`, cliSessionId: `${String(n).repeat(8)}-0000-4000-8000-000000000000`, title: `S${n}`, cwd: `/code/proj${n}`, createdAt: 1000, lastActivityAt: 5000, ...extra })
-  const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
+  const rec = (n, extra = {}) => ({ sessionId: `local_${id(n)}`, cliSessionId: id(n), title: `S${n}`, cwd: `/code/proj${n}`, createdAt: 1000, lastActivityAt: 5000, ...extra })
   const records = [rec(1, { originCwd: '/code/brain' }), rec(2), rec(3, { isArchived: true }), rec(4), rec(5, { branch: 'feat/ABC-9-x' })]
   const roles = Object.fromEntries([1, 2, 3, 4, 5].map((n) => [id(n), { role: 'interface' }]))
   roles[id(4)] = { role: 'worker' }
@@ -211,7 +205,6 @@ test('pinnedRows keeps a signal-less interface session in the queue as "no signa
 })
 
 test('a not-running interface follows the lifecycle rules: parked and done leave, it is never needs-you, a live row replaces it', () => {
-  const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
   const records = [1, 2, 3].map((n) => ({ sessionId: `local_${id(n)}`, cliSessionId: id(n), title: `S${n}`, cwd: `/c/${n}`, createdAt: 1 }))
   const nodes = classify({ records, roles: { [id(1)]: { role: 'interface' }, [id(2)]: { role: 'interface' }, [id(3)]: { role: 'interface' } } })
   const state = { parked: { [id(2)]: { reason: 'x', parkedAt: 1, wake: null, handoffNote: '' } }, done: { [id(3)]: true }, overlays: {} }
@@ -225,7 +218,6 @@ test('a not-running interface follows the lifecycle rules: parked and done leave
 import { PINNED_ROLES } from '../lib/roles.mjs'
 
 test('pinned roles are interface and manager: a signal-less manager gets a not-running row, a worker does not, a live manager rolls up as before', () => {
-  const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
   assert.deepEqual(PINNED_ROLES, ['interface', 'manager'])
   const records = [1, 2, 3, 4].map((n) => ({ sessionId: `local_${id(n)}`, cliSessionId: id(n), title: `S${n}`, cwd: `/c/proj${n}`, createdAt: 1, lastActivityAt: 2 }))
   const roles = { [id(1)]: { role: 'manager' }, [id(2)]: { role: 'worker', parent: id(1) }, [id(3)]: { role: 'manager' }, [id(4)]: { role: 'interface' } }
@@ -241,6 +233,8 @@ test('pinned roles are interface and manager: a signal-less manager gets a not-r
 })
 
 import { rollUpWorking } from '../lib/queue.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
+import { id } from './helpers/fixtures.mjs'
 
 test('an idle session with live background tasks shows as working, timed from its oldest task', async () => {
   const tasks = {

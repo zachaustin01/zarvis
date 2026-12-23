@@ -1,6 +1,6 @@
 # Roles, interface session and roster
 
-[← README](../README.md)
+[← Docs](README.md)
 
 ## Roles
 
@@ -41,17 +41,17 @@ npm run role -- list [--json]
 
 ## Interface session
 
-`npm run setup` also installs three skills from `skills/` to `~/.claude/skills/`: `zarvis-interface`,
+`npm run setup` also installs three skills from `skills/` to `~/.claude/skills/` and `~/.gemini/config/skills/`: `zarvis-interface`,
 `zarvis-manager` and `zarvis-worker`, with the same rules as the hook: a differing existing
 `SKILL.md` is backed up first, only Zarvis's own `SKILL.md` files are touched, re-running is safe, `--dry-run`
 writes nothing, and `--skills-dir <dir>` (or `CLAUDE_SKILLS_DIR`) picks another folder. With
 `--settings <file>` the skill goes to a `skills/` folder beside that file. `npm run uninstall-hook`
-removes it.
+removes them. Other options: [Configuration](configuration.md#setup).
 
 The skill tells an interface session its job: triage and route to project managers, orient from the
 roster, what it may do, what to ask first, what never to do and how to hand work to a manager and
 close the loop. `zarvis-manager` does the same for a project manager and its workers. `zarvis-worker` tells a worker
-to work its whole brief in one turn and report to its manager once (done, blocked, or a named checkpoint), in a fixed shape. `n` then `i` opens a new session with
+to work its whole brief in one turn and report to its manager once (done, blocked, or a named checkpoint), in a fixed shape. `n` then `i` then the runtime (`c` or `a`) opens a new session with
 `[zarvis: role=interface]` and a line pointing at the skill prefilled in the prompt box (not sent); `n` then `m` does the same for a manager, with a pointer to `zarvis-manager` and the `mine` command; `n` then `w` prefills `[zarvis: role=worker]` and a pointer to `zarvis-worker`. Sessions already open need a restart to see a newly installed skill.
 
 ## Roster
@@ -83,10 +83,14 @@ title, hand-set name, role, parent manager, project, branch, running state) and 
 
 ```bash
 npm run roster -- list [--query "words"] [--role manager] [--manager <id>] [--running live|unknown|archived] [--all] [--json]
+npm run roster -- list --ticket KEY                 # claims, content matches and branch names for one ticket
+npm run roster -- list --source antigravity         # all | claude | antigravity
 npm run roster -- get <id> [--json]   # CLI id, the app's local_… id, or a unique prefix
 npm run roster -- mine [--by <id>] [--json]   # a manager's own view
 npm run roster -- index [--json]      # the interface's view, as in roster.md
 ```
+
+`--field prompt,reply,title` narrows where `--query` looks, and `--exclude-branch` skips branch names.
 
 `--query` finds sessions by content: every word must hit a session's name, project, branch, park note, link
 labels, **first prompt** or **last assistant reply** (read from the head and tail of its transcript, whole-word
