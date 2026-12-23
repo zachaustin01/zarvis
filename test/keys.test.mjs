@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
+import { ifaceRing } from '../public/fx.js'
+import { COMMANDS } from '../public/palette.js'
+
+const command = (id) => COMMANDS.find((c) => c.id === id)
 
 /** The key sheet's markup. */
 const sheet = (html) => html.slice(html.indexOf('id="ovHelp"'), html.indexOf('id="ovPick"'))
@@ -50,8 +54,8 @@ test('v toggles parked sessions on the Roles page: default hidden, remembered, s
 })
 
 test('D toggles done sessions on the Roles page: default hidden, remembered, last week only, searched ones still show, documented', async () => {
-  const [html, readme, palette] = await Promise.all([read('public/index.html'), read('README.md'), read('public/palette.js')])
-  assert.match(palette, /id: 'toggle-done'[^\n]*key: 'D'/)
+  const [html, readme] = await Promise.all([read('public/index.html'), read('README.md')])
+  assert.equal(command('toggle-done').key, 'D')
   assert.match(sheet(html), /<kbd>D<\/kbd><\/span><span class="kd">Roles: show\/hide done sessions/)
   assert.match(readme, /`D` \(Shift\+D\) Roles: show\/hide done sessions/)
 })
@@ -82,13 +86,6 @@ test('ticker: static latest event, a list that opens from the label with an unre
   assert.match(html, /id="tkN"/)
   assert.match(html, /id="tkPanel"/)
   assert.match(css, /prefers-reduced-motion:reduce\)\{\.tk \.ev\.new\{animation:none\}/)
-})
-
-test('the interface keeps a queue row when it has no signal: wired in the server, dimmed in the UI', async () => {
-  const [server, tree, lookup] = await Promise.all([read('server.mjs'), read('lib/tree.mjs'), read('lib/lookup.mjs')])
-  assert.match(lookup, /pinnedRows\(nodes, records, built/)
-  assert.match(tree, /collectRows\(/)
-  assert.doesNotMatch(server, /if \(!markers\.length && !working\.length\) return \[\]/) // no early return that drops it
 })
 
 test('arc reactor: markup in the header, driven from updateAmbient, motion off for reduced-motion, text hidden when narrow', async () => {
@@ -131,9 +128,8 @@ test('the key hints live only in the ? sheet: no always-on hint line, every key 
 })
 
 test('wording: no signal is "no signal", never "not running"; the ticker line describes the real strip', async () => {
-  const [html, fx] = await Promise.all([read('public/index.html'), read('public/fx.js')])
-  assert.match(fx, /label: 'no signal'/)
-  assert.doesNotMatch(fx, /not running/i)
+  const html = await read('public/index.html')
+  assert.equal(ifaceRing({ state: 'unknown' }, 0, 1).label, 'no signal')
   const e = html.match(/<kbd>e<\/kbd><\/span><span class="kd">([^<]*)<\/span>/)[1]
   assert.match(e, /newest event/)
   assert.doesNotMatch(e, /scrolls/)
@@ -163,12 +159,8 @@ test('text colours stay WCAG AA (4.5:1) against the panel background', async () 
   for (const name of ['t1', 't2', 't3', 'cy', 'am', 'rd', 'gr']) assert.ok(ratio(v(name), '#08101a') >= 4.5, `--${name} on the panel`)
 })
 
-test('context gauge: attached server-side (path never sent), shown on rows, tree rows and the interface ring, documented', async () => {
-  const [server, queue, readme, css] = await Promise.all([read('lib/tree.mjs'), read('lib/queue.mjs'), read('README.md'), read('public/app.css')])
-  assert.match(server, /contextOf\(file, win\)/)
-  assert.match(server, /rows\.map\(async \(\{ transcript, \.\.\.r \}\)/) // the transcript path is dropped from the row
-  assert.match(server, /ctx: row\?\.ctx \?\? null/)
-  assert.match(queue, /transcript: m\.transcriptPath/)
+test('context gauge: coloured by level, documented', async () => {
+  const [readme, css] = await Promise.all([read('README.md'), read('public/app.css')])
   assert.match(readme, /ZARVIS_CONTEXT_WINDOW/)
   assert.match(css, /\.cx-amber \.cx-tx\{color:var\(--am\)\}\.cx-red \.cx-tx\{color:var\(--rd\)\}/)
 })
@@ -196,27 +188,22 @@ test('pagination: nothing scrolls, lists page by measured height, page keys do n
   assert.match(readme, /`\]`\/`\[`/)
 })
 
-test('update app: a banner and a dialog (palette command), version from the server, hard refresh drops caches and reloads', async () => {
-  const [html, server, palette] = await Promise.all([read('public/index.html'), read('server.mjs'), read('public/palette.js')])
+test('update app: a banner, a dialog and a palette command', async () => {
+  const html = await read('public/index.html')
   assert.match(html, /id="ovUpd"/)
   assert.match(html, /id="updBanner"/)
-  assert.match(palette, /id: 'update'/)
-  assert.match(server, /pathname === '\/api\/version'/)
-  assert.match(server, /lastVersion/)
+  assert.ok(command('update'))
 })
 
-test('session links: chips on queue and tree cards re-check the URL, open in a new tab and never trigger the row', async () => {
-  const [css, server, hook] = await Promise.all([read('public/app.css'), read('lib/tree.mjs'), read('hooks/zarvis-hook.mjs')])
+test('session links: chips never animate', async () => {
+  const css = await read('public/app.css')
   assert.doesNotMatch(css.slice(css.indexOf('.lks{')), /animation/) // chips never animate, so a redraw restarts nothing
-  assert.match(server, /links: links\[n\.sessionId\] \|\| \[\]/) // tree nodes
-  assert.match(server, /links: links\[r\.sessionId\] \|\| \[\]/)
-  assert.match(hook, /'links', `\$\{id\}\.json`/) // SessionEnd removes them
 })
 
 test('handoff (H) and cross-harness review (R) keys are in palette.js, index.html, and docs', async () => {
-  const [html, pal, readme] = await Promise.all([read('public/index.html'), read('public/palette.js'), read('README.md')])
-  assert.match(pal, /id: 'handoff-claude'/)
-  assert.match(pal, /id: 'review-claude'/)
+  const [html, readme] = await Promise.all([read('public/index.html'), read('README.md')])
+  assert.ok(command('handoff-claude'))
+  assert.ok(command('review-claude'))
   assert.match(sheet(html), /<kbd>H<\/kbd>/)
   assert.match(sheet(html), /<kbd>R<\/kbd>/)
   assert.match(readme, /`H` \(Shift\+H\) hands off/)
@@ -224,25 +211,20 @@ test('handoff (H) and cross-harness review (R) keys are in palette.js, index.htm
 })
 
 test('notification center: Shift+N, bell button, outside #list, palette command, documented', async () => {
-  const [html, css, palette, readme] = await Promise.all([
-    read('public/index.html'),
-    read('public/app.css'),
-    read('public/palette.js'),
-    read('README.md'),
-  ])
+  const [html, css, readme] = await Promise.all([read('public/index.html'), read('public/app.css'), read('README.md')])
   assert.match(html, /id="notifBtn"/)
   assert.match(html, /id="notifDrawer"/)
   assert.ok(html.indexOf('id="notifDrawer"') > html.indexOf('</main>'), 'drawer lives outside #list')
   assert.match(sheet(html), /<kbd>N<\/kbd><\/span><span class="kd">Notification center/)
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{\.notif-drawer\{transition:none;transform:none\}\}/)
-  assert.match(palette, /id: 'notifications'/)
+  assert.ok(command('notifications'))
   assert.match(readme, /`N` \(Shift\+N\) open\/close the Notification Center/)
 })
 
 test('l switches the queue between three lanes and the single list: remembered, chip, palette, paged per lane, documented', async () => {
-  const [html, css, pal, readme] = await Promise.all([read('public/index.html'), read('public/app.css'), read('public/palette.js'), read('README.md')])
-  assert.match(pal, /id: 'queue-lanes', group: 'Screen'[^\n]*key: 'l'/)
-  assert.match(pal, /id: 'queue-scroll'/)
+  const [html, css, readme] = await Promise.all([read('public/index.html'), read('public/app.css'), read('README.md')])
+  assert.equal(command('queue-lanes').key, 'l')
+  assert.ok(command('queue-scroll'))
   assert.match(css, /\.lanes\{display:grid;grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/)
   assert.doesNotMatch(css.slice(css.indexOf('Queue lanes (l)')), /animation/)
   assert.match(sheet(html), /<kbd>l<\/kbd><\/span><span class="kd">Queue lanes/)

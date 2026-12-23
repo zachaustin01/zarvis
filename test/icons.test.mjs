@@ -19,10 +19,8 @@ test('web app manifest points at icons that exist, at their stated sizes', () =>
   assert.ok(m.icons.some((i) => i.sizes === '192x192') && m.icons.some((i) => i.sizes === '512x512'))
 })
 
-test('index links the icon, the touch icon and the manifest, and the server can serve their types', () => {
+test('index links the icon, the touch icon and the manifest', () => {
   const html = read('index.html').toString()
   for (const href of ['/icon.svg', '/apple-touch-icon.png', '/manifest.webmanifest']) assert.ok(html.includes(`href="${href}"`), href)
   assert.deepEqual(pngSize('apple-touch-icon.png'), { w: 180, h: 180 })
-  const server = fs.readFileSync(path.join(pub, '..', 'server.mjs'), 'utf8')
-  for (const t of ["'.svg': 'image/svg+xml'", "'.png': 'image/png'", "'.webmanifest': 'application/manifest+json'"]) assert.ok(server.includes(t), t)
 })

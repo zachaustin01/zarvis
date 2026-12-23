@@ -360,9 +360,9 @@ const read = async (f) => {
   return [await fsp.readFile(path.join(ROOT, f), 'utf8'), ...parts].join('\n')
 }
 test('wiring: s opens the view, - and = zoom, palette commands, help sheet, README, skills', async () => {
-  const [html, css, readme, pal, pkg] = await Promise.all([read('public/index.html'), read('public/app.css'), read('README.md'), read('public/palette.js'), read('package.json')])
+  const [html, css, readme, pkg] = await Promise.all([read('public/index.html'), read('public/app.css'), read('README.md'), read('package.json')])
   for (const id of ['view-schedule', 'schedule-wider', 'schedule-narrower']) {
-    assert.match(pal, new RegExp(`id: '${id}'`))
+    assert.ok(COMMANDS.some((c) => c.id === id), `palette ${id}`)
   }
   assert.match(html, /data-view="schedule"/)
   assert.match(html, /<kbd>s<\/kbd><\/span><span class="kd">Schedule/)
@@ -391,6 +391,7 @@ import { buildLookup } from '../lib/lookup.mjs'
 import { formatEntry } from '../lib/roster-cli.mjs'
 import { tmpDir } from './helpers/tmp.mjs'
 import { cli as runCli } from './helpers/fixtures.mjs'
+import { COMMANDS } from '../public/palette.js'
 
 const CLI = 'aaaaaaaa-0000-4000-8000-000000000001'
 const APP = `local_${CLI}`
