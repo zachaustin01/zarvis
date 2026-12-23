@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1074,4 +1075,31 @@ test('pricing: gemini-flash-worker-agy (Orchestrator worker turns) prices exactl
   assert.ok(Math.abs(by['gemini-flash-worker-agy'] - (1 * 0.75 + 0.1 * 3.75)) < 1e-9)
   // Only the planner is an upper-bound estimate; the worker is priced exactly.
   assert.deepEqual(c.estimates.map((e) => e.model), ['gemini-pro-orchestrator'])
+})
+
+test('cached per-session totals: unchanged transcripts give the same arrays, and new messages or prices still count', async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-totals-'))
+  try {
+    const sid = '77777777-7777-4777-8777-777777777777'
+    const file = path.join(root, 'proj', `${sid}.jsonl`)
+    const line = (n) => JSON.stringify({ type: 'assistant', requestId: `r${n}`, timestamp: '2026-03-02T10:00:00Z', message: { id: `m${n}`, model: 'claude-test', usage: { input_tokens: 1000000, output_tokens: 0 } } }) + '\n'
+    await fsp.mkdir(path.dirname(file), { recursive: true })
+    await fsp.writeFile(file, line(1))
+    const scanner = createUsageScanner({ root })
+    await scanner.refresh()
+    const prices = (input) => ({ 'claude-test': { input, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 } })
+    const cost = (input) => buildCosts(scanner.snapshot(), new Map(), { prices: prices(input), range: 'all', now: Date.parse('2026-03-03T00:00:00Z') }).totals
+
+    const first = scanner.snapshot()[0].entries
+    await scanner.refresh()
+    assert.equal(scanner.snapshot()[0].entries, first)
+    assert.equal(cost(2).cost, 2)
+    assert.equal(cost(3).cost, 3, 'another price table')
+
+    await fsp.appendFile(file, line(2))
+    await scanner.refresh()
+    assert.deepEqual([cost(3).cost, cost(3).messages], [6, 2])
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true })
+  }
 })
