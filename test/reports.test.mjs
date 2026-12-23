@@ -375,3 +375,13 @@ test('Antigravity: only a new turn clears the report, not each model call', asyn
   delete process.env.ZARVIS_HOME
   await fsp.rm(home, { recursive: true, force: true })
 })
+
+test('report with an unusable --link saves nothing and exits 1', async () => {
+  const home = await makeTempHome()
+  const errors = []
+  const code = await runReport(['--done', 'Shipped', '--link', 'https://ok.example/1', '--link', 'bad url', '--by', 'worker-cli-1'], { home, env: {}, log: () => assert.fail('nothing was saved'), err: (s) => errors.push(s) })
+  assert.equal(code, 1)
+  assert.match(errors[0], /not a safe link/)
+  assert.equal(await readReport(home, 'worker-cli-1'), null)
+  assert.deepEqual(await readLinks(home, 'worker-cli-1'), [])
+})
