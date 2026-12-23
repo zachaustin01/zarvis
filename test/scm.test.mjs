@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import {
   parseScmUrl,
+  fetchGitHubFacts,
   allowedHosts,
   isHostAllowed,
   scmEnabled,
@@ -461,4 +462,21 @@ test('a merged pull request is not polled again; a closed one only once an hour,
   w.clock.now += 24 * 3600_000
   await w.poll()
   assert.equal(w.gh.calls.length, after)
+})
+
+test('a 304 from `gh`, which exits non-zero and repeats the token-expiry header, is not a sign-in failure', async () => {
+  const headers = 'Github-Authentication-Token-Expiration: 2027-01-01 00:00:00 UTC'
+  const etagStore = new Map()
+  let unchanged = false
+  const execFileFn = async (cmd, args) => {
+    const key = args.join(' ')
+    const body = key.includes('check-runs') ? { check_runs: [] } : key.includes('/reviews') ? [] : { state: 'open', head: { sha: 'abc' } }
+    if (!unchanged) return { stdout: ['HTTP/2 200 OK', 'Etag: "e"', headers, '', JSON.stringify(body)].join('\r\n') }
+    throw Object.assign(new Error(`Command failed: ${cmd} ${key}\ngh: HTTP 304`), { code: 1, stderr: 'gh: HTTP 304\n', stdout: ['HTTP/2 304 Not Modified', headers, '', ''].join('\r\n') })
+  }
+  const parsed = parseScmUrl('https://github.com/acme/authentication/pull/7')
+  const first = await fetchGitHubFacts(parsed, { execFileFn, etagStore })
+  unchanged = true
+  const second = await fetchGitHubFacts(parsed, { execFileFn, etagStore, prevFacts: first })
+  assert.equal(second.state, 'open')
 })
