@@ -213,12 +213,19 @@ function readJson(req) {
       } catch {
         return reject(Object.assign(new Error('request body is not valid JSON'), { status: 400 }))
       }
-      // Every handler reads named fields, so `null` or a bare value is the caller's mistake, not a crash.
-      if (!body || typeof body !== 'object') return reject(Object.assign(new Error('request body must be a JSON object'), { status: 400 }))
+      // Every handler reads named fields, so `null`, a bare value or an array is the caller's mistake, not a crash.
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return reject(Object.assign(new Error('request body must be a JSON object'), { status: 400 }))
       resolve(body)
     })
     req.on('error', reject)
   })
+}
+
+/** The body of a request that acts on one session. Without this, a missing id would be saved as `"undefined"`. */
+async function readSessionJson(req) {
+  const body = await readJson(req)
+  if (typeof body.sessionId !== 'string' || !body.sessionId) throw Object.assign(new Error('sessionId is required'), { status: 400 })
+  return body
 }
 
 // --- the roster file: the index of active managers, for the interface (managers run `roster -- mine`) ---
@@ -411,7 +418,7 @@ const server = http.createServer(async (req, res) => {
       return
     }
     if (req.method === 'POST' && url.pathname === '/api/open') {
-      const { sessionId, keystrokes: clientKeystrokes } = await readJson(req)
+      const { sessionId, keystrokes: clientKeystrokes } = await readSessionJson(req)
       // The link is rebuilt server-side from the queue; the client never supplies a URL.
       const w = await refreshed()
       const row = w.rows.find((r) => r.sessionId === sessionId) || findInTree(await treeOf(w), sessionId)
@@ -444,6 +451,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/open-link') {
       // Only a file: link this session (or this schedule) really posted, and only an existing path; nothing the client names is opened as given.
       const { sessionId, schedule, url: link, reveal } = await readJson(req)
+      if (!schedule && (typeof sessionId !== 'string' || !sessionId)) return send(res, 400, { error: 'sessionId is required' })
       const known = schedule ? (await readJobs(ZARVIS_HOME)).some((j) => j.name === schedule && j.link === link) : (await readLinks(ZARVIS_HOME, sessionId)).some((l) => l.url === link)
       const plan = known ? openPlan(link) : null
       if (!plan) return send(res, 404, { error: 'not a file link of that session' })
@@ -570,19 +578,19 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, scanError ? { ...tree, scanError } : tree)
     }
     if (req.method === 'POST' && url.pathname === '/api/classify') {
-      const { sessionId, role, parent } = await readJson(req)
+      const { sessionId, role, parent } = await readSessionJson(req)
       await setRole(sessionId, role || NO_ROLE, parent || '') // empty = the `x` key: explicitly no role
       await refreshAll()
       return send(res, 200, { ok: true })
     }
     if (req.method === 'POST' && url.pathname === '/api/rename') {
-      const { sessionId, name } = await readJson(req)
+      const { sessionId, name } = await readSessionJson(req)
       await setOverlay(sessionId, name)
       await tickAndLog()
       return send(res, 200, { ok: true })
     }
     if (req.method === 'POST' && ['/api/park', '/api/unpark', '/api/done'].includes(url.pathname)) {
-      const body = await readJson(req)
+      const body = await readSessionJson(req)
       if (url.pathname === '/api/park') await parkSession(body.sessionId, body)
       else if (url.pathname === '/api/unpark') await unparkSession(body.sessionId)
       else await setDone(body.sessionId, body.done !== false)
@@ -592,7 +600,7 @@ const server = http.createServer(async (req, res) => {
     // "I've seen it" on a Ready for review card (`ack: false` takes it back). The server decides what may be
     // acknowledged; `resultAt` is the result the client was showing, so one that finished since is never hidden.
     if (req.method === 'POST' && url.pathname === '/api/ack') {
-      const { sessionId, ack, resultAt } = await readJson(req)
+      const { sessionId, ack, resultAt } = await readSessionJson(req)
       if (ack === false) await setAcked(sessionId, null)
       else {
         const row = (await refreshed()).rows.find((r) => r.sessionId === sessionId)

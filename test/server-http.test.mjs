@@ -42,9 +42,22 @@ test('server: a change posted here shows in the tree at once, though the tree is
 })
 
 test('server: a POST whose body is JSON but not an object is a 400, not a 500', async () => {
-  for (const body of ['null', '7', '"x"']) {
+  for (const body of ['null', '7', '"x"', '[1]', '[]']) {
     const res = await fetch(`${server.base}/api/rename`, { method: 'POST', headers: { 'content-type': 'application/json', origin: server.base }, body })
     assert.equal(res.status, 400, body)
     assert.deepEqual(await res.json(), { error: 'request body must be a JSON object' })
   }
+})
+
+test('server: a POST that acts on a session needs a string sessionId, and writes nothing without one', async () => {
+  const post = (path, body) => fetch(server.base + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: server.base }, body: JSON.stringify(body) })
+  const before = await (await fetch(`${server.base}/api/tree`)).text()
+  for (const path of ['/api/open', '/api/open-link', '/api/classify', '/api/rename', '/api/park', '/api/unpark', '/api/done', '/api/ack']) {
+    for (const body of [{}, { sessionId: '' }, { sessionId: 7 }, { sessionId: ['a'] }]) {
+      const res = await post(path, body)
+      assert.equal(res.status, 400, `${path} ${JSON.stringify(body)}`)
+      assert.deepEqual(await res.json(), { error: 'sessionId is required' })
+    }
+  }
+  assert.equal(await (await fetch(`${server.base}/api/tree`)).text(), before)
 })
