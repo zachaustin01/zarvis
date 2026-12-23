@@ -1,5 +1,5 @@
 'use strict'
-import { paginate, clampPage, pageOfIndex, pageFlags, flagElsewhere, wheelFlip, wheelGesture, pageLabel, fitCount, windowAround, ctxGauge, clockText, pushSample, sparkPoints, ifaceRing, loopDelay, IFACE_C, dialDash, waitDial, hookDial, projectGauges, railGauges, reactorCounts, reactorArcs, reactorState, reactorText, TICKER_MAX, TICKER_SLIDE_MS, TICKER_LIST_MAX, fuseVars, glowState, isOverdue, canBeOverdue, attention, tabTitle, faviconState, snapshot, diffEvents, mergeTicker, evTime, evClock, evParts, evImportant, groupByDay, evKindClass, safeUrl } from '/fx.js'
+import { paginate, clampPage, pageOfIndex, pageFlags, flagElsewhere, wheelFlip, wheelGesture, pageLabel, fitCount, windowAround, ctxGauge, clockText, pushSample, sparkPoints, ifaceRing, loopDelay, IFACE_C, dialDash, waitDial, hookDial, projectGauges, railGauges, reactorCounts, reactorArcs, reactorState, reactorText, TICKER_MAX, TICKER_SLIDE_MS, TICKER_LIST_MAX, fuseVars, glowState, isOverdue, canBeOverdue, attention, tabTitle, faviconState, snapshot, diffEvents, mergeTicker, evTime, evClock, evParts, evImportant, groupByDay, evKindClass, safeUrl, safeDecode } from '/fx.js'
 import { buildCommands, search as paletteSearch, keepHighlight, stepHighlight } from '/palette.js'
 import { ZOOMS, DEFAULT_ZOOM, zoomOf, stepZoom, trackGeom, posPct, slidePct, slideClock, cullTicks, minGap, nextAfter, countdown, isSoon, axisMarks, lanesPerPage, lanePage, NOW_PCT } from '/schedule.js'
 import { RANGES as COST_RANGES, DEFAULT_RANGE, rangeOf, stepRange, usd, tok, mixSegments, dayBars, dayLabel, share, stepIndex, modelLabel, PROVIDERS as COST_PROVIDERS, DEFAULT_PROVIDER, providerOfChoice, pricingAttribution } from '/costs.js'
@@ -429,7 +429,7 @@ function linksHtml(r) {
   const all = openLk.has(r.sessionId)
   const chips = (all ? ls : ls.slice(0, LINKS_SHOWN)).map((l) => {
     if (l.url.startsWith('file:')) {
-      return `<button type="button" class="lk lkf" data-u="${esc(l.url)}" title="Open ${esc(decodeURI(l.url.slice(7)))} (Shift-click: show in Finder)"><span>${esc(l.label || l.url)}</span><b aria-hidden="true">▤</b></button>`
+      return `<button type="button" class="lk lkf" data-u="${esc(l.url)}" title="Open ${esc(safeDecode(l.url.slice(7)))} (Shift-click: show in Finder)"><span>${esc(l.label || l.url)}</span><b aria-hidden="true">▤</b></button>`
     }
     const pr = prByUrl.get(l.url.replace(/\/(?:files|commits|checks|diffs)(?:\/.*)?$/, '')) || prByUrl.get(l.url)
     return `<span class="lk-wrap"><a class="lk" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" title="${esc(l.url)}"><span>${esc(l.label || l.url)}</span><b aria-hidden="true">↗</b></a>${prPillHtml(pr)}</span>`
@@ -3013,7 +3013,7 @@ function ownerHtml(o) {
 
 function laneHtml(j, i) {
   const link = safeUrl(j.link) ? `<a class="lk" href="${esc(safeUrl(j.link))}" target="_blank" rel="noopener noreferrer" title="${esc(j.link)}"><span>${esc(new URL(j.link).host)}</span><b aria-hidden="true">↗</b></a>`
-    : safeFile(j.link) ? `<button type="button" class="lk lkf" data-u="${esc(safeFile(j.link))}" title="Open ${esc(decodeURI(j.link.slice(7)))} (Shift-click: show in Finder)"><span>${esc(decodeURI(j.link).split('/').pop() || 'file')}</span><b aria-hidden="true">▤</b></button>` : ''
+    : safeFile(j.link) ? `<button type="button" class="lk lkf" data-u="${esc(safeFile(j.link))}" title="Open ${esc(safeDecode(j.link.slice(7)))} (Shift-click: show in Finder)"><span>${esc(safeDecode(j.link).split('/').pop() || 'file')}</span><b aria-hidden="true">▤</b></button>` : ''
   return `<div class="sc-lane${j.name === schSel ? ' sel' : ''}" data-i="${i}" data-n="${esc(j.name)}" role="group" aria-label="${esc(`${j.name}, ${j.desc}`)}">` +
     `<div class="sc-lab"><div class="sc-nm"><span class="sc-n" title="${esc(j.name)}">${esc(j.name)}</span><span class="sc-src">${esc(j.source)}</span><span class="sc-cd mono"></span></div>` +
     `<div class="sc-ds"><span class="sc-dt" title="${esc(j.cron)}">${esc(j.desc)}${j.desc === j.cron || j.owner ? '' : ` <i class="mono">${esc(j.cron)}</i>`}</span>${ownerHtml(j.owner)}</div>` +

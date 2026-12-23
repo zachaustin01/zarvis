@@ -127,7 +127,7 @@ test('XSS: the ticker renders event text only through textContent / properties, 
   assert.ok(body.includes('textContent') && !/innerHTML|insertAdjacentHTML/.test(body))
 })
 
-import { evParts, evImportant, evDay, evClock, groupByDay, TICKER_SLIDE_MS } from '../public/fx.js'
+import { safeDecode, evParts, evImportant, evDay, evClock, groupByDay, TICKER_SLIDE_MS } from '../public/fx.js'
 
 test('evParts splits what happened from the dimmed detail after the first ": "', () => {
   assert.deepEqual(evParts('finished a background command: npm run build: ok'), { head: 'finished a background command', detail: 'npm run build: ok' })
@@ -431,4 +431,9 @@ test('glowState/attention/waitDial/ifaceRing: a blocked manager alone stays ambe
   assert.equal(waitDial([mgr, late], now, OD).state, 'red')
   const ring = ifaceRing({ state: 'blocked', role: 'interface', since: now - 20 * MIN }, now, OD)
   assert.deepEqual([ring.od, ring.p], [false, 0])
+})
+
+test('safeDecode: a file link with a bare % is shown as written instead of throwing', () => {
+  assert.equal(safeDecode('/tmp/a%20b.html'), '/tmp/a b.html')
+  assert.equal(safeDecode('/tmp/100%.html'), '/tmp/100%.html')
 })

@@ -142,6 +142,15 @@ export const evKindClass = (kind) => (KNOWN_KINDS.includes(kind) ? kind : 'other
 /** An http(s) URL to link to, or ''. The server already checks; the browser does too, since the text is untrusted. */
 export const safeUrl = (u) => (/^https?:\/\/[^\s]+$/i.test(String(u ?? '')) && String(u).length <= 300 ? String(u) : '')
 
+/** A URL decoded for reading; kept as written when its % escapes are not valid (a file called `100%.html`). */
+export function safeDecode(u) {
+  try {
+    return decodeURI(u)
+  } catch {
+    return String(u)
+  }
+}
+
 export const TICKER_SLIDE_MS = 1600 // when several events arrive at once, each shows this long in turn before the strip settles on the newest
 export const TICKER_LIST_MAX = 30 // entries in the opened list
 
