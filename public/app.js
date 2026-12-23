@@ -6,6 +6,19 @@ import { RANGES as COST_RANGES, DEFAULT_RANGE, rangeOf, stepRange, usd, tok, mix
 import { nextView, hideParked, hideDone, ROLE_FILTERS, toggleRole, resolveRole, HARNESS_FILTERS, toggleHarness, resolveHarness, harnessOf, chipProjects, resolveProjects, toggleProject, parseProjects, hiddenParked, ago, filterRows, hiddenBlocked, filterTreeByProject, cycleProject, projectHue } from './projects.js'
 import { LANES, splitLanes, parseLanes, lanesActive, laneSlices, followLanes, turnLane, laneElsewhere, hopLane, shownRange } from './lanes.js'
 const $ = (s) => document.querySelector(s)
+/** A remembered preference, or null when unset or storage is blocked. */
+function load(key) {
+  try {
+    return localStorage.getItem(`zarvis.${key}`)
+  } catch {
+    return null
+  }
+}
+function save(key, value) {
+  try {
+    localStorage.setItem(`zarvis.${key}`, value)
+  } catch { /* storage blocked: the choice lasts this page only */ }
+}
 const OVERDUE_MS = 5 * 60 * 1000
 /** A row whose wait fuses and turns red once overdue: it needs you and is allowed to be overdue. */
 const escalates = (r) => needsYou(r) && canBeOverdue(r)
@@ -27,28 +40,19 @@ let filter = '' // tree search; a non-empty one also shows done sessions
 let seen = new Set()
 let first = true
 let fresh = new Set()
-let projects = [] // project filter: the projects shown; [] = all projects (persisted)
-let showParked = false // Roles page: parked sessions hidden by default (the Parked view, p, lists them); persisted
-let showDone = false // Roles page: done sessions hidden by default; D shows those active in the last week; persisted
+let projects = parseProjects(load('project')) // project filter: the projects shown; [] = all projects (persisted)
+let showParked = load('showParked') === '1' // Roles page: parked sessions hidden by default (the Parked view, p, lists them); persisted
+let showDone = load('showDone') === '1' // Roles page: done sessions hidden by default; D shows those active in the last week; persisted
 let hiddenDoneN = 0 // recent done sessions the Roles page is hiding right now
 let hiddenParkedN = 0 // how many the Roles page is hiding right now
 let claims = [] // checkout claims from the server, newest write first
 let resources = [] // resource locks (npm run resource): holder and live queue per key, newest activity first
-let roleFilter = '' // queue role filter: '' | 'manager' | 'worker' (persisted)
-let harnessFilter = '' // queue harness filter: '' | 'claude' | 'antigravity' (persisted)
-let hideSubagents = false // queue sub-agent filter: hide Antigravity swarm/subagent sessions (persisted)
-let lanesOn = false // queue layout: three lanes (needs you / working / idle) instead of the single list (persisted; l toggles)
-try { projects = parseProjects(localStorage.getItem('zarvis.project')) } catch { /* storage blocked */ }
-try { showParked = localStorage.getItem('zarvis.showParked') === '1' } catch { /* storage blocked */ }
-try { showDone = localStorage.getItem('zarvis.showDone') === '1' } catch { /* storage blocked */ }
-try { roleFilter = resolveRole(localStorage.getItem('zarvis.role')) } catch { /* storage blocked */ }
-try { harnessFilter = resolveHarness(localStorage.getItem('zarvis.harness')) } catch { /* storage blocked */ }
-try { hideSubagents = localStorage.getItem('zarvis.hideSubagents') === '1' } catch { /* storage blocked */ }
-try { lanesOn = parseLanes(localStorage.getItem('zarvis.lanes')) } catch { /* storage blocked */ }
-let laneScroll = false // feature flag, off by default: each lane scrolls instead of turning pages (persisted)
-try { laneScroll = localStorage.getItem('zarvis.laneScroll') === '1' } catch { /* storage blocked */ }
-let agyKeystrokes = false
-try { agyKeystrokes = localStorage.getItem('zarvis.antigravityKeystrokes') === '1' } catch { /* storage blocked */ }
+let roleFilter = resolveRole(load('role')) // queue role filter: '' | 'manager' | 'worker' (persisted)
+let harnessFilter = resolveHarness(load('harness')) // queue harness filter: '' | 'claude' | 'antigravity' (persisted)
+let hideSubagents = load('hideSubagents') === '1' // queue sub-agent filter: hide Antigravity swarm/subagent sessions (persisted)
+let lanesOn = parseLanes(load('lanes')) // queue layout: three lanes (needs you / working / idle) instead of the single list (persisted; l toggles)
+let laneScroll = load('laneScroll') === '1' // feature flag, off by default: each lane scrolls instead of turning pages (persisted)
+let agyKeystrokes = load('antigravityKeystrokes') === '1'
 
 const ICON = { interface: '◆', manager: '▣', worker: '●', unclassified: '?' }
 const STATE_LABEL = { blocked: 'needs you', waiting_on_child: 'waiting on worker', working: 'working', idle: 'idle', unknown: 'no signal' }
@@ -89,14 +93,14 @@ function claimProject(root) {
 function visibleClaims() {
   const cur = activeProjects()
   if (!cur.length) return claims
-  const byId = new Map((rawTree ? [...flatten(rawTree), ...(rawTree.archived || [])] : []).map((n) => [n.sessionId, n.project]))
+  const byId = new Map(allNodes().map((n) => [n.sessionId, n.project]))
   return claims.filter((c) => cur.includes(byId.has(c.holder.sessionId) ? byId.get(c.holder.sessionId) : claimProject(c.root)))
 }
 /** Resource locks for the project filter: kept when the holder or anyone waiting is in a shown project. */
 function visibleResources() {
   const cur = activeProjects()
   if (!cur.length) return resources
-  const byId = new Map((rawTree ? [...flatten(rawTree), ...(rawTree.archived || [])] : []).map((n) => [n.sessionId, n.project]))
+  const byId = new Map(allNodes().map((n) => [n.sessionId, n.project]))
   // A declared resource nobody holds or waits for belongs to no project: always shown.
   return resources.filter((r) => (!r.holder && !r.queue.length) || [r.holder, ...r.queue].some((e) => e && cur.includes(byId.get(e.sessionId))))
 }
@@ -119,6 +123,8 @@ function filterTree(t, q) {
   }
 }
 const flatten = (t) => [...t.interface, ...t.managers.flatMap((m) => [m, ...m.children]), ...t.orphans, ...t.unclassified]
+/** Every session in the server's tree, done and archived ones included. */
+const allNodes = () => (rawTree ? [...flatten(rawTree), ...(rawTree.archived || [])] : [])
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 
@@ -330,8 +336,7 @@ function lifeTag(r) {
 
 /** Origin runtime chip (Claude Code vs Antigravity). */
 function runtimeTag(r) {
-  const isAgy = r.runtime === 'antigravity' || (!r.desktopSessionId && Boolean(r.transcriptPath?.includes('antigravity') || r.transcript?.includes('antigravity')))
-  if (isAgy) {
+  if (harnessOf(r) === 'antigravity') {
     return `<span class="rt rt-agy" title="Antigravity session"><svg class="rt-ico" viewBox="0 0 16 16" width="11" height="11"><path fill="currentColor" d="M8 0L9.8 6.2L16 8L9.8 9.8L8 16L6.2 9.8L0 8L6.2 6.2Z"/></svg>AGY</span>`
   }
   return `<span class="rt rt-claude" title="Claude Code session"><svg class="rt-ico" viewBox="0 0 16 16" width="11" height="11"><path fill="currentColor" d="M8 2.5a.75.75 0 0 1 .75.75v3.19l2.25-2.25a.75.75 0 1 1 1.06 1.06L9.81 7.5h3.19a.75.75 0 0 1 0 1.5H9.81l2.25 2.25a.75.75 0 1 1-1.06 1.06L8.75 10.06v3.19a.75.75 0 0 1-1.5 0v-3.19l-2.25 2.25a.75.75 0 0 1-1.06-1.06L6.19 9H3a.75.75 0 0 1 0-1.5h3.19L3.94 5.25a.75.75 0 0 1 1.06-1.06L7.25 6.44V3.25A.75.75 0 0 1 8 2.5z"/></svg>Claude</span>`
@@ -482,7 +487,7 @@ function treeStatus(r) {
 }
 
 /** Marks a row that needs you, so the pager can flag a page that holds one. */
-const nd = (r) => (r.state === 'blocked' && !r.parked ? ' data-nd="1"' : '')
+const nd = (r) => (needsYou(r) ? ' data-nd="1"' : '')
 
 /** A scheduled task's run: `↻` on the row, and below it the task's name with its earlier runs folded into this card (newest first); a click opens one. */
 function taskTag(r) {
@@ -728,8 +733,7 @@ function fuseHtml(r, now) {
 // Event ticker: a footer strip showing the newest event as plain text, and a short list of recent ones (newest first, by day)
 // that opens from the EVENTS label. Fed by diffed state transitions and by events pushed through `npm run event`. Lives outside #list.
 let tickerSnap = null
-let tickerOpen = true // the strip itself (the e key); the label and its list stay available when it is collapsed
-try { tickerOpen = localStorage.getItem('zarvis.ticker') !== '0' } catch { /* storage blocked */ }
+let tickerOpen = load('ticker') !== '0' // the strip itself (the e key); the label and its list stay available when it is collapsed
 let tickerItems = [] // newest first
 let tickerUnread = 0 // events that arrived since the list was last opened
 let listOpen = false
@@ -740,7 +744,7 @@ function paintTickerState() {
 }
 function setTicker(open) {
   tickerOpen = open
-  try { localStorage.setItem('zarvis.ticker', open ? '1' : '0') } catch { /* storage blocked */ }
+  save('ticker', open ? '1' : '0')
   paintTickerState()
 }
 /** One event as markup-free DOM: time, kind chip, session name, what happened, then the dimmed detail and a link. */
@@ -851,16 +855,15 @@ let notifNewestId = ''
 let notifPage = 0
 const notifFresh = new Set() // unread when first shown: stays highlighted until the drawer closes
 let notifSeeded = false
-let desktopAlerts = false
+let desktopAlerts = load('desktopAlerts') === '1'
 let notifMute = {}
 const browserNotifiedIds = new Set()
 const loadedAt = Date.now() // alerts raised before this page opened are in the drawer, not news
-try { desktopAlerts = localStorage.getItem('zarvis.desktopAlerts') === '1' } catch { /* storage blocked */ }
-try { notifMute = JSON.parse(localStorage.getItem('zarvis.notifMute') || '{}') || {} } catch { notifMute = {} }
+try { notifMute = JSON.parse(load('notifMute') || '{}') || {} } catch { notifMute = {} }
 
 function saveNotifPrefs() {
-  try { localStorage.setItem('zarvis.desktopAlerts', desktopAlerts ? '1' : '0') } catch { /* storage blocked */ }
-  try { localStorage.setItem('zarvis.notifMute', JSON.stringify(notifMute)) } catch { /* storage blocked */ }
+  save('desktopAlerts', desktopAlerts ? '1' : '0')
+  save('notifMute', JSON.stringify(notifMute))
 }
 
 function paintNotifBadge() {
@@ -1144,14 +1147,13 @@ function updateDials(now) {
 
 // Project rail: a ring gauge per project (blocked / working / idle / parked), click to filter. Wide windows only (CSS).
 // When they do not all fit, the projects in the filter always keep their gauge, so each one shows lit.
-let railOpen = true
-try { railOpen = localStorage.getItem('zarvis.rail') !== '0' } catch { /* storage blocked */ }
+let railOpen = load('rail') !== '0'
 document.body.classList.toggle('rail-on', railOpen)
 let railKey = ''
 function renderRail(force, cap = Infinity) {
   const rail = $('#rail')
   if (!railOpen) return
-  const nodes = rawTree ? [...flatten(rawTree), ...(rawTree.archived || [])] : []
+  const nodes = allNodes()
   const gauges = projectGauges(queue, nodes)
   const cur = activeProjects()
   const key = JSON.stringify([gauges.map((g) => [g.project, g.counts]), cur])
@@ -1228,7 +1230,7 @@ $('#rail').addEventListener('click', (e) => {
 })
 function setRail(open) {
   railOpen = open
-  try { localStorage.setItem('zarvis.rail', open ? '1' : '0') } catch { /* storage blocked */ }
+  save('rail', open ? '1' : '0')
   document.body.classList.toggle('rail-on', open)
   railKey = ''
   renderRail()
@@ -1238,7 +1240,7 @@ function setRail(open) {
 /** The header arc reactor: only touches the DOM when what it shows changes. */
 let reactorKey = ''
 function updateReactor(att) {
-  const counts = reactorCounts(queue, rawTree ? [...flatten(rawTree), ...(rawTree.archived || [])].filter((n) => n.parked && !n.done).length : null)
+  const counts = reactorCounts(queue, rawTree ? allNodes().filter((n) => n.parked && !n.done).length : null)
   const st = reactorState(counts, att)
   const text = reactorText(counts)
   const key = `${JSON.stringify(counts)}|${st.core}|${st.spin}`
@@ -1312,32 +1314,32 @@ function restoreRename(snap) {
 
 function setRoleFilter(r) {
   roleFilter = r
-  try { localStorage.setItem('zarvis.role', r) } catch { /* storage blocked */ }
+  save('role', r)
   render()
 }
 
 function setHarnessFilter(h) {
   harnessFilter = h
-  try { localStorage.setItem('zarvis.harness', h) } catch { /* storage blocked */ }
+  save('harness', h)
   render()
 }
 
 function setHideSubagents(on) {
   hideSubagents = on
-  try { localStorage.setItem('zarvis.hideSubagents', on ? '1' : '0') } catch { /* storage blocked */ }
+  save('hideSubagents', on ? '1' : '0')
   render()
 }
 
 function setShowDone(on) {
   showDone = on
-  try { localStorage.setItem('zarvis.showDone', on ? '1' : '0') } catch { /* storage blocked */ }
+  save('showDone', on ? '1' : '0')
   if (rawTree) applyTree()
   else render()
 }
 
 function setShowParked(on) {
   showParked = on
-  try { localStorage.setItem('zarvis.showParked', on ? '1' : '0') } catch { /* storage blocked */ }
+  save('showParked', on ? '1' : '0')
   if (rawTree) applyTree()
   else render()
 }
@@ -1345,7 +1347,7 @@ function setShowParked(on) {
 /** Set the project filter to these projects ([] = all). */
 function setProjects(list) {
   projects = [...list]
-  try { localStorage.setItem('zarvis.project', JSON.stringify(projects)) } catch { /* storage blocked */ }
+  save('project', JSON.stringify(projects))
   renderRail()
   if (view !== 'queue' && rawTree) applyTree()
   render()
@@ -1366,7 +1368,7 @@ function renderBar() {
   const counts = (e) => `${e.blocked ? `<b class="nd">${e.blocked}</b>` : ''}${e.working ? `<b class="rn">${e.working}</b>` : ''}`
   const all = list.reduce((a, e) => ({ blocked: a.blocked + e.blocked, working: a.working + e.working }), { blocked: 0, working: 0 })
   // Each view's own count of what the filter hides: blocked in the queue, parked in the Parked view, none in Roles.
-  const hiddenN = view === 'queue' ? hiddenBlocked(queue, cur, roleFilter, hideSubagents, harnessFilter) : view === 'parked' ? hiddenParked(rawTree ? [...flatten(rawTree), ...(rawTree.archived || [])] : [], cur) : 0
+  const hiddenN = view === 'queue' ? hiddenBlocked(queue, cur, roleFilter, hideSubagents, harnessFilter) : view === 'parked' ? hiddenParked(allNodes(), cur) : 0
   const hiddenWhat = view === 'parked' ? 'parked' : 'blocked'
   const hiddenWhere = view === 'queue' && (roleFilter || hideSubagents || harnessFilter) ? 'outside the filters' : 'in other projects'
   const hiddenSubagentsN = view === 'queue' && hideSubagents ? queue.filter((r) => r.role !== 'interface' && r.spawnedFrom && (!cur.length || cur.includes(r.project)) && (!roleFilter || r.role === roleFilter) && (!harnessFilter || harnessOf(r) === harnessFilter)).length : 0
@@ -1419,7 +1421,7 @@ function renderInner() {
   if (view === 'tree') return renderTreeInner()
   if (view === 'parked') return renderParkedInner()
   const vq = visibleQueue()
-  const badge = String(vq.filter((r) => r.state === 'blocked' && !r.parked).length || '') // what the "Needs you" section holds
+  const badge = String(vq.filter(needsYou).length || '') // what the "Needs you" section holds
   if ($('#qb').textContent !== badge) { $('#qb').textContent = badge; flicker($('#qb')) }
   const list = $('#list')
   const side = $('#side')
@@ -1665,7 +1667,7 @@ function scrollTurn(dir) {
 function toggleLaneScroll() {
   if (view !== 'queue') return toast('Lanes apply to the queue (1 / q)')
   laneScroll = !laneScroll
-  try { localStorage.setItem('zarvis.laneScroll', laneScroll ? '1' : '0') } catch { /* storage blocked */ }
+  save('laneScroll', laneScroll ? '1' : '0')
   laneAt = [0, 0, 0]
   laneAnchors = []
   followed = ''
@@ -1717,6 +1719,20 @@ function pageUrgency() {
   return pageFlags(pages, kids.map((k) => (k.classList.contains('od') ? 'red' : k.dataset?.nd ? 'amber' : '')))
 }
 
+/** The one pager line under whichever list is showing; `urgent` flags a row needing you on another page. */
+function paintPager(kind, page, pages, urgent = '') {
+  const el = $('#pager')
+  const key = `${kind}${page}/${pages}/${urgent}`
+  if (el.dataset.key === key) return
+  el.dataset.key = key
+  el.hidden = pages <= 1
+  el.className = `pager${urgent ? ` pg-${urgent}` : ''}`
+  $('#pgTxt').textContent = pageLabel(page, pages)
+  $('#pgAlert').textContent = urgent ? (urgent === 'red' ? 'overdue elsewhere' : 'needs you elsewhere') : ''
+  $('#pgPrev').classList.toggle('dim', page === 0)
+  $('#pgNext').classList.toggle('dim', page === pages - 1)
+}
+
 function renderPager() {
   if (view === 'schedule') return renderSchedPager()
   if (view === 'costs') return renderCostPager()
@@ -1738,16 +1754,7 @@ function renderPager() {
     return
   }
   const n = pageInfo.pages.length
-  const urgent = n > 1 ? flagElsewhere(pageUrgency(), page) : ''
-  const key = `${page}/${n}/${urgent}`
-  if (el.dataset.key === key) return
-  el.dataset.key = key
-  el.hidden = n <= 1
-  el.className = `pager${urgent ? ` pg-${urgent}` : ''}`
-  $('#pgTxt').textContent = pageLabel(page, n)
-  $('#pgAlert').textContent = urgent ? (urgent === 'red' ? 'overdue elsewhere' : 'needs you elsewhere') : ''
-  $('#pgPrev').classList.toggle('dim', page === 0)
-  $('#pgNext').classList.toggle('dim', page === n - 1)
+  paintPager('l', page, n, n > 1 ? flagElsewhere(pageUrgency(), page) : '')
 }
 
 /** Move to the next (1) or previous (-1) page and select its first row, so the selection stays on screen. In lanes, turn one lane. */
@@ -1869,6 +1876,35 @@ function armRuntime(what, launch) {
   })
 }
 
+/** Put text on the clipboard where the browser allows it. */
+async function copy(text) {
+  if (!text || !navigator.clipboard?.writeText) return
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch { /* not allowed: the message still says what to do */ }
+}
+
+/**
+ * Open a session in its app and say so. Antigravity cannot always be navigated to, so its title goes on the clipboard.
+ * `opening` and `failed` are the caller's own words for Claude sessions and for a refusal.
+ */
+async function openSession(row, { opening, failed }) {
+  const { ok, data } = await post('/api/open', { sessionId: row.sessionId, keystrokes: agyKeystrokes })
+  const rt = (data?.runtime || row.runtime) === 'antigravity' ? 'Antigravity' : 'Claude'
+  const dry = data?.dryRun ? ' (dry run)' : ''
+  if (!ok) return toast(data?.error || failed)
+  if (rt !== 'Antigravity') return toast(`${opening(rt)}${dry}`)
+  await copy(data?.name || row.name || row.title || row.sessionId)
+  const tip = data?.keystrokesUsed && !data?.keystrokeFailed ? `opened “${row.name || 'session'}”` : 'title copied to clipboard (press ⌘K + ⌘V)'
+  toast(`Opening in Antigravity… ${tip}${dry}`, 5000)
+}
+
+/** Ask the server to open (or, with `reveal`, show) a file a session or schedule linked. */
+async function openFile(body) {
+  const { ok, data } = await post('/api/open-link', body)
+  toast(ok ? (data.mode === 'reveal' ? 'Showing the file…' : 'Opening the file…') + (data.dryRun ? ' (dry run)' : '') : data.error || 'Could not open the file')
+}
+
 async function post(path, body) {
   const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   return { ok: res.ok, data: await res.json().catch(() => ({})) }
@@ -1884,20 +1920,7 @@ async function openSel() {
   }
   // A manager with a blocked worker: the leaf-only rule says go to the worker that is blocked.
   const target = r.blockedChildren?.[0] || r
-  const { ok, data } = await post('/api/open', { sessionId: target.sessionId, keystrokes: agyKeystrokes })
-  const rt = (data?.runtime || r.runtime) === 'antigravity' ? 'Antigravity' : 'Claude'
-  if (ok && rt === 'Antigravity') {
-    const textToCopy = data?.name || target.name || target.title || target.sessionId
-    if (textToCopy && navigator.clipboard?.writeText) {
-      try { await navigator.clipboard.writeText(textToCopy) } catch {}
-    }
-    const tip = data?.keystrokesUsed && !data?.keystrokeFailed
-      ? `opened “${target.name}”`
-      : `title copied to clipboard (press ⌘K + ⌘V)`
-    toast(`Opening in Antigravity… ${tip}${data?.dryRun ? ' (dry run)' : ''}`, 5000)
-    return
-  }
-  toast(ok ? `Opening “${target.name}” in ${rt}…${data?.dryRun ? ' (dry run)' : ''}` : data?.error || 'Open failed')
+  await openSession({ ...target, runtime: r.runtime }, { opening: (rt) => `Opening “${target.name}” in ${rt}…`, failed: 'Open failed' })
 }
 
 async function newSession(role, runtime = 'claude') {
@@ -1905,9 +1928,7 @@ async function newSession(role, runtime = 'claude') {
   // A worker started with a manager selected is attached to it; the server builds the tag.
   const parent = role === 'worker' && r?.role === 'manager' ? r.sessionId : ''
   const { ok, data } = await post('/api/new', { sessionId: r?.sessionId, role, parent, runtime, keystrokes: agyKeystrokes })
-  if (data?.prompt && navigator.clipboard?.writeText) {
-    try { await navigator.clipboard.writeText(data.prompt) } catch {}
-  }
+  await copy(data?.prompt)
   const where = data?.folder ? ` in ${data.folder.split(/[\\/]/).pop()}` : ''
   const rtLabel = runtime === 'antigravity' ? 'Antigravity' : 'Claude Code'
   let msg = `Opening a new ${rtLabel} session${where}…${data?.dryRun ? ' (dry run)' : ''}`
@@ -1927,9 +1948,7 @@ const hasReviewTarget = (r) => Boolean(r && r.role === 'worker' && (r.branch || 
 
 async function launchHandoff(mode, sessionId, runtime = 'claude', cueName = '') {
   const { ok, data } = await post('/api/handoff', { mode, sessionId, runtime, cueName, keystrokes: agyKeystrokes })
-  if (data?.prompt && navigator.clipboard?.writeText) {
-    try { await navigator.clipboard.writeText(data.prompt) } catch {}
-  }
+  await copy(data?.prompt)
   const where = data?.folder ? ` in ${data.folder.split(/[\\/]/).pop()}` : ''
   const rtLabel = runtime === 'antigravity' ? 'Antigravity' : 'Claude Code'
   const actionLabel = mode === 'review' ? 'review' : mode === 'cue' ? `cue “${cueName}”` : 'handoff'
@@ -2225,7 +2244,7 @@ function toggleSubagentsHidden() {
 /** `l` (or the lanes chip / `queue-lanes`): the queue as three lanes or as the single list; remembered. */
 function setLanes(on) {
   lanesOn = on
-  try { localStorage.setItem('zarvis.lanes', on ? '1' : '0') } catch { /* storage blocked */ }
+  save('lanes', on ? '1' : '0')
   laneAt = [0, 0, 0] // the new layout opens at the top, then follows the selection
   laneAnchors = []
   render()
@@ -2416,7 +2435,7 @@ const RUN = {
 
 function toggleAgyKeystrokes() {
   agyKeystrokes = !agyKeystrokes
-  try { localStorage.setItem('zarvis.antigravityKeystrokes', agyKeystrokes ? '1' : '0') } catch { /* storage blocked */ }
+  save('antigravityKeystrokes', agyKeystrokes ? '1' : '0')
   toast(
     agyKeystrokes
       ? 'Antigravity auto-search keystrokes enabled (opt-in macOS automation)'
@@ -2428,7 +2447,7 @@ function toggleAgyKeystrokes() {
 function paletteSessions() {
   const seenIds = new Set()
   const out = []
-  for (const r of [...queue, ...(rawTree ? [...flatten(rawTree), ...(rawTree.archived || [])] : [])]) {
+  for (const r of [...queue, ...allNodes()]) {
     if (r.done || seenIds.has(r.sessionId)) continue
     seenIds.add(r.sessionId)
     out.push(r)
@@ -2746,7 +2765,7 @@ for (const el of [$('#list'), $('#side')]) {
     if (e.target.closest('.lk')) {
       // A web link chip opens its own tab; a file chip asks the server to open the file. Neither is a click on the row.
       const f = e.target.closest('.lkf')
-      if (f) post('/api/open-link', { sessionId: q.dataset.id, url: f.dataset.u, reveal: e.shiftKey }).then(({ ok, data }) => toast(ok ? (data.mode === 'reveal' ? 'Showing the file…' : 'Opening the file…') + (data.dryRun ? ' (dry run)' : '') : data.error || 'Could not open the file'))
+      if (f) openFile({ sessionId: q.dataset.id, url: f.dataset.u, reveal: e.shiftKey })
       return
     }
     sel = q.dataset.id
@@ -2945,8 +2964,7 @@ function clockLabel(t) {
   const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
   return d.toDateString() === new Date().toDateString() ? hm : `${d.toLocaleDateString([], { weekday: 'short' })} ${hm}`
 }
-let zoom = DEFAULT_ZOOM
-try { zoom = zoomOf(localStorage.getItem('zarvis.schedZoom')).id } catch { /* storage blocked */ }
+let zoom = zoomOf(load('schedZoom')).id
 let sch = null // { jobs, now0, skew, span }: the last fetch
 let schBuilt = null // { sig, now0, span, trackMs, lanes: [{ job, el, cd, far, tks: [{ t, el }], nx }] }
 let schPage = 0
@@ -2992,7 +3010,7 @@ function zoomSched(dir) {
   const to = stepZoom(zoom, dir)
   if (to === zoom) return toast(dir > 0 ? 'Widest window: 7d' : 'Narrowest window: 3h')
   zoom = to
-  try { localStorage.setItem('zarvis.schedZoom', to) } catch { /* storage blocked */ }
+  save('schedZoom', to)
   schPage = 0
   loadSchedule(true)
 }
@@ -3000,7 +3018,7 @@ $('#scZoom').addEventListener('click', (e) => {
   const b = e.target.closest('[data-z]')
   if (!b || b.dataset.z === zoom) return
   zoom = zoomOf(b.dataset.z).id
-  try { localStorage.setItem('zarvis.schedZoom', zoom) } catch { /* storage blocked */ }
+  save('schedZoom', zoom)
   schPage = 0
   loadSchedule(true)
 })
@@ -3101,17 +3119,7 @@ function tickSchedule(realNow, force) {
 }
 
 function renderSchedPager() {
-  const el = $('#pager')
-  const { page, pages } = schPaged
-  const key = `s${page}/${pages}`
-  if (el.dataset.key === key) return
-  el.dataset.key = key
-  el.hidden = pages <= 1
-  el.className = 'pager'
-  $('#pgTxt').textContent = pageLabel(page, pages)
-  $('#pgAlert').textContent = ''
-  $('#pgPrev').classList.toggle('dim', page === 0)
-  $('#pgNext').classList.toggle('dim', page === pages - 1)
+  paintPager('s', schPaged.page, schPaged.pages)
 }
 
 function flipSched(dir) {
@@ -3157,16 +3165,14 @@ $('#scLanes').addEventListener('click', (e) => {
   const f = e.target.closest('.lkf')
   const lane = e.target.closest('.sc-lane')
   if (!f || !lane) return
-  post('/api/open-link', { schedule: lane.dataset.n, url: f.dataset.u, reveal: e.shiftKey }).then(({ ok, data }) => toast(ok ? (data.mode === 'reveal' ? 'Showing the file…' : 'Opening the file…') + (data.dryRun ? ' (dry run)' : '') : data.error || 'Could not open the file'))
+  openFile({ schedule: lane.dataset.n, url: f.dataset.u, reveal: e.shiftKey })
 })
 
 // ---- Costs: tokens and API-equivalent cost per project (npm run costs shows the same numbers). The server sums the
 // transcripts on demand (never in the live push); the view refetches every 15s, every 1.5s while the first scan of a big
 // history is still running. Every dollar is an estimate at API list prices, not a bill. ----
-let costRange = DEFAULT_RANGE
-try { costRange = rangeOf(localStorage.getItem('zarvis.costRange')).id } catch { /* storage blocked */ }
-let costProvider = DEFAULT_PROVIDER
-try { costProvider = providerOfChoice(localStorage.getItem('zarvis.costProvider')).id } catch { /* storage blocked */ }
+let costRange = rangeOf(load('costRange')).id
+let costProvider = providerOfChoice(load('costProvider')).id
 let mgrCostSig = ''
 async function loadMgrCosts() {
   if (document.hidden) return
@@ -3187,7 +3193,8 @@ setInterval(loadMgrCosts, 30000)
 function openManagerCost(id) {
   costGroup = 'manager'
   costRange = '7d'
-  try { localStorage.setItem('zarvis.costGroup', 'manager'); localStorage.setItem('zarvis.costRange', '7d') } catch { /* storage blocked */ }
+  save('costGroup', 'manager')
+  save('costRange', '7d')
   csDrill = id
   csSel = 0
   csPage = 0
@@ -3195,8 +3202,7 @@ function openManagerCost(id) {
   setView('costs')
 }
 let costs = null // the last /api/costs answer
-let costGroup = 'manager' // 'project' | 'manager': what the rows are (a manager row = the manager plus every worker attached to it, parked ones included)
-try { costGroup = localStorage.getItem('zarvis.costGroup') === 'project' ? 'project' : 'manager' } catch { /* storage blocked */ }
+let costGroup = load('costGroup') === 'project' ? 'project' : 'manager' // 'project' | 'manager': what the rows are (a manager row = the manager plus every worker attached to it, parked ones included)
 let csDrill = '' // the project whose sessions are listed ('' = the project list)
 let csSel = 0 // selected row index in the current list
 let csPage = 0
@@ -3230,7 +3236,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) load
 function setCostRange(r, dir = 0) {
   if (r === costRange && view === 'costs') return toast(dir > 0 ? 'Longest range: all time' : dir < 0 ? 'Shortest range: today' : `Already showing ${rangeOf(r).label}`)
   costRange = r
-  try { localStorage.setItem('zarvis.costRange', r) } catch { /* storage blocked */ }
+  save('costRange', r)
   csSel = 0
   csPage = 0
   csSig = ''
@@ -3245,7 +3251,7 @@ $('#csRange').addEventListener('click', (e) => {
 function setCostProvider(p) {
   if (p === costProvider && view === 'costs') return
   costProvider = p
-  try { localStorage.setItem('zarvis.costProvider', p) } catch { /* storage blocked */ }
+  save('costProvider', p)
   csSel = 0
   csPage = 0
   csSig = ''
@@ -3268,7 +3274,7 @@ const csItems = () => {
 function setCostGroup(g) {
   if (g === costGroup) return view === 'costs' ? undefined : setView('costs')
   costGroup = g
-  try { localStorage.setItem('zarvis.costGroup', g) } catch { /* storage blocked */ }
+  save('costGroup', g)
   csDrill = ''
   csSel = 0
   csPage = 0
@@ -3385,17 +3391,7 @@ function paginateCosts() {
 }
 
 function renderCostPager() {
-  const el = $('#pager')
-  const { page, pages } = csPaged
-  const key = `c${page}/${pages}`
-  if (el.dataset.key === key) return
-  el.dataset.key = key
-  el.hidden = pages <= 1
-  el.className = 'pager'
-  $('#pgTxt').textContent = pageLabel(page, pages)
-  $('#pgAlert').textContent = ''
-  $('#pgPrev').classList.toggle('dim', page === 0)
-  $('#pgNext').classList.toggle('dim', page === pages - 1)
+  paintPager('c', csPaged.page, csPaged.pages)
 }
 
 function flipCosts(dir) {
@@ -3421,21 +3417,7 @@ function enterCost() {
     csPage = 0
     return renderCosts(true)
   }
-  post('/api/open', { sessionId: x.sessionId, keystrokes: agyKeystrokes }).then(async ({ ok, data }) => {
-    if (!ok) return toast(data?.error || 'That session is not listed (done, archived or gone)')
-    const rt = (data?.runtime || x.runtime) === 'antigravity' ? 'Antigravity' : 'Claude'
-    if (rt === 'Antigravity') {
-      const textToCopy = data?.name || x.name || x.title || x.sessionId
-      if (textToCopy && navigator.clipboard?.writeText) {
-        try { await navigator.clipboard.writeText(textToCopy) } catch {}
-      }
-      const tip = data?.keystrokesUsed && !data?.keystrokeFailed
-        ? `opened “${x.name || 'session'}”`
-        : `title copied to clipboard (press ⌘K + ⌘V)`
-      return toast(`Opening in Antigravity… ${tip}${data?.dryRun ? ' (dry run)' : ''}`, 5000)
-    }
-    toast(`Opening in ${rt}…${data?.dryRun ? ' (dry run)' : ''}`)
-  })
+  openSession(x, { opening: (rt) => `Opening in ${rt}…`, failed: 'That session is not listed (done, archived or gone)' })
 }
 function leaveCost() {
   if (!csDrill) return setView('queue')
