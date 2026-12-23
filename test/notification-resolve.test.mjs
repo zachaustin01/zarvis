@@ -92,3 +92,9 @@ test('server: an unblocked permission alert is marked read; aged-out and ended-q
     await Promise.all([home, desktop].map((d) => fsp.rm(d, { recursive: true, force: true })))
   }
 })
+
+test('a mouse click leaves no focus on the bell or drawer buttons, so Enter goes back to the list', async () => {
+  const app = await fsp.readFile(new URL('../public/app.js', import.meta.url), 'utf8')
+  const line = /document\.addEventListener\('click', \(e\) => \{ if \(e\.detail\) e\.target\.closest\?\.\('#notifDrawer button, #notifBtn'\)\?\.blur\(\) \}, true\)/
+  assert.match(app, line) // detail 0 is a keyboard press: that one keeps its focus
+})

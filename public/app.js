@@ -1043,6 +1043,10 @@ function handleSseNotifications(d) {
 }
 
 $('#notifBtn')?.addEventListener('click', (e) => { e.stopPropagation(); setNotifDrawer(!notifOpen) })
+// A mouse click leaves the button focused, and a focused button takes Enter (see the key handler) long after the
+// pointer has moved on. Drop that focus; a keyboard press (detail 0) keeps it. Capture: some buttons stop propagation.
+// (:focus-visible cannot tell them apart: it starts matching as soon as any key is pressed.)
+document.addEventListener('click', (e) => { if (e.detail) e.target.closest?.('#notifDrawer button, #notifBtn')?.blur() }, true)
 $('#notifNewer')?.addEventListener('click', () => { notifPage--; renderNotifDrawer() })
 $('#notifOlder')?.addEventListener('click', () => { notifPage++; renderNotifDrawer() })
 // What arrived while the tab was hidden has not been seen yet.
