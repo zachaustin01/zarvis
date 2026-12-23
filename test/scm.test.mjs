@@ -464,3 +464,27 @@ test('a failed checks or reviews request keeps the last known answer, so ci_fail
     await fsp.rm(w.home, { recursive: true, force: true })
   }
 })
+
+test('a merged pull request is not polled again; a closed one only once an hour, in case it is reopened', async () => {
+  const answers = { pr: { ...openPr, state: 'closed' }, checks: { check_runs: [] }, reviews: [] }
+  const w = await watch(answers)
+  try {
+    assert.equal((await w.poll()).status, 'closed')
+    const asked = w.gh.calls.length
+    await w.poll()
+    assert.equal(w.gh.calls.length, asked)
+
+    answers.pr = openPr
+    w.clock.now += 61 * 60_000
+    assert.equal((await w.poll()).state, 'open', 'reopened')
+
+    answers.pr = { ...openPr, state: 'closed', merged: true }
+    assert.equal((await w.poll()).status, 'merged')
+    const after = w.gh.calls.length
+    w.clock.now += 24 * 3600_000
+    await w.poll()
+    assert.equal(w.gh.calls.length, after)
+  } finally {
+    await fsp.rm(w.home, { recursive: true, force: true })
+  }
+})
