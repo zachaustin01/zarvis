@@ -493,16 +493,18 @@ function earlierRunsHtml(r) {
   return `<div class="lks"><span class="ap">↻ scheduled task ${esc(r.task)}${count}</span>${chips.join('')}${more}</div>`
 }
 
+/** A row's name, or the rename box while it is being renamed. */
+const nameHtml = (r) =>
+  renaming === r.sessionId
+    ? `<input id="renIn" value="${esc(r.name)}" maxlength="120">`
+    : `<span class="nm">${esc(r.name)}</span>` + (r.overlay ? `<span class="ap">app: ${esc(r.title)}</span>` : '')
+
 function treeRow(r, depth) {
-  const name =
-    renaming === r.sessionId
-      ? `<input id="renIn" value="${esc(r.name)}" maxlength="120">`
-      : `<span class="nm">${esc(r.name)}</span>` + (r.overlay ? `<span class="ap">app: ${esc(r.title)}</span>` : '')
   const hint = r.suggested ? ` <span class="ap">suggested ${esc(r.suggested)} · c to confirm</span>` : ''
   const roll = r.blockedChildren?.length ? ` <span class="ap">${r.blockedChildren.length} blocked</span>` : ''
   return (
     `<div class="q tr s-${r.state}${r.parked ? ' pkd' : ''}${r.done ? ' dn' : ''}${r.sessionId === sel ? ' sel' : ''}"${nd(r)} style="margin-left:${depth * 22}px" data-id="${esc(r.sessionId)}">` +
-    `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span>${lifeTag(r)}${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${name}${taskTag(r)}${warn(r)}${hint}${roll}${repTag(r)}${ackTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}` +
+    `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span>${lifeTag(r)}${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${nameHtml(r)}${taskTag(r)}${warn(r)}${hint}${roll}${repTag(r)}${ackTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}` +
     `<span class="wt">${esc(treeStatus(r))}</span></div>${linksHtml(r)}${earlierRunsHtml(r)}${bgList(r)}<span class="go">ENTER ↵ OPEN</span>${r.report?.done ? `<div class="rps">${esc(r.report.done)}</div>` : ''}${repList(r)}${handoffBtnHtml(r)}</div>`
   )
 }
@@ -539,6 +541,7 @@ function renderParkedInner() {
   renderBar()
   $('#side').innerHTML = ''
   document.querySelector('.wrap').classList.remove('has-side')
+  const renameSnap = snapRename()
   $('#list').innerHTML =
     parkedList
       .map((r) => {
@@ -547,7 +550,7 @@ function renderParkedInner() {
         const by = p.parkedBy ? `by ${esc(p.parkedByName || p.parkedBy)}` : 'by hand'
         return (
           `<div class="q tr pkv${r.archived ? ' arch' : ''}${r.sessionId === sel ? ' sel' : ''}" data-id="${esc(r.sessionId)}">` +
-          `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span><span class="pd">○</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span><span class="nm">${esc(r.name)}</span>` +
+          `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span><span class="pd">○</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${nameHtml(r)}` +
           `<span class="wt">${r.archived ? '<span class="ap">archived</span> ' : ''}parked ${esc(when(p.parkedAt))}</span></div>` +
           `<div class="prompt">${esc(p.reason)} · ${by}${wake}</div>` +
           (p.handoffNote ? `<div class="note">${esc(p.handoffNote)}</div>` : '') +
@@ -557,6 +560,7 @@ function renderParkedInner() {
       })
       .join('') || `<div class="empty">${activeProjects().length ? `Nothing parked in ${projectsWord()}.` : 'Nothing parked.'}</div>`
   if (!parkedList.some((r) => r.sessionId === sel) && parkedList.length) sel = parkedList[0].sessionId
+  restoreRename(renameSnap)
 }
 
 /** Re-filter the server's tree for the current search and draw whichever tree-backed view is open. */
@@ -578,6 +582,8 @@ function applyTree() {
 }
 
 function setView(v) {
+  renaming = null
+  $('#renIn')?.remove() // a hidden view's box would be read as the next rename's
   view = v
   page = 0 // a different list: start at its first page, then follow the selection
   anchorId = ''
@@ -680,16 +686,12 @@ function rowHtml(r, now) {
   const working = r.state === 'working'
   const idle = r.state === 'idle'
   const od = isOverdue(r, now, OVERDUE_MS)
-  const name =
-    renaming === r.sessionId
-      ? `<input id="renIn" value="${esc(r.name)}" maxlength="120">`
-      : `<span class="nm">${esc(r.name)}</span>` + (r.overlay ? `<span class="ap">app: ${esc(r.title)}</span>` : '')
   // The section heading already says Working / Idle: drop that line unless it says more (report, background tasks, no app link).
   const quiet = r.link && !r.parked && !r.report?.done && !r.reviewSummary && !hasReadyPr(r) && ((working && !r.workingVia) || (idle && !r.tasks?.count))
   const cmd = r.command || r.tool ? `<div class="cmd mono"><span class="tool">${esc(r.kind === 'question' ? 'asks' : r.tool)}</span>${esc(r.command)}</div>` : ''
   return (
     `<div class="q${r.parked ? ' pkd' : ''}${r.state === 'unknown' ? ' ns' : ''}${working || r.state === 'waiting_on_child' ? ' wk' : ''}${idle ? ' wk id' : ''}${quiet ? ' quiet' : ''}${od ? ' od' : ''}${r.sessionId === sel ? ' sel' : ''}${fresh.has(r.sessionId) ? ' arrive' : ''}" data-id="${esc(r.sessionId)}"${nd(r)}${canBeOverdue(r) ? '' : ' data-nood="1"'}>` +
-    `<div class="r1"><span class="ri" title="${esc(r.role || '')}">${ICON[r.role] || ''}</span><span class="role ${esc(r.role || '')}">${esc(r.role || '')}</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${lifeTag(r)}${mgrTag(r)}${name}${warn(r)}${repTag(r)}${ackTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}<span class="wt num" data-since="${r.since}" title="${esc(`${STATE_LABEL[r.state] || r.state} since ${new Date(r.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`)}">${fmt(now - r.since)}</span></div>` +
+    `<div class="r1"><span class="ri" title="${esc(r.role || '')}">${ICON[r.role] || ''}</span><span class="role ${esc(r.role || '')}">${esc(r.role || '')}</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${lifeTag(r)}${mgrTag(r)}${nameHtml(r)}${warn(r)}${repTag(r)}${ackTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}<span class="wt num" data-since="${r.since}" title="${esc(`${STATE_LABEL[r.state] || r.state} since ${new Date(r.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`)}">${fmt(now - r.since)}</span></div>` +
     `<div class="prompt">${r.state === 'waiting_on_child' ? esc(r.prompt) + ' · Enter jumps to it' : working ? workingText(r) : idle ? (r.reviewSummary ? esc(r.reviewSummary) + (r.tasks?.count ? ` · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : '') : r.tasks?.count ? `Idle · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : hasReadyPr(r) ? (r.acknowledged ? 'PR ready to merge' : 'PR ready to merge — waiting for your review') : 'Idle — waiting for your next prompt') : esc(r.prompt)}${r.link ? '' : ' <span class="ap">(terminal session: cannot open from here)</span>'}</div>` +
     cmd +
     linksHtml(r) +
@@ -2016,8 +2018,9 @@ $('#flt').addEventListener('keydown', (e) => {
 
 async function commitRename() {
   const id = renaming
-  const val = $('#renIn')?.value ?? ''
+  const val = $('#renIn')?.value
   renaming = null
+  if (val === undefined) return // no box on screen: an empty name would erase the custom one
   const r = items().find((x) => x.sessionId === id)
   // Typing the app's own title back is the same as clearing the overlay.
   await post('/api/rename', { sessionId: id, name: r && val.trim() === r.title ? '' : val })
@@ -3483,8 +3486,9 @@ function startCostRename() {
 async function commitCostRename() {
   const id = renaming
   const x = csItems().find((s) => s.sessionId === id)
-  const val = $('#renIn')?.value ?? ''
+  const val = $('#renIn')?.value
   renaming = null
+  if (val === undefined) return renderCosts(true)
   const { ok, data } = await post('/api/rename', { sessionId: id, name: val })
   toast(ok ? (val.trim() ? `Renamed to “${val.trim()}”` : 'Name restored to the app title') : data.error || `Could not rename “${x?.name || 'session'}”`)
   loadTree()

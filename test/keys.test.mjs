@@ -62,8 +62,8 @@ test('h cycles the queue harness filter (All / Claude / Antigravity), 1-5 switch
 
 test('both list renders keep a half-typed rename across live redraws', async () => {
   const app = await read('public/app.js')
-  assert.equal((app.match(/const renameSnap = snapRename\(\)/g) || []).length, 2) // queue and role tree
-  assert.equal((app.match(/restoreRename\(renameSnap\)/g) || []).length, 2)
+  assert.equal((app.match(/const renameSnap = snapRename\(\)/g) || []).length, 3) // queue, role tree and Parked
+  assert.equal((app.match(/restoreRename\(renameSnap\)/g) || []).length, 3)
   assert.doesNotMatch(app, /inp\.select\(\)/) // the old unconditional select() that swallowed typing
 })
 

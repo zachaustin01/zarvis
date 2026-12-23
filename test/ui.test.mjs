@@ -4,7 +4,8 @@ import { boot } from './helpers/dom.mjs'
 
 const session = (sessionId, over = {}) => ({ sessionId, name: sessionId, title: sessionId, project: 'p', branch: 'b', role: 'worker', state: 'working', since: Date.now(), link: 'x', ...over })
 
-const app = await boot()
+const tree = { interface: [], managers: [], orphans: [], unclassified: [], archived: [] }
+const app = await boot({ routes: { '/api/tree': tree } })
 
 test('keys that act on the selected session do nothing in Schedule and Costs, which show no session', async () => {
   await app.push({ queue: [session('one')] })
@@ -18,4 +19,25 @@ test('keys that act on the selected session do nothing in Schedule and Costs, wh
   await app.key('q')
   await app.key('d')
   assert.deepEqual(app.posts().at(-1).body, { sessionId: 'one', done: true })
+})
+
+const parked = session('pk', { name: 'custom name', role: 'manager', state: 'idle', children: [], parked: { reason: 'later', parkedAt: 1 } })
+tree.managers = [parked]
+tree.orphans = [session('rolesonly', { role: 'worker' })] // in the tree but not the queue
+const renames = () => app.posts().filter((c) => c.path === '/api/rename')
+
+test('r in Parked draws the rename box, and Enter saves what is in it', async () => {
+  await app.key('p')
+  await app.key('r')
+  assert.match(app.html('#list'), /<input id="renIn" value="custom name"/)
+  await app.key('Enter')
+  assert.deepEqual(renames().at(-1).body, { sessionId: 'pk', name: 'custom name' })
+})
+
+test('switching views mid-rename cancels it: Enter later posts no empty name', async () => {
+  const before = renames().length
+  await app.key('r')
+  await app.click('#list', { '.q': { dataset: { id: 'pk' } }, '.lkc': { dataset: { n: 'job' } } }) // a card's clock chip leaves for Schedule
+  await app.key('Enter')
+  assert.equal(renames().length, before)
 })

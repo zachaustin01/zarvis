@@ -180,6 +180,11 @@ export async function boot({ routes = {}, storage = {} } = {}) {
       }
       await settle()
     },
+    /** Click inside `selector`: `hits` maps a CSS selector to what `closest` finds for it from the clicked node. */
+    async click(selector, hits, mods = {}) {
+      el(selector).fire('click', { target: { tagName: 'SPAN', closest: (s) => hits[s] ?? null }, detail: 1, ...mods })
+      await settle()
+    },
     /** Run the pending timers that wait `ms` (a toast fading, say). */
     async elapse(ms) {
       for (const [id, t] of [...timers]) {
