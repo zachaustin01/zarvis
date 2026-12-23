@@ -196,6 +196,12 @@ export function updateTelemetry(now) {
 }
 
 export const live = (ok) => { document.querySelector('#conn .live').classList.toggle('off', !ok) }
+/** Why the server's scan is failing, or nothing: what is on screen is then old. */
+export function setScanError(message) {
+  const el = $('#scanBanner')
+  el.hidden = !message
+  el.textContent = message ? `Not updating: ${message}` : ''
+}
 const HOOK_LABEL = { live: 'events live', stale: 'stale', absent: 'absent' }
 export function setHook(h) {
   const el = $('#hookst')

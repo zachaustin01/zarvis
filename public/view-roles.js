@@ -150,7 +150,9 @@ export function reconcileProject() {
 export async function loadTree() {
   if (S.renaming) return
   try {
-    S.rawTree = await (await fetch('/api/tree')).json()
+    const res = await fetch('/api/tree')
+    if (!res.ok) return // the stream says why (the scan banner); keep the last tree
+    S.rawTree = await res.json()
     reconcileProject()
     updateAmbient() // the reactor's parked count comes from the tree
     if (S.view === 'queue' || S.view === 'schedule' || S.view === 'costs') hooks.bar()

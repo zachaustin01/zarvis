@@ -538,6 +538,10 @@ body.tab-hidden .pager #pgTxt{animation-play-state:paused!important}
 .upd-banner button{font:inherit;cursor:pointer;color:var(--void);background:var(--cy);border:0;padding:3px 12px}
 .upd-banner #updX{background:none;color:var(--t2);padding:0 4px;font-size:16px}
 .upd-box{width:min(420px,92vw)}
+/* The server's scan is failing: under the update banner, so both can show */
+.scan-banner{position:fixed;top:54px;left:50%;transform:translateX(-50%);z-index:35;width:max-content;max-width:min(760px,92vw);padding:7px 14px;
+ background:#1a0a10f2;border:1px solid var(--rd);color:var(--t1);font-size:13px;overflow-wrap:anywhere}
+.scan-banner[hidden]{display:none}
 .upd-msg{font-size:14px;color:var(--t1);margin:4px 0 6px}
 .upd-meta{color:var(--t3);margin-bottom:12px}
 .upd-btns{display:flex;gap:10px;margin-bottom:10px}

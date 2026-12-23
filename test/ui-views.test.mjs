@@ -447,3 +447,11 @@ test('the second key of c never classifies a session the selection moved to', as
   await app.key('m')
   assert.deepEqual(last('/api/classify'), { sessionId: 'second', role: 'manager' })
 })
+
+test('a failing server scan is shown in a banner until a push without it', async () => {
+  await app.push({ scanError: "EACCES: permission denied, scandir '/x'" })
+  assert.equal(app.el('#scanBanner').hidden, false)
+  assert.equal(app.el('#scanBanner').textContent, "Not updating: EACCES: permission denied, scandir '/x'")
+  await app.push({})
+  assert.equal(app.el('#scanBanner').hidden, true)
+})

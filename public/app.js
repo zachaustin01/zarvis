@@ -1,6 +1,6 @@
 // Boot: the live stream, the clock, and clicks on the lists.
 import { startHandoff, ackSel, openSel } from './actions.js'
-import { renderRail, updateAmbient, updateTelemetry, live, setHook } from './ambient.js'
+import { renderRail, updateAmbient, updateTelemetry, live, setHook, setScanError } from './ambient.js'
 import { openLk, openRep, openBg, fmt } from './cards.js'
 import { $, post, toast, openFile } from './dom.js'
 import { notifOpen, renderNotifDrawer, handleSseNotifications } from './notifications.js'
@@ -106,6 +106,7 @@ es.onmessage = (m) => {
   live(true)
   noteVersion(d.version)
   setHook(d.hook)
+  setScanError(d.scanError)
   S.claims = Array.isArray(d.claims) ? d.claims : []
   S.resources = Array.isArray(d.resources) ? d.resources : []
   pushPushed(d.events)

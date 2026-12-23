@@ -223,6 +223,7 @@ const ROSTER_FILE = path.join(ZARVIS_HOME, 'roster.md')
 const ROSTER_CMD = `node "${path.join(path.dirname(fileURLToPath(import.meta.url)), 'scripts', 'roster.mjs')}"`
 let lastRoster = ''
 const writeRoster = coalesce(async () => {
+  if (scanError) return // the file keeps the last good roster; the failure is logged once, by the scan
   const w = await latest()
   const text = renderRoster(await treeOf(w), w.claims, Date.now(), w.resources)
   if (text === lastRoster) return
@@ -269,6 +270,7 @@ let lastClaims = []
 let lastResources = []
 let lastEvents = []
 let lastVersion = ''
+let scanError = ''
 let lastUnreadNotifications = 0
 let missedBlocks = new Map() // blocked alerts that looked over in the last scan (lib/notification-resolve.mjs)
 let lastNewestNotificationId = ''
@@ -282,8 +284,9 @@ const payload = () => ({
   version: lastVersion,
   unreadNotifications: lastUnreadNotifications,
   newestNotificationId: lastNewestNotificationId,
+  ...(scanError ? { scanError } : {}),
 })
-const currentSig = () => JSON.stringify([lastQueue.map(({ waitMs, ...r }) => r), lastHook, lastClaims, lastResources, lastEvents, lastVersion, lastUnreadNotifications, lastNewestNotificationId])
+const currentSig = () => JSON.stringify([lastQueue.map(({ waitMs, ...r }) => r), lastHook, lastClaims, lastResources, lastEvents, lastVersion, lastUnreadNotifications, lastNewestNotificationId, scanError])
 function syncNotificationMeta(list) {
   lastUnreadNotifications = unreadCount(list)
   lastNewestNotificationId = list[0]?.id || ''
@@ -293,6 +296,16 @@ function pushIfChanged() {
   if (sig === lastSig) return
   lastSig = sig
   for (const c of clients) c.write(`data: ${JSON.stringify(payload())}\n\n`)
+}
+/**
+ * While a scan fails, what the page shows is the last one that worked (nothing at all at startup), so the reason goes
+ * out with it. Logged when it changes, not every second.
+ */
+function setScanError(message) {
+  if (message === scanError) return
+  console.error(message ? `scan failed: ${message}` : 'scan recovered')
+  scanError = message
+  pushIfChanged()
 }
 /** A parked session that got a new prompt is working again: unpark it, with a ticker line saying why. */
 async function unparkResumed(snap) {
@@ -305,8 +318,13 @@ async function unparkResumed(snap) {
   }
 }
 
-const tick = coalesce(scan)
-const tickAndLog = () => tick().catch((e) => console.error('scan failed:', e.message))
+const tick = coalesce(() =>
+  scan().catch((e) => {
+    setScanError(e.message)
+    throw e
+  }),
+)
+const tickAndLog = () => tick().catch(() => {}) // setScanError has said why
 
 async function scan() {
   const scanStart = Date.now() // before the markers are read: a marker written after this shows up next scan as new
@@ -354,6 +372,7 @@ async function scan() {
   lastResources = resources
   lastEvents = events
   syncNotificationMeta(notifs)
+  setScanError('')
   pushIfChanged()
 }
 
@@ -542,7 +561,10 @@ const server = http.createServer(async (req, res) => {
       }))
       return send(res, 200, out)
     }
-    if (req.method === 'GET' && url.pathname === '/api/tree') return send(res, 200, await treeOf(await latest()))
+    if (req.method === 'GET' && url.pathname === '/api/tree') {
+      const tree = await treeOf(await latest())
+      return send(res, 200, scanError ? { ...tree, scanError } : tree)
+    }
     if (req.method === 'POST' && url.pathname === '/api/classify') {
       const { sessionId, role, parent } = await readJson(req)
       await setRole(sessionId, role || NO_ROLE, parent || '') // empty = the `x` key: explicitly no role
