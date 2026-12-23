@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { startServer } from './helpers/server.mjs'
 import { resolvedBlockedIds, confirmMisses } from '../lib/notification-resolve.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const note = (id, sessionId, at, over = {}) => ({ id, sessionId, kind: 'blocked', read: false, at: 100, title: 's: Needs permission', dedupeKey: `blocked:${sessionId}:${at}`, ...over })
 const question = (id, sessionId, at) => note(id, sessionId, at, { question: true, title: 's: Needs an answer' })
@@ -51,7 +51,7 @@ test('the drawer has its pager controls', async () => {
 })
 
 test('server: an unblocked permission alert is marked read; aged-out and ended-question alerts stay unread', async () => {
-  const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-resolve-'))
+  const tmp = () => tmpDir('zarvis-resolve-')
   const [home, desktop] = await Promise.all([tmp(), tmp()])
   const [answered, aged, asked] = ['a', 'b', 'c'].map((c) => `${c.repeat(8)}-1111-4111-8111-00000000000a`)
   const org = path.join(desktop, 'acct', 'org')
@@ -79,6 +79,5 @@ test('server: an unblocked permission alert is marked read; aged-out and ended-q
     assert.equal((await get('/api/notifications')).notifications.length, 3, 'all kept in the list')
   } finally {
     await server.stop()
-    await Promise.all([home, desktop].map((d) => fsp.rm(d, { recursive: true, force: true })))
   }
 })

@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
@@ -9,17 +8,18 @@ import { fileURLToPath } from 'node:url'
 import { runEvent, parseArgs } from '../lib/events-cli.mjs'
 import { buildEvent, appendEvent, readEvents, maybeTrim, eventsFile, autoEventsFor, logAutoEvents, autoEventsEnabled } from '../lib/events.mjs'
 import { startServer } from './helpers/server.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
+import { cli as runCli } from './helpers/fixtures.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const HOOK = path.join(ROOT, 'hooks/zarvis-hook.mjs')
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'zarvis-ev-'))
+const tmp = () => tmpDir('zarvis-ev-')
 const SID = 'abcdef12-3456-7890-abcd-ef1234567890'
 const NOW = 1_800_000_000_000
 
 async function cli(argv, opts = {}) {
   const home = opts.home || tmp()
-  const out = [], errs = []
-  const code = await runEvent(argv, { home, now: NOW, env: opts.env || {}, log: (l) => out.push(l), err: (l) => errs.push(l) })
+  const { code, out, err: errs } = await runCli(runEvent, argv, { home, now: NOW, env: opts.env || {} })
   return { code, out, errs, home, lines: () => (fs.existsSync(eventsFile(home)) ? fs.readFileSync(eventsFile(home), 'utf8').split('\n').filter(Boolean) : []) }
 }
 

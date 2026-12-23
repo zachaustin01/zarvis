@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -9,11 +8,11 @@ import { runRole, parseArgs } from '../lib/role-cli.mjs'
 import { readState } from '../lib/state.mjs'
 import { classify, NO_ROLE } from '../lib/roles.mjs'
 import { startServer } from './helpers/server.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
+import { id, rec } from './helpers/fixtures.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const ROLE_SCRIPT = path.join(ROOT, 'scripts', 'role.mjs')
-const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
-const rec = (n, extra = {}) => ({ sessionId: `local_${id(n)}`, cliSessionId: id(n), title: `S${n}`, cwd: `/r/${n}`, ...extra })
 
 function world(extra = {}) {
   return {
@@ -28,7 +27,7 @@ function world(extra = {}) {
 }
 
 async function harness(w = world()) {
-  const stateFile = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-role-')), 'state.json')
+  const stateFile = path.join(tmpDir('zarvis-role-'), 'state.json')
   const out = []
   const errs = []
   const run = async (args) => ({
@@ -152,8 +151,8 @@ test('role CLI: list and list --json report hook, state, and spawn-promoted role
 })
 
 test('scripts/role.mjs end-to-end + server /api/tree & roster.md: stale ghost interfaces suppressed and cleared cleanly', async () => {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-e2e-role-'))
-  const desktop = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-e2e-desk-'))
+  const home = tmpDir('zarvis-e2e-role-')
+  const desktop = tmpDir('zarvis-e2e-desk-')
   const realIface = id(1)
   const ghost1 = id(7)
   const ghost2 = id(8)

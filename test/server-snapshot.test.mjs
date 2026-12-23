@@ -1,13 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startServer } from './helpers/server.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-snap-'))
+const tmp = () => tmpDir('zarvis-snap-')
 
 test('server: /api/tree sets runtime and link on archived parked sessions, and /api/queue works with unified tick snapshot', async () => {
   const home = await tmp()
@@ -115,9 +115,6 @@ test('server: /api/tree enriches aged-out Antigravity role-only workers with tit
   } finally {
     await server.stop()
     await Promise.all([
-      fsp.rm(home, { recursive: true, force: true }).catch(() => {}),
-      fsp.rm(desktop, { recursive: true, force: true }).catch(() => {}),
-      fsp.rm(agy, { recursive: true, force: true }).catch(() => {}),
     ])
   }
 })

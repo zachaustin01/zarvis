@@ -2,7 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseLine, createUsageScanner, E } from '../lib/usage.mjs'
@@ -16,8 +15,7 @@ import { renderRoster, renderMine } from '../lib/roster.mjs'
 import { startServer } from './helpers/server.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'zarvis-costs-'))
-const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
+const tmp = () => tmpDir('zarvis-costs-')
 // A local-time moment: day buckets are local days, so the fixtures are built from local components.
 const at = (d, h = 12) => new Date(2030, 0, d, h, 0, 0).getTime()
 const NOW = at(20)
@@ -244,7 +242,7 @@ test('tag file: set, clear, bad files and names', async () => {
 })
 
 // ---- the lookup / CLIs, on a synthetic world ----
-const rec = (n, extra = {}) => ({ sessionId: `local_${id(n)}`, cliSessionId: id(n), title: `Title ${n}`, cwd: `/work/proj${n}`, branch: `br${n}`, lastActivityAt: NOW - 60_000, ...extra })
+const rec = workRec(NOW)
 const world = (extra = {}) => ({
   records: [rec(1, { title: 'The Manager' }), rec(2, { title: 'The Worker' }), rec(3, { title: 'Loner', cwd: '/work/lone/.claude/worktrees/wt', originCwd: '/work/lone' })],
   state: { overlays: {}, roles: {}, parked: {}, done: {} },
@@ -503,13 +501,14 @@ test('aged-out Antigravity and CLI workers roll up under their manager in sessio
   } finally {
     if (prevAgyHome === undefined) delete process.env.ANTIGRAVITY_HOME
     else process.env.ANTIGRAVITY_HOME = prevAgyHome
-    fs.rmSync(tmpAgy, { recursive: true, force: true })
   }
 })
 
 // ---- the page ----
 import { usd, tok, familyOf, modelLabel, mixSegments, dayBars, stepRange, rangeOf, share, stepIndex, RANGES, dayLabel } from '../public/costs.js'
 import { COMMANDS } from '../public/palette.js'
+import { tmpDir } from './helpers/tmp.mjs'
+import { id, workRec } from './helpers/fixtures.mjs'
 // The README is a landing page; its reference detail lives in docs/*.md, so 'README.md' means both.
 const read = (f) => {
   const one = (g) => fs.readFileSync(path.join(ROOT, g), 'utf8')
@@ -864,49 +863,45 @@ test('public/costs.js: familyOf, modelLabel, PROVIDERS, and pricingAttribution',
 
 test('buildCosts & lookup: sibling git worktrees roll up to <repo>, stationary scratch sessions bucket under scratch (#17)', async () => {
   const dir = tmp()
-  try {
-    const mainRepo = path.join(dir, 'zarvis')
-    const linkedWt = path.join(dir, 'linked-wt-box')
-    fs.mkdirSync(path.join(mainRepo, '.git', 'worktrees', 'fix-17'), { recursive: true })
-    fs.mkdirSync(linkedWt, { recursive: true })
-    fs.writeFileSync(path.join(linkedWt, '.git'), `gitdir: ${path.join(mainRepo, '.git', 'worktrees', 'fix-17')}\n`)
+  const mainRepo = path.join(dir, 'zarvis')
+  const linkedWt = path.join(dir, 'linked-wt-box')
+  fs.mkdirSync(path.join(mainRepo, '.git', 'worktrees', 'fix-17'), { recursive: true })
+  fs.mkdirSync(linkedWt, { recursive: true })
+  fs.writeFileSync(path.join(linkedWt, '.git'), `gitdir: ${path.join(mainRepo, '.git', 'worktrees', 'fix-17')}\n`)
 
-    const scratchA = '/Users/u/Library/Application Support/Claude/scratch-workspaces/scratch-2026-11-24-aaa'
-    const scratchB = '/Users/u/Library/Application Support/Claude/scratch-workspaces/scratch-2026-11-24-bbb'
-    const m = 'claude-sonnet-5-5'
-    const us = [
-      usageOf(id(1), [ent(NOW, m, [1e6, 0, 0, 0, 0])], '/Users/u/repos/zarvis-worktrees/ONYX-1'),
-      usageOf(id(2), [ent(NOW, m, [1e6, 0, 0, 0, 0])], linkedWt),
-      usageOf(id(3), [ent(NOW, m, [1e6, 0, 0, 0, 0])], scratchA),
-      usageOf(id(4), [ent(NOW, m, [1e6, 0, 0, 0, 0])], scratchB),
-    ]
-    const r = buildCosts(us, facts({}), { prices, range: 'all', now: NOW })
-    assert.deepEqual(
-      r.projects.map((p) => [p.project, p.sessions, p.cost]),
-      [
-        ['scratch', 2, 4],
-        ['zarvis', 2, 4],
+  const scratchA = '/Users/u/Library/Application Support/Claude/scratch-workspaces/scratch-2026-11-24-aaa'
+  const scratchB = '/Users/u/Library/Application Support/Claude/scratch-workspaces/scratch-2026-11-24-bbb'
+  const m = 'claude-sonnet-5-5'
+  const us = [
+    usageOf(id(1), [ent(NOW, m, [1e6, 0, 0, 0, 0])], '/Users/u/repos/zarvis-worktrees/ONYX-1'),
+    usageOf(id(2), [ent(NOW, m, [1e6, 0, 0, 0, 0])], linkedWt),
+    usageOf(id(3), [ent(NOW, m, [1e6, 0, 0, 0, 0])], scratchA),
+    usageOf(id(4), [ent(NOW, m, [1e6, 0, 0, 0, 0])], scratchB),
+  ]
+  const r = buildCosts(us, facts({}), { prices, range: 'all', now: NOW })
+  assert.deepEqual(
+    r.projects.map((p) => [p.project, p.sessions, p.cost]),
+    [
+      ['scratch', 2, 4],
+      ['zarvis', 2, 4],
+    ],
+  )
+
+  const list = await buildLookup(
+    world({
+      records: [
+        rec(1, { cwd: scratchA, originCwd: scratchA }),
+        rec(2, { cwd: '/Users/u/repos/zarvis-worktrees/ONYX-2', originCwd: '' }),
+        rec(3, { cwd: '/Users/u/repos/moved-repo', originCwd: scratchB }),
       ],
-    )
-
-    const list = await buildLookup(
-      world({
-        records: [
-          rec(1, { cwd: scratchA, originCwd: scratchA }),
-          rec(2, { cwd: '/Users/u/repos/zarvis-worktrees/ONYX-2', originCwd: '' }),
-          rec(3, { cwd: '/Users/u/repos/moved-repo', originCwd: scratchB }),
-        ],
-        roles: { [id(1)]: { role: 'manager' }, [id(2)]: { role: 'worker', parent: id(1) } },
-      }),
-    )
-    const byId = (n) => list.find((e) => e.sessionId === id(n))
-    assert.equal(byId(1).project, 'scratch')
-    assert.equal(byId(2).folderProject, 'zarvis')
-    assert.equal(byId(2).worktree, 'ONYX-2')
-    assert.equal(byId(3).project, 'moved-repo')
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
-  }
+      roles: { [id(1)]: { role: 'manager' }, [id(2)]: { role: 'worker', parent: id(1) } },
+    }),
+  )
+  const byId = (n) => list.find((e) => e.sessionId === id(n))
+  assert.equal(byId(1).project, 'scratch')
+  assert.equal(byId(2).folderProject, 'zarvis')
+  assert.equal(byId(2).worktree, 'ONYX-2')
+  assert.equal(byId(3).project, 'moved-repo')
 })
 
 test('pricing: gemini-pro-orchestrator is an exact match at the Carbon/Argon rate (and >200k tier), flagged as an upper-bound estimate', () => {
@@ -1034,28 +1029,24 @@ test('pricing: gemini-flash-worker-agy (Orchestrator worker turns) prices exactl
 })
 
 test('cached per-session totals: unchanged transcripts give the same arrays, and new messages or prices still count', async () => {
-  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-totals-'))
-  try {
-    const sid = '77777777-7777-4777-8777-777777777777'
-    const file = path.join(root, 'proj', `${sid}.jsonl`)
-    const line = (n) => JSON.stringify({ type: 'assistant', requestId: `r${n}`, timestamp: '2026-03-02T10:00:00Z', message: { id: `m${n}`, model: 'claude-test', usage: { input_tokens: 1000000, output_tokens: 0 } } }) + '\n'
-    await fsp.mkdir(path.dirname(file), { recursive: true })
-    await fsp.writeFile(file, line(1))
-    const scanner = createUsageScanner({ root })
-    await scanner.refresh()
-    const prices = (input) => ({ 'claude-test': { input, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 } })
-    const cost = (input) => buildCosts(scanner.snapshot(), new Map(), { prices: prices(input), range: 'all', now: Date.parse('2026-03-03T00:00:00Z') }).totals
+  const root = tmpDir('zarvis-totals-')
+  const sid = '77777777-7777-4777-8777-777777777777'
+  const file = path.join(root, 'proj', `${sid}.jsonl`)
+  const line = (n) => JSON.stringify({ type: 'assistant', requestId: `r${n}`, timestamp: '2026-03-02T10:00:00Z', message: { id: `m${n}`, model: 'claude-test', usage: { input_tokens: 1000000, output_tokens: 0 } } }) + '\n'
+  await fsp.mkdir(path.dirname(file), { recursive: true })
+  await fsp.writeFile(file, line(1))
+  const scanner = createUsageScanner({ root })
+  await scanner.refresh()
+  const prices = (input) => ({ 'claude-test': { input, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 } })
+  const cost = (input) => buildCosts(scanner.snapshot(), new Map(), { prices: prices(input), range: 'all', now: Date.parse('2026-03-03T00:00:00Z') }).totals
 
-    const first = scanner.snapshot()[0].entries
-    await scanner.refresh()
-    assert.equal(scanner.snapshot()[0].entries, first)
-    assert.equal(cost(2).cost, 2)
-    assert.equal(cost(3).cost, 3, 'another price table')
+  const first = scanner.snapshot()[0].entries
+  await scanner.refresh()
+  assert.equal(scanner.snapshot()[0].entries, first)
+  assert.equal(cost(2).cost, 2)
+  assert.equal(cost(3).cost, 3, 'another price table')
 
-    await fsp.appendFile(file, line(2))
-    await scanner.refresh()
-    assert.deepEqual([cost(3).cost, cost(3).messages], [6, 2])
-  } finally {
-    await fsp.rm(root, { recursive: true, force: true })
-  }
+  await fsp.appendFile(file, line(2))
+  await scanner.refresh()
+  assert.deepEqual([cost(3).cost, cost(3).messages], [6, 2])
 })

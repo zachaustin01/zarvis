@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { parseCron, cleanCron, nextRuns, describeCron } from '../lib/cron.mjs'
@@ -13,7 +12,7 @@ import { ZOOMS, stepZoom, zoomOf, trackGeom, posPct, slidePct, slideClock, cullT
 import { startServer } from './helpers/server.mjs'
 
 const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), '..')
-const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-sched-'))
+const tmp = () => tmpDir('zarvis-sched-')
 const at = (y, mo, d, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime()
 const fmt = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
 const runs = (spec, from, n = 3) => nextRuns(spec, from, n).map(fmt)
@@ -176,12 +175,7 @@ test('importers: none exist yet; a failing or invalid one is skipped and results
 })
 
 // ---- CLI ----
-async function cli(home, args, extra = {}) {
-  const out = []
-  const err = []
-  const code = await runSchedule(args, { home, now: at(2026, 3, 10, 10, 20), log: (l) => out.push(l), err: (l) => err.push(l), ...extra })
-  return { code, out, err }
-}
+const cli = (home, args, extra = {}) => runCli(runSchedule, args, { home, now: at(2026, 3, 10, 10, 20), ...extra })
 
 test('cli: add, list, next, remove with a temp home', async () => {
   const home = await tmp()
@@ -395,6 +389,8 @@ import { ownerInfo, schedulesBySession } from '../lib/schedule-owner.mjs'
 import { scoreSchedule, search } from '../public/palette.js'
 import { buildLookup } from '../lib/lookup.mjs'
 import { formatEntry } from '../lib/roster-cli.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
+import { cli as runCli } from './helpers/fixtures.mjs'
 
 const CLI = 'aaaaaaaa-0000-4000-8000-000000000001'
 const APP = `local_${CLI}`

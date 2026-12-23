@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { addHooks } from '../lib/hook-config.mjs'
@@ -10,13 +9,13 @@ import { pluginHooksText, manifestText } from '../lib/plugin-install.mjs'
 import { dqEscape } from '../lib/shell.mjs'
 import { claimId } from '../lib/claims.mjs'
 import { runDoctorChecks, runDoctor, formatDoctorReport } from '../lib/doctor.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const CLONE_DIR = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '')
 const SKILLS = ['zarvis-interface', 'zarvis-manager', 'zarvis-worker']
 
 async function makeTempEnv(t) {
-  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-doctor-'))
-  t.after(() => fsp.rm(root, { recursive: true, force: true }))
+  const root = tmpDir('zarvis-doctor-')
 
   const zarvisHome = path.join(root, 'zarvis-home')
   const claudeDir = path.join(root, 'claude')

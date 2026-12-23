@@ -1,18 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { runPark, parseArgs } from '../lib/park-cli.mjs'
 import { find } from '../lib/cli.mjs'
 import { readState, setDone } from '../lib/state.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
+import { id, rec } from './helpers/fixtures.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 
-const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
-const rec = (n, extra = {}) => ({ sessionId: `local_${id(n)}`, cliSessionId: id(n), title: `S${n}`, cwd: `/r/${n}`, ...extra })
 const NOW = 1_800_000_000_000
 const IFACE = 1, MGR = 2, W = 3, OTHER_W = 4, OTHER_MGR = 5, STRAY = 6
 
@@ -33,7 +32,7 @@ function world(extra = {}) {
 }
 
 async function harness(w = world()) {
-  const stateFile = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-park-')), 'state.json')
+  const stateFile = path.join(tmpDir('zarvis-park-'), 'state.json')
   const out = []
   const errs = []
   const run = async (args) => ({ code: await runPark(args, { deps: w, stateFile, now: NOW, log: (l) => out.push(l), err: (l) => errs.push(l) }), out: out.splice(0), err: errs.splice(0) })
@@ -486,60 +485,56 @@ test('recognizes Antigravity sessions via world.antigravity in runPark and via s
   assert.deepEqual((await readState(h.stateFile)).done, { [id(AGY_W)]: true, [id(AGY_MGR)]: true })
 
   // Isolated child-process check of liveDeps() + scripts/park.mjs against temp dirs only
-  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-park-live-'))
-  try {
-    const fakeHome = path.join(tmpRoot, 'home')
-    const zarvisHome = path.join(tmpRoot, 'zarvis')
-    const desktopDir = path.join(tmpRoot, 'desktop')
-    const agyHome = path.join(tmpRoot, 'agy')
-    const trDir = path.join(agyHome, 'brain', id(AGY_W), '.system_generated', 'logs')
-    await fsp.mkdir(trDir, { recursive: true })
-    await fsp.mkdir(path.join(zarvisHome, 'roles'), { recursive: true })
-    await fsp.mkdir(desktopDir, { recursive: true })
-    await fsp.mkdir(fakeHome, { recursive: true })
-    await fsp.writeFile(
-      path.join(trDir, 'transcript.jsonl'),
-      JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: '<USER_REQUEST>Ship issue 15</USER_REQUEST>' }) + '\n',
-    )
-    await fsp.writeFile(
-      path.join(zarvisHome, 'roles', `${id(AGY_W)}.json`),
-      JSON.stringify({ sessionId: id(AGY_W), role: 'worker', parent: id(AGY_MGR), at: NOW }),
-    )
+  const tmpRoot = tmpDir('zarvis-park-live-')
+  const fakeHome = path.join(tmpRoot, 'home')
+  const zarvisHome = path.join(tmpRoot, 'zarvis')
+  const desktopDir = path.join(tmpRoot, 'desktop')
+  const agyHome = path.join(tmpRoot, 'agy')
+  const trDir = path.join(agyHome, 'brain', id(AGY_W), '.system_generated', 'logs')
+  await fsp.mkdir(trDir, { recursive: true })
+  await fsp.mkdir(path.join(zarvisHome, 'roles'), { recursive: true })
+  await fsp.mkdir(desktopDir, { recursive: true })
+  await fsp.mkdir(fakeHome, { recursive: true })
+  await fsp.writeFile(
+    path.join(trDir, 'transcript.jsonl'),
+    JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: '<USER_REQUEST>Ship issue 15</USER_REQUEST>' }) + '\n',
+  )
+  await fsp.writeFile(
+    path.join(zarvisHome, 'roles', `${id(AGY_W)}.json`),
+    JSON.stringify({ sessionId: id(AGY_W), role: 'worker', parent: id(AGY_MGR), at: NOW }),
+  )
 
-    const env = {
-      ...process.env,
-      HOME: fakeHome,
-      ZARVIS_HOME: zarvisHome,
-      ZARVIS_DESKTOP_SESSIONS: desktopDir,
-      ANTIGRAVITY_HOME: agyHome,
-    }
-    const probe = await new Promise((resolve, reject) =>
-      execFile(
-        process.execPath,
-        ['--input-type=module', '-e', 'import { liveDeps } from "./lib/world.mjs"; console.log(JSON.stringify(await liveDeps()))'],
-        { cwd: ROOT, env },
-        (error, stdout, stderr) => (error ? reject(new Error(stderr || error.message)) : resolve(JSON.parse(stdout))),
-      ),
-    )
-    const found = probe.antigravity.find((s) => s.sessionId === id(AGY_W))
-    assert.ok(found, 'liveDeps() includes scanned Antigravity session')
-    assert.equal(found.title, 'Ship issue 15')
-
-    const cli = await new Promise((resolve) =>
-      execFile(
-        process.execPath,
-        [path.join(ROOT, 'scripts', 'park.mjs'), 'park', id(AGY_W), '--by', id(AGY_W), '--reason', 'shipped', '--note', 'verified npm test'],
-        { cwd: ROOT, env },
-        (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }),
-      ),
-    )
-    assert.equal(cli.code, 0, cli.stderr)
-    assert.match(cli.stdout, /parked “Ship issue 15”/)
-    const diskState = await readState(path.join(zarvisHome, 'state.json'))
-    assert.equal(diskState.parked[id(AGY_W)].parkedBy, id(AGY_W))
-  } finally {
-    await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => {})
+  const env = {
+    ...process.env,
+    HOME: fakeHome,
+    ZARVIS_HOME: zarvisHome,
+    ZARVIS_DESKTOP_SESSIONS: desktopDir,
+    ANTIGRAVITY_HOME: agyHome,
   }
+  const probe = await new Promise((resolve, reject) =>
+    execFile(
+      process.execPath,
+      ['--input-type=module', '-e', 'import { liveDeps } from "./lib/world.mjs"; console.log(JSON.stringify(await liveDeps()))'],
+      { cwd: ROOT, env },
+      (error, stdout, stderr) => (error ? reject(new Error(stderr || error.message)) : resolve(JSON.parse(stdout))),
+    ),
+  )
+  const found = probe.antigravity.find((s) => s.sessionId === id(AGY_W))
+  assert.ok(found, 'liveDeps() includes scanned Antigravity session')
+  assert.equal(found.title, 'Ship issue 15')
+
+  const cli = await new Promise((resolve) =>
+    execFile(
+      process.execPath,
+      [path.join(ROOT, 'scripts', 'park.mjs'), 'park', id(AGY_W), '--by', id(AGY_W), '--reason', 'shipped', '--note', 'verified npm test'],
+      { cwd: ROOT, env },
+      (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }),
+    ),
+  )
+  assert.equal(cli.code, 0, cli.stderr)
+  assert.match(cli.stdout, /parked “Ship issue 15”/)
+  const diskState = await readState(path.join(zarvisHome, 'state.json'))
+  assert.equal(diskState.parked[id(AGY_W)].parkedBy, id(AGY_W))
 })
 
 test('list --by an unknown session is refused instead of listing everyone\'s', async () => {

@@ -5,6 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { renderRoster, renderIndex, buildIndex, fromTree, managerView, renderManagerView, bucketOf, WORKER_BUCKETS, INDEX_MAX_MANAGERS } from '../lib/roster.mjs'
 import { runRoster } from '../lib/roster-cli.mjs'
+import { cli as runCli } from './helpers/fixtures.mjs'
 
 const NOW = 1_800_000_000_000
 const HOUR = 3600_000
@@ -99,10 +100,8 @@ function worldOf({ managers, workers, claims, resources }) {
 }
 
 async function cli(args, w) {
-  const out = []
-  const errs = []
-  const code = await runRoster(args, { deps: w, now: NOW, env: {}, log: (l) => out.push(l), err: (l) => errs.push(l) })
-  return { code, out: out.join('\n'), err: errs.join('\n') }
+  const { code, out, err } = await runCli(runRoster, args, { deps: w, now: NOW, env: {} })
+  return { code, out: out.join('\n'), err: err.join('\n') }
 }
 
 const kb = (s) => Buffer.byteLength(s) / 1024

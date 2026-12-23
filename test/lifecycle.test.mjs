@@ -1,13 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { wakeTime, isWakeReady, lifecycleOf, annotateRows, visibleRows, resumedParks } from '../lib/lifecycle.mjs'
 import { readState, parkSession, unparkSession, setDone, setOverlay } from '../lib/state.mjs'
 
-const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
-const tmp = async () => path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-')), 'state.json')
+const tmp = async () => path.join(tmpDir('zarvis-'), 'state.json')
 const NOW = new Date(2026, 9, 26, 12).getTime()
 
 test('wakeTime accepts real calendar dates only', () => {
@@ -108,6 +106,8 @@ test('an impossible calendar date never rolls over: rejected by the shared valid
 
 import { archivedParked } from '../lib/lifecycle.mjs'
 import { renderRoster, renderMine, fromTree } from '../lib/roster.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
+import { id } from './helpers/fixtures.mjs'
 
 test('archivedParked lists parked sessions whose only desktop record is archived', () => {
   const rec = (n, extra = {}) => ({ sessionId: `local_${id(n)}`, cliSessionId: id(n), title: `S${n}`, cwd: `/r/proj${n}`, branch: 'main', ...extra })

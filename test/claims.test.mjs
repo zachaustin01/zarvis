@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
@@ -38,6 +37,7 @@ import { runClaims } from '../lib/claims-cli.mjs'
 import { managerOf, roleOf } from '../lib/registry.mjs'
 import { renderRoster } from '../lib/roster.mjs'
 import { startServer } from './helpers/server.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const HOOK = fileURLToPath(new URL('../hooks/zarvis-hook.mjs', import.meta.url))
 const sid = (c) => `${c.repeat(8)}-0000-4000-8000-000000000000`
@@ -47,7 +47,7 @@ const C = sid('c')
 const NOW = 1_800_000_000_000
 const MIN = 60_000
 
-const tmp = (p = 'zarvis-claims-') => fs.mkdtempSync(path.join(os.tmpdir(), p))
+const tmp = (p = 'zarvis-claims-') => tmpDir(p)
 
 /** A fake checkout: a directory with .git/HEAD on `branch` (or detached at `sha`). */
 function repo(branch = 'main', { sha } = {}) {

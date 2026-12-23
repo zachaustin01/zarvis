@@ -3,7 +3,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -16,6 +15,7 @@ import { readMarkers } from '../lib/markers.mjs'
 import { renderRoster, renderMine, fromTree, fromLookup, managerGroups, workerCounts } from '../lib/roster.mjs'
 import { formatEntry } from '../lib/roster-cli.mjs'
 import { wrapUpRecap, turnSummary, isAutomatedPrompt, buildRoleTag, resultStamp, startsTurn, askedQuestion } from '../hooks/zarvis-hook.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'zarvis-hook.mjs')
 const W = 'aaaaaaaa-1111-4111-8111-000000000001'
@@ -146,7 +146,7 @@ test('the roster CLI flags a ready worker and quotes its summary', () => {
 
 // --- notifications ---
 
-const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-review-'))
+const tmp = () => tmpDir('zarvis-review-')
 
 test('notifications: once per idle period, not again for a worker the user has not acted on', async () => {
   const home = await tmp()

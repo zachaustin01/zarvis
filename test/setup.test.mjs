@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { addHooks, hasHooks, hookCommand, removeHooks, HOOK_EVENTS } from '../lib/hook-config.mjs'
 import { fileURLToPath } from 'node:url'
 import { run, render } from '../scripts/setup.mjs'
 import { execFile } from 'node:child_process'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const HOOK = '/opt/zarvis/hooks/zarvis-hook.mjs'
 const OTHER = { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo mine' }] }
@@ -69,7 +69,7 @@ test('hookCommand quotes paths with spaces and shell characters', () => {
 })
 
 test('setup installs, backs up, re-runs cleanly and uninstalls', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-setup-'))
+  const dir = tmpDir('zarvis-setup-')
   const file = path.join(dir, 'settings.json')
   await fsp.writeFile(file, JSON.stringify({ hooks: { PreToolUse: [OTHER] } }))
   const logs = []
@@ -90,7 +90,7 @@ test('setup installs, backs up, re-runs cleanly and uninstalls', async () => {
 })
 
 test('setup creates a missing file, and refuses to touch invalid JSON', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-setup-'))
+  const dir = tmpDir('zarvis-setup-')
   const fresh = path.join(dir, 'nested', 'settings.json')
   await run(['--settings', fresh], () => {})
   assert.equal(JSON.parse(await fsp.readFile(fresh, 'utf8')).hooks.Notification.length, 1)
@@ -102,7 +102,7 @@ test('setup creates a missing file, and refuses to touch invalid JSON', async ()
 })
 
 test('--dry-run writes nothing', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-setup-'))
+  const dir = tmpDir('zarvis-setup-')
   const file = path.join(dir, 'settings.json')
   const logs = []
   await run(['--dry-run', '--settings', file], (s) => logs.push(s))
@@ -115,7 +115,7 @@ const SKILL_SRC = new URL('../skills/zarvis-interface/SKILL.md', import.meta.url
 const MANAGER_SRC = new URL('../skills/zarvis-manager/SKILL.md', import.meta.url)
 
 async function sandbox() {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-skill-'))
+  const dir = tmpDir('zarvis-skill-')
   const settings = path.join(dir, 'settings.json')
   const dest = path.join(dir, 'skills', 'zarvis-interface', 'SKILL.md')
   return { dir, settings, dest, run: (args) => run([...args, '--settings', settings], () => {}) }
@@ -255,7 +255,7 @@ test('a skill rendered for a moved clone is replaced and removed without a backu
 
 test('the installed park command survives clone paths with $, backticks, quotes and spaces', async () => {
   const template = await fsp.readFile(MANAGER_SRC, 'utf8')
-  const base = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-q-'))
+  const base = tmpDir('zarvis-q-')
   const odd = ['$HOME dir', 'back`tick`', 'dq"uote', "sq'uote", 'sp ace', '$(touch pwned)']  // (a backslash in a directory name is refused by Node's ESM loader itself, whatever the quoting)
   // `list --by` refuses an id Zarvis does not know, so the session needs a desktop record.
   const org = path.join(base, 'desktop', 'account', 'org')
@@ -314,8 +314,7 @@ const SETUP = fileURLToPath(new URL('../scripts/setup.mjs', import.meta.url))
 
 /** Run the real script with a throwaway HOME and cwd. */
 async function runScript(t, args) {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-setup-home-'))
-  t.after(() => fsp.rm(home, { recursive: true, force: true }))
+  const home = tmpDir('zarvis-setup-home-')
   const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home }
   const res = await new Promise((resolve) => {
     execFile(process.execPath, [SETUP, ...args], { cwd: home, env, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ code: err?.code ?? 0, stdout, stderr }))
@@ -335,8 +334,7 @@ test('a flag with a missing value stops setup before anything is written', async
 })
 
 test('a piped --dry-run larger than the pipe buffer arrives in full', async (t) => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-setup-'))
-  t.after(() => fsp.rm(dir, { recursive: true, force: true }))
+  const dir = tmpDir('zarvis-setup-')
   const file = path.join(dir, 'settings.json')
   await fsp.writeFile(file, JSON.stringify({ note: 'x'.repeat(400 * 1024) }))
   const r = await runScript(t, ['--dry-run', '--settings', file])

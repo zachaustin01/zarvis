@@ -1,15 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { readState, parkSession, setOverlay, setDone, withState } from '../lib/state.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
+import { id } from './helpers/fixtures.mjs'
 
 const STATE_MJS = fileURLToPath(new URL('../lib/state.mjs', import.meta.url))
-const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
-const tmp = async () => path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-lock-')), 'state.json')
+const tmp = async () => path.join(tmpDir('zarvis-lock-'), 'state.json')
 
 function child(code, args) {
   return new Promise((resolve, reject) => {
@@ -114,7 +114,7 @@ test('a torn read that heals during the retries is not mistaken for corruption',
 })
 
 test('a write keeps the settings it does not manage', async () => {
-  const file = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-state-')), 'state.json')
+  const file = path.join(tmpDir('zarvis-state-'), 'state.json')
   await fsp.writeFile(file, JSON.stringify({ workerWarnTokens: 50000, notifyBlockedAfterSec: 30, autoLinks: false }))
   await setOverlay('aaaaaaaa-0000-4000-8000-000000000000', 'Mine', file)
   const { workerWarnTokens, notifyBlockedAfterSec, autoLinks } = JSON.parse(await fsp.readFile(file, 'utf8'))

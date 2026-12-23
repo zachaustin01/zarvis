@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import {
   addAntigravityHooks,
@@ -10,6 +9,7 @@ import {
   buildAntigravityHookConfig,
 } from '../lib/antigravity-hook-config.mjs'
 import { run } from '../scripts/setup.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const HOOK = '/opt/zarvis/hooks/zarvis-antigravity-hook.mjs'
 
@@ -43,7 +43,7 @@ test('removeAntigravityHooks removes zarvis and keeps other hooks', () => {
 })
 
 test('setup installs Antigravity hooks and skills, backs up, and uninstalls cleanly', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-agy-setup-'))
+  const dir = tmpDir('zarvis-agy-setup-')
   const hooksFile = path.join(dir, 'hooks.json')
   const skillsDir = path.join(dir, 'skills')
 

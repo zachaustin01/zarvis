@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import {
   contextWindow,
@@ -18,6 +17,7 @@ import {
   RED_PCT,
 } from '../lib/context.mjs'
 import { ctxGauge } from '../public/fx.js'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const asst = (usage, extra = {}) => JSON.stringify({ type: 'assistant', message: { model: 'claude-test', usage, ...extra.message }, ...extra.top })
 const use = (i, r, c, o = 5) => ({ input_tokens: i, cache_read_input_tokens: r, cache_creation_input_tokens: c, output_tokens: o })
@@ -66,7 +66,7 @@ test('compactTokens', () => {
 })
 
 test('contextTokens reads a temp transcript tail, caches by mtime+size, and survives missing files', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ctx-'))
+  const dir = tmpDir('zarvis-ctx-')
   const file = path.join(dir, 'fixture.jsonl')
   const filler = JSON.stringify({ type: 'user', message: { content: 'x'.repeat(2000) } })
   await fsp.writeFile(file, `${asst(use(1, 11111, 0))}\n${filler}\n`)
@@ -80,41 +80,36 @@ test('contextTokens reads a temp transcript tail, caches by mtime+size, and surv
   assert.equal(await contextTokens(''), null)
   assert.deepEqual(await contextOf(file, 100_000), { tokens: 22223, window: 100_000, pct: 22, level: '', label: '22k', winLabel: '100k' })
   assert.equal(await contextOf(path.join(dir, 'missing.jsonl')), null)
-  await fsp.rm(dir, { recursive: true })
 })
 
 test('workerWarnTokens: env and state.json parsing with 200k default and 0/false disable', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-ctx-warn-'))
-  try {
-    assert.equal(DEFAULT_WORKER_WARN_TOKENS, 200_000)
-    assert.equal(workerWarnTokens(dir, {}), 200_000)
-    assert.equal(workerWarnTokens(dir, { ZARVIS_WORKER_WARN_TOKENS: '' }), 200_000)
-    assert.equal(workerWarnTokens(dir, { ZARVIS_WORKER_WARN_TOKENS: '150000' }), 150_000)
-    assert.equal(workerWarnTokens(dir, { ZARVIS_WORKER_WARN_TOKENS: ' 75000 ' }), 75_000)
-    for (const off of ['0', 'false', 'FALSE', 'off', 'none', ' 0 ']) {
-      assert.equal(workerWarnTokens(dir, { ZARVIS_WORKER_WARN_TOKENS: off }), 0, off)
-    }
-    for (const on of ['1', 'true', 'TRUE', 'on']) {
-      assert.equal(workerWarnTokens(dir, { ZARVIS_WORKER_WARN_TOKENS: on }), 200_000, on)
-    }
-
-    await fsp.writeFile(path.join(dir, 'state.json'), JSON.stringify({ workerWarnTokens: 160_000 }))
-    assert.equal(workerWarnTokens(dir, {}), 160_000)
-    assert.equal(workerWarnTokens(dir, { ZARVIS_WORKER_WARN_TOKENS: '0' }), 0) // env wins over state.json
-    assert.equal(workerWarnTokens(dir, { ZARVIS_WORKER_WARN_TOKENS: 'bad' }), 160_000) // invalid env falls back to state.json
-
-    await fsp.writeFile(path.join(dir, 'state.json'), JSON.stringify({ workerWarnTokens: false }))
-    assert.equal(workerWarnTokens(dir, {}), 0)
-    assert.equal(workerWarnTokens(dir, { ZARVIS_WORKER_WARN_TOKENS: '1' }), 200_000)
-
-    await fsp.writeFile(path.join(dir, 'state.json'), JSON.stringify({ workerWarnTokens: true }))
-    assert.equal(workerWarnTokens(dir, {}), 200_000)
-
-    await fsp.writeFile(path.join(dir, 'state.json'), JSON.stringify({ workerWarnTokens: 0 }))
-    assert.equal(workerWarnTokens(dir, {}), 0)
-  } finally {
-    await fsp.rm(dir, { recursive: true })
+  const dir = tmpDir('zarvis-ctx-warn-')
+  assert.equal(DEFAULT_WORKER_WARN_TOKENS, 200_000)
+  assert.equal(workerWarnTokens(dir, {}), 200_000)
+  assert.equal(workerWarnTokens(dir, { ZARVIS_WORKER_WARN_TOKENS: '' }), 200_000)
+  assert.equal(workerWarnTokens(dir, { ZARVIS_WORKER_WARN_TOKENS: '150000' }), 150_000)
+  assert.equal(workerWarnTokens(dir, { ZARVIS_WORKER_WARN_TOKENS: ' 75000 ' }), 75_000)
+  for (const off of ['0', 'false', 'FALSE', 'off', 'none', ' 0 ']) {
+    assert.equal(workerWarnTokens(dir, { ZARVIS_WORKER_WARN_TOKENS: off }), 0, off)
   }
+  for (const on of ['1', 'true', 'TRUE', 'on']) {
+    assert.equal(workerWarnTokens(dir, { ZARVIS_WORKER_WARN_TOKENS: on }), 200_000, on)
+  }
+
+  await fsp.writeFile(path.join(dir, 'state.json'), JSON.stringify({ workerWarnTokens: 160_000 }))
+  assert.equal(workerWarnTokens(dir, {}), 160_000)
+  assert.equal(workerWarnTokens(dir, { ZARVIS_WORKER_WARN_TOKENS: '0' }), 0) // env wins over state.json
+  assert.equal(workerWarnTokens(dir, { ZARVIS_WORKER_WARN_TOKENS: 'bad' }), 160_000) // invalid env falls back to state.json
+
+  await fsp.writeFile(path.join(dir, 'state.json'), JSON.stringify({ workerWarnTokens: false }))
+  assert.equal(workerWarnTokens(dir, {}), 0)
+  assert.equal(workerWarnTokens(dir, { ZARVIS_WORKER_WARN_TOKENS: '1' }), 200_000)
+
+  await fsp.writeFile(path.join(dir, 'state.json'), JSON.stringify({ workerWarnTokens: true }))
+  assert.equal(workerWarnTokens(dir, {}), 200_000)
+
+  await fsp.writeFile(path.join(dir, 'state.json'), JSON.stringify({ workerWarnTokens: 0 }))
+  assert.equal(workerWarnTokens(dir, {}), 0)
 })
 
 test('lastUsageTokens supports Antigravity PLANNER_RESPONSE and CHECKPOINT transcript lines', () => {

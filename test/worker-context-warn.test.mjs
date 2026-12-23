@@ -1,18 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { readEvents } from '../lib/events.mjs'
 import { startServer } from './helpers/server.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const CLAUDE_HOOK = path.join(ROOT, 'hooks', 'zarvis-hook.mjs')
 const AGY_HOOK = path.join(ROOT, 'hooks', 'zarvis-antigravity-hook.mjs')
 
-const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-wctx-'))
+const tmp = () => tmpDir('zarvis-wctx-')
 
 const claudeAsst = (input, cacheRead = 0, cacheCreate = 0) =>
   JSON.stringify({
@@ -63,155 +63,140 @@ async function tagRole(home, sessionId, role, parent = '') {
 test('Claude hook (work and idle): emits a one-time warn ticker event when a worker crosses threshold', async () => {
   const home = await tmp()
   const workDir = await tmp()
-  try {
-    const workerA = '11111111-aaaa-4111-8111-111111111111'
-    const workerB = '22222222-bbbb-4222-8222-222222222222'
-    await tagRole(home, workerA, 'worker', '99999999-0000-4000-8000-999999999999')
-    await tagRole(home, workerB, 'worker', '99999999-0000-4000-8000-999999999999')
+  const workerA = '11111111-aaaa-4111-8111-111111111111'
+  const workerB = '22222222-bbbb-4222-8222-222222222222'
+  await tagRole(home, workerA, 'worker', '99999999-0000-4000-8000-999999999999')
+  await tagRole(home, workerB, 'worker', '99999999-0000-4000-8000-999999999999')
 
-    const trA = path.join(workDir, `${workerA}.jsonl`)
-    await fsp.writeFile(trA, `${claudeAsst(5_000, 150_000)}\n`) // 155k: below default 200k
-    runClaudeHook('work', { session_id: workerA, transcript_path: trA, tool_name: 'Read' }, home)
-    assert.deepEqual(readEvents(home), [])
+  const trA = path.join(workDir, `${workerA}.jsonl`)
+  await fsp.writeFile(trA, `${claudeAsst(5_000, 150_000)}\n`) // 155k: below default 200k
+  runClaudeHook('work', { session_id: workerA, transcript_path: trA, tool_name: 'Read' }, home)
+  assert.deepEqual(readEvents(home), [])
 
-    // Cross 200k on PostToolUse (`work`)
-    await fsp.writeFile(trA, `${claudeAsst(5_000, 150_000)}\n${claudeAsst(15_000, 200_000)}\n`) // 215k
-    runClaudeHook('work', { session_id: workerA, transcript_path: trA, tool_name: 'Edit' }, home)
-    let evs = readEvents(home)
-    assert.equal(evs.length, 1)
-    assert.equal(evs[0].kind, 'warn')
-    assert.equal(evs[0].sessionId, workerA)
-    assert.match(evs[0].text, /context at 215k tokens \(past 200k\) — consider handing off before idle/)
+  // Cross 200k on PostToolUse (`work`)
+  await fsp.writeFile(trA, `${claudeAsst(5_000, 150_000)}\n${claudeAsst(15_000, 200_000)}\n`) // 215k
+  runClaudeHook('work', { session_id: workerA, transcript_path: trA, tool_name: 'Edit' }, home)
+  let evs = readEvents(home)
+  assert.equal(evs.length, 1)
+  assert.equal(evs[0].kind, 'warn')
+  assert.equal(evs[0].sessionId, workerA)
+  assert.match(evs[0].text, /context at 215k tokens \(past 200k\) — consider handing off before idle/)
 
-    // Subsequent PostToolUse (`work`) and Stop (`idle`) must NOT emit a second warning
-    await fsp.writeFile(trA, `${claudeAsst(20_000, 260_000)}\n`) // 280k
-    runClaudeHook('work', { session_id: workerA, transcript_path: trA, tool_name: 'Bash' }, home)
-    runClaudeHook('idle', { session_id: workerA, transcript_path: trA, hook_event_name: 'Stop' }, home)
-    assert.equal(readEvents(home).length, 1)
+  // Subsequent PostToolUse (`work`) and Stop (`idle`) must NOT emit a second warning
+  await fsp.writeFile(trA, `${claudeAsst(20_000, 260_000)}\n`) // 280k
+  runClaudeHook('work', { session_id: workerA, transcript_path: trA, tool_name: 'Bash' }, home)
+  runClaudeHook('idle', { session_id: workerA, transcript_path: trA, hook_event_name: 'Stop' }, home)
+  assert.equal(readEvents(home).length, 1)
 
-    // Worker B crosses custom threshold (120k) on Stop (`idle`), but NOT on SessionStart or subagent calls
-    const trB = path.join(workDir, `${workerB}.jsonl`)
-    await fsp.writeFile(trB, `${claudeAsst(10_000, 125_000)}\n`) // 135k
-    const customEnv = { ZARVIS_WORKER_WARN_TOKENS: '120000' }
+  // Worker B crosses custom threshold (120k) on Stop (`idle`), but NOT on SessionStart or subagent calls
+  const trB = path.join(workDir, `${workerB}.jsonl`)
+  await fsp.writeFile(trB, `${claudeAsst(10_000, 125_000)}\n`) // 135k
+  const customEnv = { ZARVIS_WORKER_WARN_TOKENS: '120000' }
 
-    runClaudeHook('idle', { session_id: workerB, transcript_path: trB, hook_event_name: 'SessionStart' }, home, customEnv)
-    runClaudeHook('work', { session_id: workerB, transcript_path: trB, agent_id: 'subagent-12345678', tool_name: 'Read' }, home, customEnv)
-    assert.equal(readEvents(home).length, 1)
+  runClaudeHook('idle', { session_id: workerB, transcript_path: trB, hook_event_name: 'SessionStart' }, home, customEnv)
+  runClaudeHook('work', { session_id: workerB, transcript_path: trB, agent_id: 'subagent-12345678', tool_name: 'Read' }, home, customEnv)
+  assert.equal(readEvents(home).length, 1)
 
-    runClaudeHook('idle', { session_id: workerB, transcript_path: trB, hook_event_name: 'Stop' }, home, customEnv)
-    evs = readEvents(home)
-    assert.equal(evs.length, 2)
-    assert.equal(evs[1].sessionId, workerB)
-    assert.match(evs[1].text, /context at 135k tokens \(past 120k\)/)
+  runClaudeHook('idle', { session_id: workerB, transcript_path: trB, hook_event_name: 'Stop' }, home, customEnv)
+  evs = readEvents(home)
+  assert.equal(evs.length, 2)
+  assert.equal(evs[1].sessionId, workerB)
+  assert.match(evs[1].text, /context at 135k tokens \(past 120k\)/)
 
-    // Second Stop on Worker B does not re-emit
-    runClaudeHook('idle', { session_id: workerB, transcript_path: trB, hook_event_name: 'Stop' }, home, customEnv)
-    assert.equal(readEvents(home).length, 2)
+  // Second Stop on Worker B does not re-emit
+  runClaudeHook('idle', { session_id: workerB, transcript_path: trB, hook_event_name: 'Stop' }, home, customEnv)
+  assert.equal(readEvents(home).length, 2)
 
-    // .ctxwarn sentinel lives in roles/ and is non-.json so role readers skip it
-    const roleFiles = await fsp.readdir(path.join(home, 'roles'))
-    assert.ok(roleFiles.includes(`${workerA}.ctxwarn`))
-    assert.ok(roleFiles.includes(`${workerB}.ctxwarn`))
-  } finally {
-    await fsp.rm(home, { recursive: true })
-    await fsp.rm(workDir, { recursive: true })
-  }
+  // .ctxwarn sentinel lives in roles/ and is non-.json so role readers skip it
+  const roleFiles = await fsp.readdir(path.join(home, 'roles'))
+  assert.ok(roleFiles.includes(`${workerA}.ctxwarn`))
+  assert.ok(roleFiles.includes(`${workerB}.ctxwarn`))
 })
 
 test('Claude hook skips manager, interface, untagged, state-overridden, and disabled thresholds', async () => {
   const home = await tmp()
   const workDir = await tmp()
-  try {
-    const tr = path.join(workDir, 'big.jsonl')
-    await fsp.writeFile(tr, `${claudeAsst(50_000, 250_000)}\n`) // 300k
+  const tr = path.join(workDir, 'big.jsonl')
+  await fsp.writeFile(tr, `${claudeAsst(50_000, 250_000)}\n`) // 300k
 
-    const mgr = '33333333-cccc-4333-8333-333333333333'
-    const iface = '44444444-dddd-4444-8444-444444444444'
-    const untagged = '55555555-eeee-4555-8555-555555555555'
-    const clearedWorker = '66666666-ffff-4666-8666-666666666666'
-    const stateWorker = '77777777-aaaa-4777-8777-777777777777'
+  const mgr = '33333333-cccc-4333-8333-333333333333'
+  const iface = '44444444-dddd-4444-8444-444444444444'
+  const untagged = '55555555-eeee-4555-8555-555555555555'
+  const clearedWorker = '66666666-ffff-4666-8666-666666666666'
+  const stateWorker = '77777777-aaaa-4777-8777-777777777777'
 
-    await tagRole(home, mgr, 'manager')
-    await tagRole(home, iface, 'interface')
-    await tagRole(home, clearedWorker, 'worker')
-    await fsp.writeFile(
-      path.join(home, 'state.json'),
-      JSON.stringify({
-        overlays: {},
-        roles: {
-          [clearedWorker]: { role: 'none', at: 1 }, // overrides hook tag
-          [stateWorker]: { role: 'worker', at: 1 }, // classified in UI without hook tag
-        },
-        parked: {},
-        done: {},
-      }),
-    )
+  await tagRole(home, mgr, 'manager')
+  await tagRole(home, iface, 'interface')
+  await tagRole(home, clearedWorker, 'worker')
+  await fsp.writeFile(
+    path.join(home, 'state.json'),
+    JSON.stringify({
+      overlays: {},
+      roles: {
+        [clearedWorker]: { role: 'none', at: 1 }, // overrides hook tag
+        [stateWorker]: { role: 'worker', at: 1 }, // classified in UI without hook tag
+      },
+      parked: {},
+      done: {},
+    }),
+  )
 
-    for (const id of [mgr, iface, untagged, clearedWorker]) {
-      runClaudeHook('work', { session_id: id, transcript_path: tr, tool_name: 'Read' }, home)
-      runClaudeHook('idle', { session_id: id, transcript_path: tr, hook_event_name: 'Stop' }, home)
-    }
-    assert.deepEqual(readEvents(home), [])
-
-    // Disabled via ZARVIS_WORKER_WARN_TOKENS=0: stateWorker does not warn
-    runClaudeHook('work', { session_id: stateWorker, transcript_path: tr, tool_name: 'Read' }, home, { ZARVIS_WORKER_WARN_TOKENS: '0' })
-    assert.deepEqual(readEvents(home), [])
-
-    // Enabled (default): stateWorker warns once
-    runClaudeHook('work', { session_id: stateWorker, transcript_path: tr, tool_name: 'Read' }, home)
-    const evs = readEvents(home)
-    assert.equal(evs.length, 1)
-    assert.equal(evs[0].sessionId, stateWorker)
-  } finally {
-    await fsp.rm(home, { recursive: true })
-    await fsp.rm(workDir, { recursive: true })
+  for (const id of [mgr, iface, untagged, clearedWorker]) {
+    runClaudeHook('work', { session_id: id, transcript_path: tr, tool_name: 'Read' }, home)
+    runClaudeHook('idle', { session_id: id, transcript_path: tr, hook_event_name: 'Stop' }, home)
   }
+  assert.deepEqual(readEvents(home), [])
+
+  // Disabled via ZARVIS_WORKER_WARN_TOKENS=0: stateWorker does not warn
+  runClaudeHook('work', { session_id: stateWorker, transcript_path: tr, tool_name: 'Read' }, home, { ZARVIS_WORKER_WARN_TOKENS: '0' })
+  assert.deepEqual(readEvents(home), [])
+
+  // Enabled (default): stateWorker warns once
+  runClaudeHook('work', { session_id: stateWorker, transcript_path: tr, tool_name: 'Read' }, home)
+  const evs = readEvents(home)
+  assert.equal(evs.length, 1)
+  assert.equal(evs[0].sessionId, stateWorker)
 })
 
 test('Antigravity hook (post_tool_use and stop): emits one-time warn for high-context worker and respects disable/roles', async () => {
   const home = await tmp()
   const workDir = await tmp()
-  try {
-    const agyWorker1 = '88888888-1111-4888-8888-888888888888'
-    const agyWorker2 = '88888888-2222-4888-8888-888888888888'
-    const agyMgr = '88888888-3333-4888-8888-888888888888'
-    await tagRole(home, agyWorker1, 'worker', agyMgr)
-    await tagRole(home, agyWorker2, 'worker', agyMgr)
-    await tagRole(home, agyMgr, 'manager')
+  const agyWorker1 = '88888888-1111-4888-8888-888888888888'
+  const agyWorker2 = '88888888-2222-4888-8888-888888888888'
+  const agyMgr = '88888888-3333-4888-8888-888888888888'
+  await tagRole(home, agyWorker1, 'worker', agyMgr)
+  await tagRole(home, agyWorker2, 'worker', agyMgr)
+  await tagRole(home, agyMgr, 'manager')
 
-    const tr1 = path.join(workDir, 'agy1.jsonl')
-    await fsp.writeFile(tr1, `${agyStep(20_000, 210_000, 1)}\n`) // 230k
+  const tr1 = path.join(workDir, 'agy1.jsonl')
+  await fsp.writeFile(tr1, `${agyStep(20_000, 210_000, 1)}\n`) // 230k
 
-    // Manager does not warn
-    runAgyHook('post_tool_use', { conversationId: agyMgr, transcriptPath: tr1, toolCall: { name: 'read_file', args: {} } }, home)
-    runAgyHook('stop', { conversationId: agyMgr, transcriptPath: tr1 }, home)
-    assert.deepEqual(readEvents(home), [])
+  // Manager does not warn
+  runAgyHook('post_tool_use', { conversationId: agyMgr, transcriptPath: tr1, toolCall: { name: 'read_file', args: {} } }, home)
+  runAgyHook('stop', { conversationId: agyMgr, transcriptPath: tr1 }, home)
+  assert.deepEqual(readEvents(home), [])
 
-    // Disabled threshold does not warn
-    runAgyHook('post_tool_use', { conversationId: agyWorker1, transcriptPath: tr1, toolCall: { name: 'read_file', args: {} } }, home, { ZARVIS_WORKER_WARN_TOKENS: 'false' })
-    assert.deepEqual(readEvents(home), [])
+  // Disabled threshold does not warn
+  runAgyHook('post_tool_use', { conversationId: agyWorker1, transcriptPath: tr1, toolCall: { name: 'read_file', args: {} } }, home, { ZARVIS_WORKER_WARN_TOKENS: 'false' })
+  assert.deepEqual(readEvents(home), [])
 
-    // Worker 1 warns once on post_tool_use, not again on stop
-    runAgyHook('post_tool_use', { conversationId: agyWorker1, transcriptPath: tr1, toolCall: { name: 'read_file', args: {} } }, home)
-    runAgyHook('stop', { conversationId: agyWorker1, transcriptPath: tr1 }, home)
-    let evs = readEvents(home)
-    assert.equal(evs.length, 1)
-    assert.equal(evs[0].sessionId, agyWorker1)
-    assert.match(evs[0].text, /context at 230k tokens \(past 200k\)/)
+  // Worker 1 warns once on post_tool_use, not again on stop
+  runAgyHook('post_tool_use', { conversationId: agyWorker1, transcriptPath: tr1, toolCall: { name: 'read_file', args: {} } }, home)
+  runAgyHook('stop', { conversationId: agyWorker1, transcriptPath: tr1 }, home)
+  let evs = readEvents(home)
+  assert.equal(evs.length, 1)
+  assert.equal(evs[0].sessionId, agyWorker1)
+  assert.match(evs[0].text, /context at 230k tokens \(past 200k\)/)
 
-    // Worker 2 warns once on stop, not again on subsequent post_tool_use
-    const tr2 = path.join(workDir, 'agy2.jsonl')
-    await fsp.writeFile(tr2, `${agyStep(50_000, 190_000, 1)}\n`) // 240k
-    runAgyHook('stop', { conversationId: agyWorker2, transcriptPath: tr2 }, home)
-    runAgyHook('post_tool_use', { conversationId: agyWorker2, transcriptPath: tr2, toolCall: { name: 'read_file', args: {} } }, home)
-    evs = readEvents(home)
-    assert.equal(evs.length, 2)
-    assert.equal(evs[1].sessionId, agyWorker2)
-    assert.match(evs[1].text, /context at 240k tokens \(past 200k\)/)
-  } finally {
-    await fsp.rm(home, { recursive: true })
-    await fsp.rm(workDir, { recursive: true })
-  }
+  // Worker 2 warns once on stop, not again on subsequent post_tool_use
+  const tr2 = path.join(workDir, 'agy2.jsonl')
+  await fsp.writeFile(tr2, `${agyStep(50_000, 190_000, 1)}\n`) // 240k
+  runAgyHook('stop', { conversationId: agyWorker2, transcriptPath: tr2 }, home)
+  runAgyHook('post_tool_use', { conversationId: agyWorker2, transcriptPath: tr2, toolCall: { name: 'read_file', args: {} } }, home)
+  evs = readEvents(home)
+  assert.equal(evs.length, 2)
+  assert.equal(evs[1].sessionId, agyWorker2)
+  assert.match(evs[1].text, /context at 240k tokens \(past 200k\)/)
 })
 
 test('server /api/queue and /api/tree highlight worker context gauge past threshold while leaving manager gauge normal', async () => {
@@ -269,8 +254,5 @@ test('server /api/queue and /api/tree highlight worker context gauge past thresh
     assert.equal(tree.managers[0].children[0].ctx.workerWarn, true)
   } finally {
     await server.stop()
-    await fsp.rm(home, { recursive: true })
-    await fsp.rm(desktop, { recursive: true })
-    await fsp.rm(cliProjects, { recursive: true })
   }
 })

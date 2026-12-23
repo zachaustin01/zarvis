@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import {
   buildHandoffPrompt,
@@ -12,8 +11,9 @@ import {
 } from '../lib/handoff.mjs'
 import { addCue } from '../lib/cues.mjs'
 import { startServer } from './helpers/server.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
-const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-handoff-'))
+const tmp = () => tmpDir('zarvis-handoff-')
 
 test('resolveHandoffFolder and resolveReviewFolder respect live worktree vs repo root', async () => {
   const rootDir = await tmp()
@@ -22,20 +22,15 @@ test('resolveHandoffFolder and resolveReviewFolder respect live worktree vs repo
     if (!p) return ''
     try { return (await fsp.stat(p)).isDirectory() ? p : '' } catch { return '' }
   }
-  try {
-    const workerLive = { role: 'worker', cwd: wtDir, folder: rootDir }
-    assert.equal(await resolveHandoffFolder(workerLive, usable), wtDir)
-    assert.equal(await resolveReviewFolder(workerLive, usable), rootDir)
+  const workerLive = { role: 'worker', cwd: wtDir, folder: rootDir }
+  assert.equal(await resolveHandoffFolder(workerLive, usable), wtDir)
+  assert.equal(await resolveReviewFolder(workerLive, usable), rootDir)
 
-    const workerGoneWt = { role: 'worker', cwd: path.join(rootDir, 'missing-wt'), folder: rootDir }
-    assert.equal(await resolveHandoffFolder(workerGoneWt, usable), rootDir)
+  const workerGoneWt = { role: 'worker', cwd: path.join(rootDir, 'missing-wt'), folder: rootDir }
+  assert.equal(await resolveHandoffFolder(workerGoneWt, usable), rootDir)
 
-    const mgr = { role: 'manager', cwd: wtDir, folder: rootDir }
-    assert.equal(await resolveHandoffFolder(mgr, usable), rootDir)
-  } finally {
-    await fsp.rm(rootDir, { recursive: true, force: true })
-    await fsp.rm(wtDir, { recursive: true, force: true })
-  }
+  const mgr = { role: 'manager', cwd: wtDir, folder: rootDir }
+  assert.equal(await resolveHandoffFolder(mgr, usable), rootDir)
 })
 
 test('buildHandoffPrompt preserves worker parent tag, PR/MR, handoffNote, and bounds length', () => {
@@ -205,9 +200,5 @@ test('server: POST /api/handoff and GET /api/cues validate inputs, resolve folde
     assert.equal(missingSession.status, 404)
   } finally {
     await server.stop()
-    await fsp.rm(home, { recursive: true, force: true })
-    await fsp.rm(desktop, { recursive: true, force: true })
-    await fsp.rm(repoDir, { recursive: true, force: true })
-    await fsp.rm(wtDir, { recursive: true, force: true })
   }
 })

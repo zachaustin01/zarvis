@@ -1,17 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { launchOf, stoppedId, fromStopEntry, reconcile, liveTasks, finishedText, trackTasks, readAllTasks, tasksFile, MAX_TASK_AGE_MS } from '../lib/tasks.mjs'
 import { buildQueue, taskSummary } from '../lib/queue.mjs'
 import { renderRoster, renderMine } from '../lib/roster.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
 
 const SID = 'f6cce3a1-cd4c-4de5-bb8d-e7375ea36a85'
 const HOOK = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'hooks', 'zarvis-hook.mjs')
 const NOW = 1_800_000_000_000
-const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-tasks-'))
+const tmp = () => tmpDir('zarvis-tasks-')
 
 // Shapes copied from real transcripts (toolUseResult) and the hooks reference (Stop `background_tasks`).
 const bashLaunch = (extra = {}) => ({

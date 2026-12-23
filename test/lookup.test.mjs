@@ -2,14 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildLookup, findEntry, collectRows, cwdsOf, formatLookupEntry, agyParentProject } from '../lib/lookup.mjs'
 import fsp from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { runRoster, parseArgs, searchByTicket, searchEntries } from '../lib/roster-cli.mjs'
 import { scanAntigravitySessions } from '../lib/sessions.mjs'
+import { tmpDir } from './helpers/tmp.mjs'
+import { cli as runCli, id, workRec } from './helpers/fixtures.mjs'
 
-const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`
 const NOW = 1_800_000_000_000
-const rec = (n, extra = {}) => ({ sessionId: `local_${id(n)}`, cliSessionId: id(n), title: `Title ${n}`, cwd: `/work/proj${n}`, branch: `br${n}`, lastActivityAt: NOW - 60_000, ...extra })
+const rec = workRec(NOW)
 const IFACE = 1, MGR = 2, W = 3, LONE = 4, PINNED = 5, OLD = 6, ARCH = 7
 const noGit = async () => ''
 
@@ -105,10 +105,8 @@ test('the branch falls back to the checkout when the record has none', async () 
 })
 
 async function cli(args, w = world()) {
-  const out = []
-  const errs = []
-  const code = await runRoster(args, { deps: w, now: NOW, log: (l) => out.push(l), err: (l) => errs.push(l) })
-  return { code, out: out.join('\n'), err: errs.join('\n') }
+  const { code, out, err } = await runCli(runRoster, args, { deps: w, now: NOW })
+  return { code, out: out.join('\n'), err: err.join('\n') }
 }
 
 test('CLI get --json returns the joined entry; unknown id exits 1', async () => {
@@ -178,8 +176,8 @@ test('an aged-out classified Antigravity session takes lastActivityAt, title and
 
 test('collectRows and buildLookup preserve runtime, project, branch, and manager for aged-out Antigravity and CLI workers (#9)', async () => {
   const prevAgyHome = process.env.ANTIGRAVITY_HOME
-  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-lookup-agy-'))
-  process.env.ANTIGRAVITY_HOME = tmpDir
+  const agyHome = tmpDir('zarvis-lookup-agy-')
+  process.env.ANTIGRAVITY_HOME = agyHome
   try {
     const AGY_WORKER = 8
     const CLI_WORKER = 9
@@ -187,7 +185,7 @@ test('collectRows and buildLookup preserve runtime, project, branch, and manager
     const cliId = id(CLI_WORKER)
 
     // Write an Antigravity transcript for AGY_WORKER (subagent/swarm worker shape)
-    const trDir = path.join(tmpDir, 'brain', agyId, '.system_generated', 'logs')
+    const trDir = path.join(agyHome, 'brain', agyId, '.system_generated', 'logs')
     await fsp.mkdir(trDir, { recursive: true })
     const swarmBrief = 'run migrations on analytics db'
     const trLine = JSON.stringify({
@@ -247,7 +245,6 @@ test('collectRows and buildLookup preserve runtime, project, branch, and manager
   } finally {
     if (prevAgyHome === undefined) delete process.env.ANTIGRAVITY_HOME
     else process.env.ANTIGRAVITY_HOME = prevAgyHome
-    await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
   }
 })
 
@@ -256,32 +253,28 @@ test('agyParentProject and collectRows inherit the parent project for deleted An
   const workerId = '0a4d4dc3-2194-486b-a392-4bf1ffb6962f'
   const deletedWt = `/Users/u/.gemini/antigravity/worktrees/${coordId}/swarm-hooks-shared-c27b6d9e`
   const now = Date.now()
-  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-agy-wt-'))
-  try {
-    const coordTr = path.join(tmpDir, 'coord.jsonl')
-    const workerTr = path.join(tmpDir, 'worker.jsonl')
-    await fsp.writeFile(coordTr, JSON.stringify({ type: 'USER_INPUT', content: 'Coordinate' }) + '\n')
-    await fsp.writeFile(workerTr, JSON.stringify({ type: 'SYSTEM_MESSAGE', content: `[Message] sender=${coordId} content=You have just started. Your assignment (recorded on the board as #1 for @hooks): do work` }) + '\n')
+  const agyHome = tmpDir('zarvis-agy-wt-')
+  const coordTr = path.join(agyHome, 'coord.jsonl')
+  const workerTr = path.join(agyHome, 'worker.jsonl')
+  await fsp.writeFile(coordTr, JSON.stringify({ type: 'USER_INPUT', content: 'Coordinate' }) + '\n')
+  await fsp.writeFile(workerTr, JSON.stringify({ type: 'SYSTEM_MESSAGE', content: `[Message] sender=${coordId} content=You have just started. Your assignment (recorded on the board as #1 for @hooks): do work` }) + '\n')
 
-    const { rows, nodes } = await collectRows({
-      working: [
-        { sessionId: coordId, runtime: 'antigravity', state: 'working', at: now, seen: now, cwd: '/Users/u/Documents/GitHub/zarvis', transcriptPath: coordTr },
-        { sessionId: workerId, runtime: 'antigravity', state: 'idle', at: now, seen: now, cwd: deletedWt, transcriptPath: workerTr },
-      ],
-      records: [],
-      state: { overlays: {}, roles: {}, parked: {}, done: {} },
-      roles: {},
-      now,
-    })
+  const { rows, nodes } = await collectRows({
+    working: [
+      { sessionId: coordId, runtime: 'antigravity', state: 'working', at: now, seen: now, cwd: '/Users/u/Documents/GitHub/zarvis', transcriptPath: coordTr },
+      { sessionId: workerId, runtime: 'antigravity', state: 'idle', at: now, seen: now, cwd: deletedWt, transcriptPath: workerTr },
+    ],
+    records: [],
+    state: { overlays: {}, roles: {}, parked: {}, done: {} },
+    roles: {},
+    now,
+  })
 
-    const wRow = rows.find((r) => r.sessionId === workerId)
-    assert.ok(wRow, 'worker row present')
-    assert.equal(wRow.project, 'zarvis')
-    assert.equal(wRow.worktree, 'swarm-hooks-shared-c27b6d9e')
-    assert.equal(agyParentProject({ sessionId: workerId, cwd: deletedWt }, nodes, new Map(rows.map((r) => [r.sessionId, r]))), 'zarvis')
-  } finally {
-    await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
-  }
+  const wRow = rows.find((r) => r.sessionId === workerId)
+  assert.ok(wRow, 'worker row present')
+  assert.equal(wRow.project, 'zarvis')
+  assert.equal(wRow.worktree, 'swarm-hooks-shared-c27b6d9e')
+  assert.equal(agyParentProject({ sessionId: workerId, cwd: deletedWt }, nodes, new Map(rows.map((r) => [r.sessionId, r]))), 'zarvis')
 })
 
 test('formatLookupEntry projects consistent runtime, link, and project fields', () => {
@@ -451,11 +444,11 @@ test('CLI list --source filters Claude vs Antigravity and scans Antigravity sess
 
 test('scanAntigravitySessions discovers conversation from disk (#10)', async () => {
   const prevAgyHome = process.env.ANTIGRAVITY_HOME
-  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-agy-scan-'))
-  process.env.ANTIGRAVITY_HOME = tmpDir
+  const agyHome = tmpDir('zarvis-agy-scan-')
+  process.env.ANTIGRAVITY_HOME = agyHome
   try {
     const agyId = id(8)
-    const trDir = path.join(tmpDir, 'brain', agyId, '.system_generated', 'logs')
+    const trDir = path.join(agyHome, 'brain', agyId, '.system_generated', 'logs')
     await fsp.mkdir(trDir, { recursive: true })
     const line = JSON.stringify({
       step_index: 0,
@@ -481,7 +474,6 @@ test('scanAntigravitySessions discovers conversation from disk (#10)', async () 
   } finally {
     if (prevAgyHome === undefined) delete process.env.ANTIGRAVITY_HOME
     else process.env.ANTIGRAVITY_HOME = prevAgyHome
-    await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
   }
 })
 
@@ -490,32 +482,28 @@ test('agyParentProject and collectRows inherit the parent project for deleted An
   const workerId = '0a4d4dc3-2194-486b-a392-4bf1ffb6962f'
   const deletedWt = `/Users/u/.gemini/antigravity/worktrees/${coordId}/swarm-hooks-shared-c27b6d9e`
   const now = Date.now()
-  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-agy-wt-'))
-  try {
-    const coordTr = path.join(tmpDir, 'coord.jsonl')
-    const workerTr = path.join(tmpDir, 'worker.jsonl')
-    await fsp.writeFile(coordTr, JSON.stringify({ type: 'USER_INPUT', content: 'Coordinate' }) + '\n')
-    await fsp.writeFile(workerTr, JSON.stringify({ type: 'SYSTEM_MESSAGE', content: `[Message] sender=${coordId} content=You have just started. Your assignment (recorded on the board as #1 for @hooks): do work` }) + '\n')
+  const agyHome = tmpDir('zarvis-agy-wt-')
+  const coordTr = path.join(agyHome, 'coord.jsonl')
+  const workerTr = path.join(agyHome, 'worker.jsonl')
+  await fsp.writeFile(coordTr, JSON.stringify({ type: 'USER_INPUT', content: 'Coordinate' }) + '\n')
+  await fsp.writeFile(workerTr, JSON.stringify({ type: 'SYSTEM_MESSAGE', content: `[Message] sender=${coordId} content=You have just started. Your assignment (recorded on the board as #1 for @hooks): do work` }) + '\n')
 
-    const { rows, nodes } = await collectRows({
-      working: [
-        { sessionId: coordId, runtime: 'antigravity', state: 'working', at: now, seen: now, cwd: '/Users/u/Documents/GitHub/zarvis', transcriptPath: coordTr },
-        { sessionId: workerId, runtime: 'antigravity', state: 'idle', at: now, seen: now, cwd: deletedWt, transcriptPath: workerTr },
-      ],
-      records: [],
-      state: { overlays: {}, roles: {}, parked: {}, done: {} },
-      roles: {},
-      now,
-    })
+  const { rows, nodes } = await collectRows({
+    working: [
+      { sessionId: coordId, runtime: 'antigravity', state: 'working', at: now, seen: now, cwd: '/Users/u/Documents/GitHub/zarvis', transcriptPath: coordTr },
+      { sessionId: workerId, runtime: 'antigravity', state: 'idle', at: now, seen: now, cwd: deletedWt, transcriptPath: workerTr },
+    ],
+    records: [],
+    state: { overlays: {}, roles: {}, parked: {}, done: {} },
+    roles: {},
+    now,
+  })
 
-    const wRow = rows.find((r) => r.sessionId === workerId)
-    assert.ok(wRow, 'worker row present')
-    assert.equal(wRow.project, 'zarvis')
-    assert.equal(wRow.worktree, 'swarm-hooks-shared-c27b6d9e')
-    assert.equal(agyParentProject({ sessionId: workerId, cwd: deletedWt }, nodes, new Map(rows.map((r) => [r.sessionId, r]))), 'zarvis')
-  } finally {
-    await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
-  }
+  const wRow = rows.find((r) => r.sessionId === workerId)
+  assert.ok(wRow, 'worker row present')
+  assert.equal(wRow.project, 'zarvis')
+  assert.equal(wRow.worktree, 'swarm-hooks-shared-c27b6d9e')
+  assert.equal(agyParentProject({ sessionId: workerId, cwd: deletedWt }, nodes, new Map(rows.map((r) => [r.sessionId, r]))), 'zarvis')
 })
 
 test('roster flags without a subcommand apply to list', () => {
