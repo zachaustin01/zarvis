@@ -64,3 +64,20 @@ test('the Roles "parked" and "done" chips keep the project filter', async () => 
   }
   await app.click('#projbar', chip({ p: '' }))
 })
+
+test('a two-key chord is armed only while its hint shows', async () => {
+  await app.key('t')
+  await app.key('c')
+  assert.match(app.toast(), /^Classify:/)
+  await app.elapse(60000)
+  assert.equal(app.toast(), '')
+  const before = app.posts().length
+  await app.key('w')
+  assert.equal(app.posts().length, before, 'w after the hint faded classifies nothing')
+  await app.key('q')
+  await app.key('f')
+  await app.click('#list', { '.q': { dataset: { id: 'one' } }, '.ern': { dataset: { run: 'x' } } }) // its "Opening…" message replaces the hint
+  app.el('#sched').hidden = true
+  await app.key('s')
+  assert.equal(app.el('#sched').hidden, false, 's is the Schedule view again, not the sub-agents filter')
+})

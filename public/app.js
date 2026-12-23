@@ -16,12 +16,7 @@ let nodes = [] // the tree flattened in display order, for j/k
 let parkedList = [] // parked sessions, newest first: the Parked view
 let palette = null // the command palette while open: { q, key, idx, sig, back }
 let pick = null // the attach picker: { mgr, rows, checked, idx } for a manager, or { target, rows, idx } to choose a manager for one session
-let awaitingNew = false // after `n`: the next key picks the new session's role
-let awaitingNewRuntime = false // after `n` + role: the next key picks the runtime (a antigravity · c/space claude)
-let pendingNewRole = ''
-let awaitingHandoff = null // after `H` / `R` / Cue: { mode, sessionId, name, cueName } awaiting runtime (a / c)
-let awaitingRole = false // after `c`: the next key picks the role
-let awaitingFilter = false // after `f`: the next key picks a queue filter (c claude · a antigravity · m/w role · s sub-agents · x clear)
+let chord = null // after n, c, f, H, R or a cue: what the next key does, armed only while its hint shows (arm)
 let sel = null // sessionId of the selected row
 let renaming = null // sessionId being renamed
 let parking = null // the park modal: { sessionId, name } while open
@@ -1823,12 +1818,33 @@ function setQueue(q) {
   renderPalette()
 }
 
+const hideToast = () => {
+  chord = null
+  $('#toast').classList.remove('on')
+}
 function toast(msg, ms = 2600) {
+  chord = null // this message replaces any chord's hint
   const t = $('#toast')
   t.textContent = msg
   t.classList.add('on')
   clearTimeout(toast.t)
-  toast.t = setTimeout(() => t.classList.remove('on'), ms)
+  toast.t = setTimeout(hideToast, ms)
+}
+
+/** Show a two-key chord's hint and arm its second key until the hint goes. */
+function arm(hint, run) {
+  toast(hint, 60000)
+  chord = run
+}
+const RUNTIME_KEY = { a: 'antigravity', A: 'antigravity', c: 'claude', C: 'claude', ' ': 'claude', Spacebar: 'claude', Enter: 'claude' }
+/** The key after `n` + role, `H`, `R` or a cue: the runtime to launch in. */
+function armRuntime(what, launch) {
+  arm(`${what}: a antigravity · c claude (or Space/Enter) · Esc cancels`, (e) => {
+    const runtime = RUNTIME_KEY[e.key]
+    if (!runtime) return
+    e.preventDefault()
+    launch(runtime)
+  })
 }
 
 async function post(path, body) {
@@ -1906,9 +1922,7 @@ function startHandoff(mode = 'handoff', sessionId = '') {
   const r = sessionId ? items().find((x) => x.sessionId === sessionId) || selRow() : selRow()
   if (!r) return toast('Select a session first')
   if (mode === 'review' && !hasReviewTarget(r)) return toast('Select a worker with a branch or linked PR/MR to review')
-  awaitingHandoff = { mode, sessionId: r.sessionId, name: r.name, cueName: '' }
-  const label = mode === 'review' ? 'Review' : 'Hand off'
-  toast(`${label} “${r.name}”: a antigravity · c claude (or Space/Enter) · Esc cancels`, 60000)
+  armRuntime(`${mode === 'review' ? 'Review' : 'Hand off'} “${r.name}”`, (runtime) => launchHandoff(mode, r.sessionId, runtime))
 }
 
 async function lifecycle(path, body, label, back) {
@@ -2208,10 +2222,24 @@ function clearQueueFilters() {
   toast('Queue filters cleared')
 }
 
+const FILTER_KEY = {
+  c: () => toggleHarnessChoice('claude'),
+  a: () => toggleHarnessChoice('antigravity'),
+  m: () => toggleRoleKey('m'),
+  w: () => toggleRoleKey('w'),
+  s: () => toggleSubagentsHidden(),
+  v: () => toggleSubagentsHidden(),
+  x: () => clearQueueFilters(),
+  0: () => clearQueueFilters(),
+}
 const startFilter = () => {
   if (view !== 'queue') return toast('Queue filters apply to the queue (1 / q)')
-  awaitingFilter = true
-  toast('Filter: c claude · a antigravity · m managers · w workers · s sub-agents · x clear', 60000)
+  arm('Filter: c claude · a antigravity · m managers · w workers · s sub-agents · x clear', (e) => {
+    const run = FILTER_KEY[e.key]
+    if (!run) return
+    e.preventDefault()
+    run()
+  })
 }
 
 const stepProject = (d) => setProject(cycleProject(projectList().map((p) => p.project), activeProjects(), d))
@@ -2229,16 +2257,23 @@ const startRename = () => (selRow() ? ((renaming = sel), render()) : toast('Sele
 const startClassify = () => {
   const r = view === 'costs' ? csDrill && csItems()[csSel] : selRow()
   if (!r) return toast(view === 'costs' ? 'Open a row first (Enter), then select a session to classify' : 'Select a session to classify')
-  awaitingRole = true
   const hint = r.suggested ? `c confirm (${r.suggested}) · ` : ''
-  toast(`Classify: ${hint}i interface · m manager · w worker · x clear`)
+  arm(`Classify: ${hint}i interface · m manager · w worker · x clear`, (e) => {
+    const suggested = selRow()?.suggested
+    const role = { i: 'interface', m: 'manager', w: 'worker', x: '', ...(suggested ? { c: suggested, Enter: suggested, y: suggested } : {}) }[e.key]
+    if (role === undefined) return
+    e.preventDefault()
+    classifySel(role)
+  })
 }
-const startNew = () => {
-  awaitingNew = true
-  awaitingNewRuntime = false
-  pendingNewRole = ''
-  toast('New session as: i interface · m manager · w worker · p plain · Esc cancels', 60000)
-}
+const NEW_ROLE_KEY = { i: 'interface', m: 'manager', w: 'worker', p: '', Enter: '' }
+const startNew = () =>
+  arm('New session as: i interface · m manager · w worker · p plain · Esc cancels', (e) => {
+    const role = NEW_ROLE_KEY[e.key]
+    if (role === undefined) return
+    e.preventDefault()
+    armRuntime(`New ${role || 'plain session'}`, (runtime) => newSession(role, runtime))
+  })
 
 /** `i`: select the interface session; with several, each press goes to the next one. */
 function jumpToInterface() {
@@ -2524,9 +2559,7 @@ function runPalette(i) {
   if (id.startsWith('cue:')) {
     const cueName = id.slice(4)
     const r = selRow()
-    awaitingHandoff = { mode: 'cue', sessionId: r?.sessionId || '', name: r?.name || 'new session', cueName }
-    toast(`Cue “${cueName}”: a antigravity · c claude (or Space/Enter) · Esc cancels`, 60000)
-    return
+    return armRuntime(`Cue “${cueName}”`, (runtime) => launchHandoff('cue', r?.sessionId || '', runtime, cueName))
   }
   RUN[id]?.()
 }
@@ -2570,9 +2603,7 @@ window.addEventListener('keydown', (e) => {
   // Only a field being typed in (or an open dialog / the key sheet) keeps Tab for itself.
   if (e.target.closest?.('input,textarea,select,[contenteditable]') || pick || parking || $('#ovHelp').classList.contains('on')) return
   e.preventDefault()
-  awaitingNew = false
-  awaitingNewRuntime = false
-  awaitingRole = false
+  if (chord) hideToast()
   setView(nextView(view, e.shiftKey ? -1 : 1))
 }, true)
 
@@ -2591,67 +2622,10 @@ document.addEventListener('keydown', (e) => {
     else if (e.key === 'Escape') { renaming = null; render() }
     return
   }
-  if (awaitingNew) {
-    awaitingNew = false
-    if (e.key === 'Escape') {
-      $('#toast').classList.remove('on')
-      return
-    }
-    const role = { i: 'interface', m: 'manager', w: 'worker', p: '', Enter: '' }[e.key]
-    if (role !== undefined) {
-      e.preventDefault()
-      pendingNewRole = role
-      awaitingNewRuntime = true
-      const roleName = role ? role : 'plain session'
-      toast(`New ${roleName}: a antigravity · c claude (or Space/Enter) · Esc cancels`, 60000)
-      return
-    }
-    $('#toast').classList.remove('on')
-    return
-  }
-  if (awaitingNewRuntime) {
-    awaitingNewRuntime = false
-    $('#toast').classList.remove('on')
-    if (e.key === 'Escape') return
-    const runtime = { a: 'antigravity', A: 'antigravity', c: 'claude', C: 'claude', ' ': 'claude', Spacebar: 'claude', Enter: 'claude' }[e.key]
-    if (runtime !== undefined) {
-      e.preventDefault()
-      newSession(pendingNewRole, runtime)
-      return
-    }
-    return
-  }
-  if (awaitingHandoff) {
-    const h = awaitingHandoff
-    awaitingHandoff = null
-    $('#toast').classList.remove('on')
-    if (e.key === 'Escape') return
-    const runtime = { a: 'antigravity', A: 'antigravity', c: 'claude', C: 'claude', ' ': 'claude', Spacebar: 'claude', Enter: 'claude' }[e.key]
-    if (runtime !== undefined) {
-      e.preventDefault()
-      launchHandoff(h.mode, h.sessionId, runtime, h.cueName)
-      return
-    }
-    return
-  }
-  if (awaitingRole) {
-    awaitingRole = false
-    $('#toast').classList.remove('on')
-    const r = selRow()
-    const roleMap = { i: 'interface', m: 'manager', w: 'worker', x: '', ...(r?.suggested ? { c: r.suggested, Enter: r.suggested, y: r.suggested } : {}) }
-    const role = roleMap[e.key]
-    if (role !== undefined) { e.preventDefault(); classifySel(role) }
-    return
-  }
-  if (awaitingFilter) {
-    awaitingFilter = false
-    $('#toast').classList.remove('on')
-    if (e.key === 'Escape') return
-    if (e.key === 'c') { e.preventDefault(); return toggleHarnessChoice('claude') }
-    if (e.key === 'a') { e.preventDefault(); return toggleHarnessChoice('antigravity') }
-    if (e.key === 'm' || e.key === 'w') { e.preventDefault(); return toggleRoleKey(e.key) }
-    if (e.key === 's' || e.key === 'v') { e.preventDefault(); return toggleSubagentsHidden() }
-    if (e.key === 'x' || e.key === '0') { e.preventDefault(); return clearQueueFilters() }
+  if (chord) {
+    const run = chord
+    hideToast()
+    if (e.key !== 'Escape') run(e)
     return
   }
   const help = $('#ovHelp')

@@ -27,7 +27,7 @@ test('park keys: plain p opens the Parked view, Shift+P parks, in the code and i
 test('role filter keys: m / w toggle the queue filter after the n / c second-key branches, and are documented', async () => {
   const [app, html, readme] = await Promise.all([read('public/app.js'), read('public/index.html'), read('README.md')])
   const at = (s) => app.indexOf(s)
-  assert.ok(at("if (awaitingNew)") < at("e.key === 'm' || e.key === 'w'") && at("if (awaitingRole)") < at("e.key === 'm' || e.key === 'w'"))
+  assert.ok(at('if (chord) {') < at("e.key === 'm' || e.key === 'w'"))
   assert.match(sheet(html), /<kbd>m<\/kbd> <kbd>w<\/kbd><\/span><span class="kd">Queue role filter/)
   assert.match(readme, /`m`\/`w` queue role filter/)
 })
