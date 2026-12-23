@@ -32,9 +32,9 @@ import {
   summaryLine,
   writeMarker,
   endTurn,
+  mayPublish,
 } from '../lib/hook-common.mjs'
 import { questionMarker, stateMarker } from '../lib/markers.mjs'
-import { mayPublish } from '../lib/forge-commands.mjs'
 import { isSafeId, readHead, readJson, readTail, zarvisHome } from '../lib/files.mjs'
 
 /** One-line summary of Antigravity tool arguments. */
