@@ -1,6 +1,6 @@
 // What can be done to the selected session, and moving the selection.
 import { openSession } from './cards.js'
-import { post, copy, toast, armRuntime, $, esc, save } from './dom.js'
+import { post, copy, toast, classified, armRuntime, $, esc, save } from './dom.js'
 import { setRoleFilter, setHarnessFilter, setHideSubagents, setProject } from './filters.js'
 import { windowAround, fitCount } from './fx.js'
 import { hopLane } from './lanes.js'
@@ -192,7 +192,7 @@ export async function classifySel(role) {
   const r = selRow()
   if (!r) return
   const { ok, data } = await post('/api/classify', { sessionId: r.sessionId, role })
-  toast(ok ? (role ? `“${r.name}” is now ${/^[aeiou]/.test(role) ? 'an' : 'a'} ${role}` : `“${r.name}” unclassified`) : data.error || 'Classify failed')
+  toast(ok ? classified(r.name, role) : data.error || 'Classify failed')
   if (ok && r) {
     r.role = role || 'unclassified'
     render()

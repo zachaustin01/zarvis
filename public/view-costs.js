@@ -1,7 +1,7 @@
 // The Costs view: tokens and API-equivalent cost per project.
 import { openSession } from './cards.js'
 import { rangeOf, providerOfChoice, dayBars, dayLabel, usd, tok, mixSegments, share, PROVIDERS as COST_PROVIDERS, RANGES as COST_RANGES, stepIndex, pricingAttribution } from './costs.js'
-import { load, save, $, toast, esc, setHtml, post } from './dom.js'
+import { load, save, $, toast, classified, esc, setHtml, post } from './dom.js'
 import { paginate, pageOfIndex, clampPage } from './fx.js'
 import { PAGER_RESERVE, paintPager } from './paging.js'
 import { projectHue } from './projects.js'
@@ -286,7 +286,8 @@ $('#csSum').addEventListener('click', (e) => {
 async function classifyCost(id, role, parent = '') {
   const x = csItems().find((s) => s.sessionId === id)
   const { ok, data } = await post('/api/classify', { sessionId: id, role, ...(parent ? { parent } : {}) })
-  toast(ok ? `“${x?.name || 'Session'}” is now ${/^[aeiou]/.test(role) ? 'an' : 'a'} ${role}${parent ? ` of ${csGroups().find((g) => g.managerId === parent)?.name || 'that manager'}` : ''}` : data.error || 'Classify failed')
+  const manager = parent ? csGroups().find((g) => g.managerId === parent)?.name || 'that manager' : ''
+  toast(ok ? classified(x?.name || 'Session', role, manager) : data.error || 'Classify failed')
   loadTree()
   loadCosts(true)
   loadMgrCosts()

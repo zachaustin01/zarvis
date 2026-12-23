@@ -49,6 +49,9 @@ export function toast(msg, ms = 2600) {
   toast.t = setTimeout(hideToast, ms)
 }
 
+/** What the toast says once a session's role is set; an empty `role` cleared it. */
+export const classified = (name, role, manager = '') => (role ? `“${name}” is now ${/^[aeiou]/.test(role) ? 'an' : 'a'} ${role}${manager ? ` of ${manager}` : ''}` : `“${name}” unclassified`)
+
 /** Show a two-key chord's hint and arm its second key until the hint goes. */
 export function arm(hint, run) {
   toast(hint, 60000)
