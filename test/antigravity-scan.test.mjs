@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { findAntigravityTitleSync, MISS_TTL_MS } from '../lib/sessions.mjs'
+import { findAntigravityTitleSync, readAntigravityCwdsSync, MISS_TTL_MS } from '../lib/sessions.mjs'
 
 const ID = '44444444-4444-4444-8444-444444444444'
 
@@ -45,6 +45,23 @@ test('Antigravity title lookups: a miss is not retried for a while, and a change
     assert.equal(findAntigravityTitleSync(id), 'First')
     await fsp.writeFile(file, 'title:"Renamed"')
     assert.equal(findAntigravityTitleSync(id), 'Renamed')
+  } finally {
+    if (prior === undefined) delete process.env.ANTIGRAVITY_HOME
+    else process.env.ANTIGRAVITY_HOME = prior
+    await fsp.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Antigravity summary store: read from ANTIGRAVITY_HOME, long and percent-encoded workspace paths included', async () => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-agysummary-'))
+  const prior = process.env.ANTIGRAVITY_HOME
+  process.env.ANTIGRAVITY_HOME = dir
+  try {
+    const id = '66666666-6666-4666-8666-666666666666'
+    const uri = Buffer.from(`file:///work/My%20Projects/${'deep/'.repeat(30)}repo`)
+    assert.ok(uri.length > 127, 'needs a two-byte length')
+    await fsp.writeFile(path.join(dir, 'agyhub_summaries_proto.pb'), Buffer.concat([Buffer.from(`${id}:`), Buffer.from([(uri.length & 0x7f) | 0x80, uri.length >> 7]), uri]))
+    assert.equal(readAntigravityCwdsSync().get(id), `/work/My Projects/${'deep/'.repeat(30)}repo`)
   } finally {
     if (prior === undefined) delete process.env.ANTIGRAVITY_HOME
     else process.env.ANTIGRAVITY_HOME = prior
