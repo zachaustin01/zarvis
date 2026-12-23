@@ -221,3 +221,12 @@ test('a wrapped or API pull request is logged, as the link chips already counted
   assert.deepEqual(texts('env GH_TOKEN=x gh pr create --fill'), ['opened a PR'])
   assert.deepEqual(texts('gh api repos/o/r/pulls -f title=x'), ['opened a PR'])
 })
+
+test('CLI: --auto that cannot save exits 2', async () => {
+  const home = tmp()
+  fs.writeFileSync(path.join(home, 'state.json'), '{ nope')
+  const errors = []
+  const code = await runEvent(['--auto', 'off'], { home, env: {}, log: () => assert.fail('nothing to report'), err: (s) => errors.push(s) })
+  assert.equal(code, 2)
+  assert.match(errors[0], /^event: .*not valid JSON/)
+})
