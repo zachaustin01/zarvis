@@ -28,3 +28,11 @@ test('server: a port already in use ends with one plain line, not a stack trace'
     fs.rmSync(home, { recursive: true, force: true })
   }
 })
+
+test('server: pages and API answers refuse to be framed', async () => {
+  for (const p of ['/', '/api/tree', '/nope']) {
+    const res = await fetch(server.base + p)
+    assert.equal(res.headers.get('x-frame-options'), 'DENY', p)
+    assert.equal(res.headers.get('content-security-policy'), "frame-ancestors 'none'", p)
+  }
+})
