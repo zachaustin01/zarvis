@@ -28,8 +28,8 @@ until you do `doctor` warns that the installed ones are outdated. Then restart t
 ### Fixed
 
 - **Server:** refuses to be framed; answers 413 to an oversized request; says plainly that the port is in use; never
-  runs two scans at once; does not mistake a reused process id for a live holder; answers 400, not 500, to a POST body
-  that is not a JSON object.
+  runs two scans at once; does not mistake a reused process id for a live holder; answers 400 to a POST body that is not a
+  JSON object, or that acts on a session without a string `sessionId`.
 - **Dashboard:** keys in Schedule and Costs no longer act on the hidden Queue selection; a live update no longer
   ends a rename; a failed request no longer stops Costs polling or reports a successful Undo; clearing a role in Costs
   says the session is unclassified; the second key of `c` no longer classifies a session the selection moved to.
@@ -39,8 +39,9 @@ until you do `doctor` warns that the installed ones are outdated. Then restart t
 - **Hooks:** the blocked state clears when the approved call completes; merge requests are logged; hand-set settings
   survive state writes; role tags, run records and claim files are written whole; listing pull requests with `gh api`
   is not reported as opening one.
-- **Claims:** a `cd` before a git command is followed when deciding which checkout it writes; where the target cannot
-  be known (`$(…)`, a variable, `cd -`), the current checkout stays guarded.
+- **Claims:** `cd B && git …` with a literal, existing `B`, and `git -C B`, claim `B` instead of the current checkout.
+  Any other shape of `cd` keeps the current checkout guarded and also guards the directories the command names, so it can
+  ask when it did not need to. Only `git` written out in the command is seen, not git run by a script or `bash -c`.
 - **Antigravity:** sessions have their working directory, stay working until fully idle, and report long and
   encoded workspace paths.
 - **Doctor:** will not prune parked or done entries when it cannot read the session records.
