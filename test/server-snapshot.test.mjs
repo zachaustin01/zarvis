@@ -68,7 +68,7 @@ test('server: /api/tree sets runtime and link on archived parked sessions, and /
 
 test('server.mjs: tick() uses a single readWorldSnapshot() and archivedParked handles antigravity runtime', async () => {
   const src = await fsp.readFile(path.join(ROOT, 'server.mjs'), 'utf8')
-  const tickMatch = src.match(/async function tick\(\)\s*\{[\s\S]*?\n\}/)
+  const tickMatch = src.match(/async function scan\(\)\s*\{[\s\S]*?\n\}/)
   assert.ok(tickMatch, 'tick() exists')
   const tickBody = tickMatch[0]
   assert.match(tickBody, /readWorldSnapshot\(\)/)

@@ -24,6 +24,7 @@ import { buildHandoffPrompt, buildReviewPrompt, buildCuePrompt, resolveHandoffFo
 import { collectRows, cwdsOf, enrichAgyMeta, nameFn, withHolderLinks, agyParentProject, projectResolver } from './lib/lookup.mjs'
 import { contextOf, contextWindow, workerWarnTokens, applyWorkerWarn } from './lib/context.mjs'
 import { appVersion } from './lib/version.mjs'
+import { coalesce } from './lib/coalesce.mjs'
 import { roleRegistry } from './lib/registry.mjs'
 import { readState, setOverlay, setRole, parkSession, unparkSession, setDone, setAcked } from './lib/state.mjs'
 import { readClaims, claimView, realDeps, psLstart } from './lib/claims.mjs'
@@ -512,7 +513,7 @@ const ROSTER_FILE = path.join(ZARVIS_HOME, 'roster.md')
 // How a new manager runs the roster CLI for its own view (`mine`): this clone's script, by absolute path.
 const ROSTER_CMD = `node "${path.join(path.dirname(fileURLToPath(import.meta.url)), 'scripts', 'roster.mjs')}"`
 let lastRoster = ''
-async function writeRoster() {
+const writeRoster = coalesce(async () => {
   const snap = await readWorldSnapshot()
   const text = renderRoster(await currentTree(snap), await currentClaims(snap), Date.now(), await currentResources(snap))
   if (text === lastRoster) return
@@ -521,7 +522,7 @@ async function writeRoster() {
   await fsp.writeFile(tmp, text)
   await fsp.rename(tmp, ROSTER_FILE)
   lastRoster = text
-}
+})
 
 /** A tree node by CLI session id, for opening sessions that have no queue row. */
 async function findInTree(sessionId) {
@@ -647,7 +648,9 @@ async function unparkResumed(snap) {
   }
 }
 
-async function tick() {
+const tick = coalesce(scan)
+
+async function scan() {
   try {
     const scanStart = Date.now() // before the markers are read: a marker written after this shows up next scan as new
     const snap = await readWorldSnapshot()
