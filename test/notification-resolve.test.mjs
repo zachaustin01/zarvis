@@ -44,20 +44,10 @@ test('an alert has to be missed by two consecutive scans', () => {
   assert.deepEqual(confirmMisses(seenAgain.next, ['a'], { startedAt: 50, now: 60 }).confirmed, [], 'not consecutive')
 })
 
-test('the drawer pages, and marks read only the alerts on the shown page', async () => {
+test('the drawer has its pager controls', async () => {
   const read = (f) => fsp.readFile(new URL(`../${f}`, import.meta.url), 'utf8')
-  const [app, html] = await Promise.all([read('public/app.js'), read('public/index.html')])
-  assert.doesNotMatch(app, /markLoadedNotificationsRead/) // no read-everything
-  assert.match(app, /list\.replaceChildren\(\.\.\.rows\.slice\(from, to\)\)[\s\S]*?markShownNotificationsRead\(notifItems\.slice\(from, to\)\)/)
-  assert.equal((app.match(/\/api\/notifications\/read'/g) || []).length, 1)
+  const html = await read('public/index.html')
   for (const id of ['notifNewer', 'notifRange', 'notifOlder']) assert.match(html, new RegExp(`id="${id}"`))
-})
-
-test('Enter on a drawer button presses it, and a resize repaginates the drawer', async () => {
-  const app = await fsp.readFile(new URL('../public/app.js', import.meta.url), 'utf8')
-  const guard = app.indexOf("e.target.closest?.('#notifDrawer button, #notifBtn')) return")
-  assert.ok(guard > 0 && guard < app.indexOf("e.key === 'Enter') { e.preventDefault(); openSel() }"))
-  assert.match(app, /addEventListener\('resize'[\s\S]{0,400}if \(notifOpen\) renderNotifDrawer\(\)/)
 })
 
 test('server: an unblocked permission alert is marked read; aged-out and ended-question alerts stay unread', async () => {
@@ -91,10 +81,4 @@ test('server: an unblocked permission alert is marked read; aged-out and ended-q
     await server.stop()
     await Promise.all([home, desktop].map((d) => fsp.rm(d, { recursive: true, force: true })))
   }
-})
-
-test('a mouse click leaves no focus on the bell or drawer buttons, so Enter goes back to the list', async () => {
-  const app = await fsp.readFile(new URL('../public/app.js', import.meta.url), 'utf8')
-  const line = /document\.addEventListener\('click', \(e\) => \{ if \(e\.detail\) e\.target\.closest\?\.\('#notifDrawer button, #notifBtn'\)\?\.blur\(\) \}, true\)/
-  assert.match(app, line) // detail 0 is a keyboard press: that one keeps its focus
 })

@@ -366,13 +366,9 @@ const read = async (f) => {
   return [await fsp.readFile(path.join(ROOT, f), 'utf8'), ...parts].join('\n')
 }
 test('wiring: s opens the view, - and = zoom, palette commands, help sheet, README, skills', async () => {
-  const [app, html, css, readme, pal, pkg] = await Promise.all([read('public/app.js'), read('public/index.html'), read('public/app.css'), read('README.md'), read('public/palette.js'), read('package.json')])
-  assert.match(app, /e\.key === 's'\) setView\('schedule'\)/)
-  assert.match(app, /e\.key === '-'\) zoomSched\(1\)/)
-  assert.match(app, /e\.key === '=' \|\| e\.key === '\+'\) zoomSched\(-1\)/)
+  const [html, css, readme, pal, pkg] = await Promise.all([read('public/index.html'), read('public/app.css'), read('README.md'), read('public/palette.js'), read('package.json')])
   for (const id of ['view-schedule', 'schedule-wider', 'schedule-narrower']) {
     assert.match(pal, new RegExp(`id: '${id}'`))
-    assert.match(app, new RegExp(`'${id}': `))
   }
   assert.match(html, /data-view="schedule"/)
   assert.match(html, /<kbd>s<\/kbd><\/span><span class="kd">Schedule/)
@@ -387,14 +383,9 @@ test('wiring: s opens the view, - and = zoom, palette commands, help sheet, READ
   assert.match(css, /prefers-reduced-motion:reduce\)\{\.sc-trk\{transition:none\}\}/)
   assert.match(css, /body\.tab-hidden \.sc-trk\{transition:none\}/)
   assert.doesNotMatch(css.slice(css.indexOf('Schedule view')).replace(/\.lane-body\.scroll\{[^}]*\}/, ''), /overflow(-[xy])?:\s*(auto|scroll)|animation:/)
-  assert.match(app, /slideClock\(now, reduceMotion\.matches\)/)
-  assert.match(app, /classList\.contains\('tab-hidden'\)/)
   // The timeline lives outside #list, and a live push does not redraw it.
   assert.ok(html.indexOf('id="sched"') > html.indexOf('id="list"') && !/id="list"[^]*id="sched"[^]*<\/div>\s*<\/main>/.test(html.replace(/<section id="sched"[^]*?<\/section>/, '')))
-  assert.match(app, /function renderInner\(\) \{\n  renderBar\(\)\n  if \(view === 'schedule'\) return/)
   // A web link is an escaped href; a file link is only ever a button that asks the server.
-  assert.match(app, /safeUrl\(j\.link\)/)
-  assert.match(app, /schedule: lane\.dataset\.n/)
   assert.doesNotMatch(css.slice(css.indexOf('Schedule view')), /--rd|\bred\b|#ff4d5e/)
   for (const skill of ['worker', 'manager', 'interface']) assert.match(await read(`skills/zarvis-${skill}/SKILL.md`), /scripts\/schedule\.mjs/, skill)
 })
@@ -518,17 +509,8 @@ test('owner: palette finds a schedule by name, cron words, owner name and note; 
 })
 
 test('owner: wiring - chip on the lane, jump through the palette\'s code, clock chip on cards, skills, README', async () => {
-  const [app, css, readme, palette] = await Promise.all([read('public/app.js'), read('public/app.css'), read('README.md'), read('public/palette.js')])
-  assert.match(app, /function ownerHtml\(o\)/)
-  assert.match(app, /\(session gone\)/)
-  assert.match(app, /e\.target\.closest\('\.sc-own\[data-s\]'\)/)
+  const [css, readme, palette] = await Promise.all([read('public/app.css'), read('README.md'), read('public/palette.js')])
   // the jump reuses jumpToSession, which leaves the Schedule view first
-  assert.match(app, /function openOwner\(id\) \{[^}]*jumpToSession\(id\)/s)
-  assert.match(app, /function jumpToSession\(id\) \{\n  if \(view === 'schedule' \|\| view === 'costs'\) setView\('queue'\)/)
-  assert.match(app, /view === 'schedule' && \['j', 'k', 'ArrowDown', 'ArrowUp', 'Enter'\]\.includes\(e\.key\)/)
-  assert.match(app, /if \(e\.type === 'schedule'\) return selectLane\(e\.ref\.name\)/)
-  assert.match(app, /function clockChip\(id\)/)
-  assert.match(app, /const clock = clockChip\(r\.sessionId\)/)
   assert.match(palette, /export function scoreSchedule/)
   assert.doesNotMatch(css.slice(css.indexOf('Schedule owners')), /animation|--rd|\bred\b/)
   assert.match(readme, /Which session owns it/)

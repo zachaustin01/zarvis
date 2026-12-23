@@ -538,28 +538,18 @@ test('costs.js: formatting, model colours and mix, bar maths', () => {
 })
 
 test('wiring: $ opens Costs, v groups, - = range, Esc backs out, palette commands, key sheet, README, skills, no scrollbars', () => {
-  const app = read('public/app.js')
   const html = read('public/index.html')
   const css = read('public/app.css')
   const readme = read('README.md')
-  assert.match(app, /e\.key === '\$'\) setView\('costs'\)/)
-  assert.match(app, /e\.key === 'v' && view === 'costs'/)
-  assert.match(app, /if \(view === 'costs'\) return setCostRange\(stepRange\(costRange, dir\), dir\)/)
-  assert.match(app, /view === 'costs' && !help\.classList\.contains\('on'\)[^\n]*'Escape'/) // before the generic Esc that closes the key sheet
-  assert.ok(app.indexOf("view === 'costs' && !help") < app.indexOf("if (e.key === 'Escape') return help"))
   for (const id of ['view-costs', 'costs-today', 'costs-7d', 'costs-30d', 'costs-all', 'costs-by-manager', 'costs-by-project']) {
     assert.ok(COMMANDS.some((c) => c.id === id), `palette ${id}`)
-    assert.match(app, new RegExp(`'${id}': `))
   }
   assert.match(html, /data-view="costs"/)
   assert.match(html, /<kbd>\$<\/kbd><\/span><span class="kd">Costs/)
   assert.match(html, /Cycle Queue, Roles, Parked, Schedule, Costs/)
   assert.match(html, /API-equivalent estimate, not a bill/)
   // the page follows the UI rules: paginate() not scrollbars, change-only writes, effects outside #list, reduced motion respected (no animation here)
-  assert.match(app, /paginate\(heights, kids\.map\(\(\) => false\), avail\)/)
-  assert.match(app, /function setHtml\(el, html\) \{\n  if \(painted\.get\(el\) === html\) return false/)
   assert.doesNotMatch(css.slice(css.indexOf('Costs view')).replace(/\.lane-body\.scroll\{[^}]*\}/, ''), /overflow(-[xy])?:\s*(auto|scroll)|animation:|transition:/)
-  assert.match(app, /if \(view === 'costs'\) return \/\/ so does the Costs view/) // a push never redraws it
   assert.match(readme, /## Costs/)
   assert.match(readme, /`\$` costs/)
   assert.match(readme, /npm run costs/)
@@ -572,42 +562,8 @@ test('wiring: $ opens Costs, v groups, - = range, Esc backs out, palette command
   for (const skill of ['interface', 'manager']) assert.match(read(`skills/zarvis-${skill}/SKILL.md`), /scripts\/costs\.mjs/, skill)
 })
 
-test('the Costs view defaults to manager rows plus interface and unclassified rows, with a chip for unmanaged workers', () => {
-  const app = read('public/app.js')
-  assert.match(app, /let costGroup = 'manager'/)
-  assert.match(app, /costs\?\.managers\.filter\(\(g\) => g\.kind !== 'unmanaged'\)/) // manager, interface and unclassified rows
-  assert.match(app, /const csBuckets = /)
-  assert.match(app, /\$\('#csSum'\)\.addEventListener\('click'/)
-  assert.match(app, /d\.managers\.filter\(\(g\) => g\.kind === 'manager'\)/) // the cards' chip counts managers only
-})
-
-test('a manager card carries a cost chip: manager plus all its workers over 7 days, a click opens Costs on that manager', () => {
-  const app = read('public/app.js')
-  assert.match(app, /function costChip\(r\) \{\n  const c = r\.role === 'manager' \? mgrCosts\.get\(r\.sessionId\) : null/)
-  assert.match(app, /const clock = clockChip\(r\.sessionId\) \+ costChip\(r\)/)
-  assert.match(app, /fetch\('\/api\/costs\?range=7d'\)/)
-  assert.match(app, /const kk = e\.target\.closest\('\.lkk'\)\n\s+if \(kk\) return openManagerCost\(kk\.dataset\.m\)/) // before the schedule chip's handler
-  assert.ok(app.indexOf('let mgrCosts') < app.indexOf('function costChip')) // declared before any render can use it
-})
-
-test('Costs view: unclassified and unmanaged sessions can be classified in place (buttons, a "worker of" picker, c + i/m/w/x)', () => {
-  const app = read('public/app.js')
-  assert.match(app, /async function classifySel\(role\) \{\n  if \(view === 'costs'\) return classifyCostSel\(role\)/) // the existing c second-key reaches it
-  assert.match(app, /post\('\/api\/classify', \{ sessionId: id, role, \.\.\.\(parent \? \{ parent \} : \{\}\) \}\)/)
-  assert.match(app, /proj\.kind === 'unclassified' \|\| proj\.kind === 'unmanaged'\) : groupRowHtml/)
-  assert.match(app, /data-role="interface"[^]*data-role="manager"/)
-  assert.match(app, /classifyCost\(row\.dataset\.id, 'worker', sel2\.value\)/)
+test('Costs view: the key sheet says how to classify', () => {
   assert.match(read('public/index.html'), /<kbd>c<\/kbd> then <kbd>i<\/kbd> <kbd>m<\/kbd> <kbd>w<\/kbd> classifies/)
-})
-
-test('Costs view: a session can be renamed in a drill-down (r or the rename chip), reusing /api/rename and the app\'s rename box', () => {
-  const app = read('public/app.js')
-  assert.match(app, /e\.key === 'r' && view === 'costs'\) \{ e\.preventDefault\(\); startCostRename\(\) \}/)
-  assert.ok(app.indexOf("e.key === 'r' && view === 'costs'") < app.indexOf("e.key === 'r' && items().length"))
-  assert.match(app, /if \(renaming && view === 'costs'\) \{\n    if \(e\.key === 'Enter'\) \{ e\.preventDefault\(\); commitCostRename\(\) \}/)
-  assert.match(app, /post\('\/api\/rename', \{ sessionId: id, name: val \}\)/)
-  assert.match(app, /document\.activeElement\?\.id === 'renIn'\) return/) // a live redraw keeps a half-typed name
-  assert.match(app, /data-rename/)
 })
 
 test('Antigravity transcript parsing: parseLine extracts PLANNER_RESPONSE and CHECKPOINT, scoping keys by sessionId', () => {

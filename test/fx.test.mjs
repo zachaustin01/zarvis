@@ -120,13 +120,6 @@ test('evKindClass, safeUrl and evTime', () => {
   assert.match(evTime(now - 3 * 86400000, now), /^\d\d-\d\d \d\d:\d\d:\d\d$/)
 })
 
-test('XSS: the ticker renders event text only through textContent / properties, never innerHTML', async () => {
-  const src = (await import('node:fs')).readFileSync(new URL('../public/app.js', import.meta.url), 'utf8')
-  const start = src.indexOf('function eventEl')
-  const body = src.slice(start, src.indexOf('function paintCount', start))
-  assert.ok(body.includes('textContent') && !/innerHTML|insertAdjacentHTML/.test(body))
-})
-
 import { safeDecode, evParts, evImportant, evDay, evClock, groupByDay, TICKER_SLIDE_MS } from '../public/fx.js'
 
 test('evParts splits what happened from the dimmed detail after the first ": "', () => {

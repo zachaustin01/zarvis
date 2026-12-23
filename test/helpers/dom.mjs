@@ -1,6 +1,8 @@
 // A just-big-enough DOM, so the browser code in public/ runs under `node --test`: no dependencies, no layout.
 // Elements keep what is written to them (innerHTML, classes, listeners) and measure as zero; nothing parses HTML.
 
+const layout = { row: 0 } // what every element reports as its offsetHeight
+
 class El {
   constructor(tag = 'div') {
     this.tagName = tag.toUpperCase()
@@ -40,13 +42,13 @@ class El {
   querySelectorAll() { return [] }
   closest() { return null }
   contains() { return false }
-  append() {}
-  appendChild() {}
-  prepend() {}
-  replaceChildren() {}
+  append(...c) { this.children.push(...c) }
+  appendChild(c) { this.children.push(c) }
+  replaceChildren(...c) { this.children = c }
+  get offsetHeight() { return layout.row }
   remove() { this.removed = true }
-  setAttribute() {}
-  getAttribute() { return null }
+  setAttribute(k, v) { (this.attributes ||= {})[k] = String(v) }
+  getAttribute(k) { return this.attributes?.[k] ?? null }
   focus() {}
   blur() {}
   select() {}
@@ -102,6 +104,8 @@ export async function boot({ routes = {}, storage = {} } = {}) {
     if (s === '.ov.on') return [...els.entries()].find(([k, e]) => k.startsWith('#ov') && e.classList.contains('on'))?.[1] ?? null
     return el(s)
   }
+  const pills = ['queue', 'tree', 'parked', 'schedule', 'costs'].map((view) => Object.assign(new El('button'), { dataset: { view } }))
+  doc.querySelectorAll = (s) => (s === '.pill[data-view]' ? pills : [])
   doc.createElement = (tag) => new El(tag)
   doc.createElementNS = (_ns, tag) => new El(tag)
 
@@ -122,7 +126,7 @@ export async function boot({ routes = {}, storage = {} } = {}) {
     document: doc,
     window: globalThis,
     navigator: { clipboard: { writeText: async (t) => calls.push({ method: 'COPY', url: '', body: t }) } },
-    location: { pathname: '/', search: '', replace() {} },
+    location: { pathname: '/', search: '', replace: (url) => calls.push({ method: 'GO', url, path: url }) },
     history: { replaceState() {} },
     localStorage: { getItem: (k) => storage[k] ?? null, setItem: (k, v) => { storage[k] = String(v) } },
     innerWidth: 1280,
@@ -158,6 +162,11 @@ export async function boot({ routes = {}, storage = {} } = {}) {
 
   return {
     el,
+    doc,
+    win,
+    layout,
+    /** The view whose header pill is lit. */
+    view: () => pills.find((p) => p.classList.contains('on'))?.dataset.view ?? 'queue',
     storage,
     body,
     calls,
@@ -186,7 +195,7 @@ export async function boot({ routes = {}, storage = {} } = {}) {
     },
     /** Click inside `selector`: `hits` maps a CSS selector to what `closest` finds for it from the clicked node. */
     async click(selector, hits, mods = {}) {
-      el(selector).fire('click', { target: { tagName: 'SPAN', closest: (s) => hits[s] ?? null }, detail: 1, ...mods })
+      el(selector).fire('click', { target: { tagName: 'SPAN', closest: (s) => hits[s] ?? null }, detail: 1, shiftKey: false, metaKey: false, ctrlKey: false, ...mods })
       await settle()
     },
     /** Run the pending timers that wait `ms` (a toast fading, say). */
