@@ -371,3 +371,19 @@ test('lookup and roster include concise PR/MR summaries', async () => {
   }, 'm1')
   assert.match(roster, /PR #10: CI fail \(2\)/)
 })
+
+test('allow-host and remove-host report a corrupt state.json in one line and leave it alone', async (t) => {
+  const { runScmCli } = await import('../lib/scm-cli.mjs')
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-scm-cli-'))
+  t.after(() => fsp.rm(home, { recursive: true, force: true }))
+  const file = path.join(home, 'state.json')
+  await fsp.writeFile(file, '{ nope')
+  for (const cmd of ['allow-host', 'remove-host']) {
+    const errors = []
+    const code = await runScmCli([cmd, 'git.example.com'], { home, log: () => {}, errLog: (s) => errors.push(s) })
+    assert.equal(code, 2)
+    assert.equal(errors.length, 1)
+    assert.match(errors[0], /^zarvis scm: .*state\.json is not valid JSON/)
+    assert.equal(await fsp.readFile(file, 'utf8'), '{ nope')
+  }
+})
