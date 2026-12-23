@@ -753,6 +753,11 @@ body.lanes-on .projbar{max-width:1880px}
 .lane-nav [role=button]{cursor:pointer;font-size:16px;line-height:1;padding:0 8px;color:var(--cy);user-select:none}
 .lane-nav [role=button].dim{color:var(--t3);cursor:default}
 .lane-nav [role=button]:hover:not(.dim){color:var(--t1)}
+.lane-body.scroll{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
+.lane-body.scroll::-webkit-scrollbar{display:none}
+.lane-body.more-up{-webkit-mask-image:linear-gradient(transparent,#000 18px);mask-image:linear-gradient(transparent,#000 18px)}
+.lane-body.more-down{-webkit-mask-image:linear-gradient(#000 calc(100% - 28px),transparent);mask-image:linear-gradient(#000 calc(100% - 28px),transparent)}
+.lane-body.more-up.more-down{-webkit-mask-image:linear-gradient(transparent,#000 18px,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(transparent,#000 18px,#000 calc(100% - 28px),transparent)}
 .lane-attn{--lc:var(--am)}.lane-work{--lc:var(--cy)}.lane-rest{--lc:var(--t3)}
 .lane .hd.sec{margin-top:12px;font-size:11px}.lane .hd.sec:first-child{margin-top:0}
 .lane-empty{padding:18px 4px;font-size:13px}

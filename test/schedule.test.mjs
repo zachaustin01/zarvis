@@ -386,7 +386,7 @@ test('wiring: s opens the view, - and = zoom, palette commands, help sheet, READ
   assert.match(css, /\.sc-trk\{[^}]*transform:translateX\(var\(--sx\)\);transition:transform 1s linear/)
   assert.match(css, /prefers-reduced-motion:reduce\)\{\.sc-trk\{transition:none\}\}/)
   assert.match(css, /body\.tab-hidden \.sc-trk\{transition:none\}/)
-  assert.doesNotMatch(css.slice(css.indexOf('Schedule view')), /overflow(-[xy])?:\s*(auto|scroll)|animation:/)
+  assert.doesNotMatch(css.slice(css.indexOf('Schedule view')).replace(/\.lane-body\.scroll\{[^}]*\}/, ''), /overflow(-[xy])?:\s*(auto|scroll)|animation:/)
   assert.match(app, /slideClock\(now, reduceMotion\.matches\)/)
   assert.match(app, /classList\.contains\('tab-hidden'\)/)
   // The timeline lives outside #list, and a live push does not redraw it.

@@ -29,7 +29,15 @@ env -i HOME="$ZARVIS_SANDBOX" PATH="$PATH" npm run setup
 env -i HOME="$ZARVIS_SANDBOX" PATH="$PATH" ZARVIS_PORT=5275 ZARVIS_DRY_OPEN=1 npm start
 ```
 
-The dashboard at <http://127.0.0.1:5275> starts empty, apart from your real one on 5274. To put a session on it, send the hook a [fake payload](docs/hook.md) with the same `HOME`. `ZARVIS_DRY_OPEN=1` stops **Enter** from opening the real desktop app.
+The dashboard at <http://127.0.0.1:5275> starts empty, apart from your real one on 5274. `ZARVIS_DRY_OPEN=1` stops **Enter** from opening the real desktop app.
+
+To check that a hook reaches it, pipe the hook a [fake payload](docs/hook.md) from another terminal in the clone. Keep the `env -i`: setting only `HOME` in a shell that exports `ZARVIS_HOME` writes to your real one. In that terminal, set `ZARVIS_SANDBOX` to the same directory first.
+
+```bash
+echo '{"session_id":"00000000-0000-4000-8000-000000000001","cwd":"/path/to/repo","message":"Claude needs your permission to use Bash"}' | env -i HOME="$ZARVIS_SANDBOX" PATH="$PATH" node hooks/zarvis-hook.mjs set
+```
+
+The dashboard then shows the hook as live. The Queue stays empty, because the sandbox has no desktop session records.
 
 If you already ran setup from the wrong clone, run `npm run setup` again from the clone you want live (add `--mode plugin --write-env` if you use plugin mode).
 

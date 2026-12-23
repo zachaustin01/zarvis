@@ -204,6 +204,7 @@ export const COMMANDS = [
   { id: 'classify-group', group: 'Classify', label: 'Roles: make every unclassified a worker', key: 'C' },
   { id: 'rail', group: 'Screen', label: 'Toggle project rail', key: 'b' },
   { id: 'queue-lanes', group: 'Screen', label: 'Queue: three lanes or the single list', key: 'l', words: 'lanes columns board kanban layout list needs working idle' },
+  { id: 'queue-scroll', group: 'Screen', label: 'Queue lanes: scroll or turn pages', key: '', words: 'lanes scrolling paging feature flag' },
   { id: 'ticker', group: 'Screen', label: 'Toggle event ticker', key: 'e' },
   { id: 'events', group: 'Screen', label: 'Open event list', key: 'E', words: 'events recent history' },
   { id: 'notifications', group: 'Screen', label: 'Toggle notification center', key: 'N', words: 'notifications alerts bell desktop' },
