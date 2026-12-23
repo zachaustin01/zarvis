@@ -40,3 +40,11 @@ test('server: a change posted here shows in the tree at once, though the tree is
   assert.equal((await post('/api/rename', { sessionId: id, name: 'Renamed' })).status, 200)
   assert.equal((await (await fetch(`${server.base}/api/tree`)).json()).managers[0].name, 'Renamed')
 })
+
+test('server: a POST whose body is JSON but not an object is a 400, not a 500', async () => {
+  for (const body of ['null', '7', '"x"']) {
+    const res = await fetch(`${server.base}/api/rename`, { method: 'POST', headers: { 'content-type': 'application/json', origin: server.base }, body })
+    assert.equal(res.status, 400, body)
+    assert.deepEqual(await res.json(), { error: 'request body must be a JSON object' })
+  }
+})

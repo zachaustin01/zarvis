@@ -207,11 +207,15 @@ function readJson(req) {
       else chunks.push(c)
     })
     req.on('end', () => {
+      let body
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'))
+        body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
       } catch {
-        reject(Object.assign(new Error('request body is not valid JSON'), { status: 400 }))
+        return reject(Object.assign(new Error('request body is not valid JSON'), { status: 400 }))
       }
+      // Every handler reads named fields, so `null` or a bare value is the caller's mistake, not a crash.
+      if (!body || typeof body !== 'object') return reject(Object.assign(new Error('request body must be a JSON object'), { status: 400 }))
+      resolve(body)
     })
     req.on('error', reject)
   })
