@@ -113,3 +113,14 @@ test('buildClaimsContext, runAutoEvents, and runAutoLinks are fail-safe', async 
   await runAutoEvents({ tool_name: 'Read', tool_input: { file_path: '/x' } }, '/tmp/h')
   await runAutoLinks({ tool_name: 'Bash', tool_input: { command: 'ls' } }, '/tmp/h')
 })
+
+test('runAutoEvents logs a GitLab merge request, by subcommand or API', async () => {
+  const { runAutoEvents } = await import('../lib/hook-common.mjs')
+  const { readEvents } = await import('../lib/events.mjs')
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'zarvis-mr-'))
+  for (const command of ['glab mr create --fill', 'glab api projects/1/merge_requests -f title=x']) {
+    await runAutoEvents({ session_id: 'aaaaaaaa-0000-4000-8000-000000000000', tool_name: 'Bash', tool_input: { command } }, home)
+  }
+  assert.deepEqual(readEvents(home).map((e) => e.text), ['opened an MR', 'opened an MR'])
+  await fsp.rm(home, { recursive: true, force: true })
+})

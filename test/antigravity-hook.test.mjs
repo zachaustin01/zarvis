@@ -933,9 +933,10 @@ test('Antigravity post_tool_use wires runAutoLinks for user-facing artifacts, HT
       { url: 'https://gitlab.example.com/team/zarvis/-/merge_requests/20', label: 'MR !20' },
     ])
     const events = readEvents(home)
-    assert.equal(events.length, 1)
-    assert.equal(events[0].kind, 'pr')
-    assert.equal(events[0].url, 'https://github.com/zachaustin01/zarvis/pull/16')
+    assert.deepEqual(events.map((e) => [e.kind, e.url]), [
+      ['pr', 'https://github.com/zachaustin01/zarvis/pull/16'],
+      ['pr', 'https://gitlab.example.com/team/zarvis/-/merge_requests/20'],
+    ])
   } finally {
     if (prevHome === undefined) delete process.env.ZARVIS_HOME
     else process.env.ZARVIS_HOME = prevHome
