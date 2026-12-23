@@ -602,3 +602,13 @@ test('owner: ownerInfo and GET /api/schedule resolve live Antigravity sessions i
     await server.stop()
   }
 })
+
+test('ownerInfo classifies a view\'s sessions once, however many jobs it names', () => {
+  let reads = 0
+  const roles = new Proxy({ [CLI]: { role: 'manager' } }, { ownKeys: (o) => (reads++, Reflect.ownKeys(o)) })
+  const ctx = { ...world([rec(CLI), rec(CLI2)]), roles }
+  assert.equal(ownerInfo({ session: CLI, app: '' }, ctx).role, 'manager')
+  assert.equal(ownerInfo({ session: CLI2, app: '' }, ctx).role, 'unclassified')
+  assert.equal(ownerInfo({ session: CLI, app: '' }, ctx).role, 'manager')
+  assert.equal(reads, 1)
+})
