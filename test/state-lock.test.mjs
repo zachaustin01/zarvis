@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { readState, parkSession, setOverlay, setDone, withState } from '../lib/state.mjs'
+import { readState, parkSession, setOverlay, withState } from '../lib/state.mjs'
 import { tmpDir } from './helpers/tmp.mjs'
 import { id } from './helpers/fixtures.mjs'
 

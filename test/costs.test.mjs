@@ -31,7 +31,7 @@ function transcripts(files) {
   for (const [rel, lines] of Object.entries(files)) {
     const f = path.join(root, 'enc-folder', rel)
     fs.mkdirSync(path.dirname(f), { recursive: true })
-    fs.writeFileSync(f, lines.join('\n') + '\n')
+    fs.writeFileSync(f, `${lines.join('\n')}\n`)
   }
   return root
 }
@@ -90,10 +90,10 @@ test('rescans are incremental: appended lines are added, a half-written last lin
   fs.appendFileSync(file, half.slice(0, 30))
   await s.refresh()
   assert.equal(s.snapshot()[0].entries.length, 1)
-  fs.appendFileSync(file, half.slice(30) + '\n' + line({ msg: 'c', req: 'r3' }) + '\n')
+  fs.appendFileSync(file, `${half.slice(30)}\n${line({ msg: 'c', req: 'r3' })}\n`)
   await s.refresh()
   assert.equal(s.snapshot()[0].entries.length, 3)
-  fs.writeFileSync(file, line({ msg: 'z', req: 'rz' }) + '\n')
+  fs.writeFileSync(file, `${line({ msg: 'z', req: 'rz' })}\n`)
   await s.refresh()
   assert.equal(s.snapshot()[0].entries.length, 1)
   fs.rmSync(file)
@@ -294,7 +294,7 @@ test('npm run project: set by id and by name, a manager\'s workers follow, clear
   r = await run('list')
   assert.match(r.text, /big-thing — The Manager \(manager\) — folder proj1/)
   assert.equal(JSON.parse((await run('list', '--json')).text).tags.length, 2)
-  r = await run('clear', 'local_' + id(2))
+  r = await run('clear', `local_${id(2)}`)
   assert.equal(r.code, 0)
   assert.match(r.text, /its project is now proj2/)
   assert.equal((await run('clear', id(2))).code, 1)
@@ -436,11 +436,11 @@ test('aged-out Antigravity and CLI workers roll up under their manager in sessio
     const swarmBrief = 'cluster indexing'
     fs.writeFileSync(
       path.join(trDir, 'transcript.jsonl'),
-      JSON.stringify({
+      `${JSON.stringify({
         step_index: 0,
         type: 'SYSTEM_MESSAGE',
         content: `sender=${mgrId} [swarm] You have just started. Your assignment (recorded on the board as #3 for @worker-3): ${swarmBrief}`,
-      }) + '\n',
+      })}\n`,
     )
 
     const expiredTs = NOW - 24 * 3600_000
@@ -981,7 +981,7 @@ test('antigravity: a subagent conversation (root_cascade_id != its id) rolls int
   const writeT = (sid, lines) => {
     const f = path.join(brain, sid, '.system_generated', 'logs', 'transcript.jsonl')
     fs.mkdirSync(path.dirname(f), { recursive: true })
-    fs.writeFileSync(f, lines.join('\n') + '\n')
+    fs.writeFileSync(f, `${lines.join('\n')}\n`)
   }
   genMeta(ROOT_ID, ROOT_ID, 'gemini-pro-orchestrator') // a root names itself: not a child
   genMeta(CHILD, ROOT_ID, 'gemini-4-hydrogen')
@@ -1032,7 +1032,7 @@ test('cached per-session totals: unchanged transcripts give the same arrays, and
   const root = tmpDir('zarvis-totals-')
   const sid = '77777777-7777-4777-8777-777777777777'
   const file = path.join(root, 'proj', `${sid}.jsonl`)
-  const line = (n) => JSON.stringify({ type: 'assistant', requestId: `r${n}`, timestamp: '2026-03-02T10:00:00Z', message: { id: `m${n}`, model: 'claude-test', usage: { input_tokens: 1000000, output_tokens: 0 } } }) + '\n'
+  const line = (n) => `${JSON.stringify({ type: 'assistant', requestId: `r${n}`, timestamp: '2026-03-02T10:00:00Z', message: { id: `m${n}`, model: 'claude-test', usage: { input_tokens: 1000000, output_tokens: 0 } } })}\n`
   await fsp.mkdir(path.dirname(file), { recursive: true })
   await fsp.writeFile(file, line(1))
   const scanner = createUsageScanner({ root })

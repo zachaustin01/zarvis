@@ -9,7 +9,7 @@ import { scoreSession, fuzzy } from '../public/palette.js'
 import { tmpDir } from './helpers/tmp.mjs'
 import { id } from './helpers/fixtures.mjs'
 
-const jl = (...rs) => rs.map((r) => JSON.stringify(r)).join('\n') + '\n'
+const jl = (...rs) => `${rs.map((r) => JSON.stringify(r)).join('\n')}\n`
 const user = (content, extra = {}) => ({ type: 'user', message: { role: 'user', content }, ...extra })
 const asst = (content, extra = {}) => ({ type: 'assistant', message: { role: 'assistant', model: 'm', content }, ...extra })
 
@@ -26,7 +26,7 @@ test('firstPrompt: the first real user turn; skips system-added turns, tool resu
 })
 
 test('lastReply: last assistant text, skipping tool-only turns and a partial first line', () => {
-  const tail = 'partial{"junk' + '\n' + jl(asst([{ type: 'text', text: 'older' }]), asst([{ type: 'text', text: 'Done: merged' }]), asst([{ type: 'tool_use', name: 'Bash' }]))
+  const tail = `partial{"junk\n${jl(asst([{ type: 'text', text: 'older' }]), asst([{ type: 'text', text: 'Done: merged' }]), asst([{ type: 'tool_use', name: 'Bash' }]))}`
   assert.equal(lastReply(tail), 'Done: merged')
   assert.equal(lastReply(jl(user('hi'))), '')
 })

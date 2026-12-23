@@ -265,7 +265,7 @@ async function hookWorld() {
     assert.equal(r.status, 0)
     assert.equal(r.stdout + r.stderr, '')
   }
-  const write = (lines) => fsp.writeFile(transcript, lines.join('\n') + '\n')
+  const write = (lines) => fsp.writeFile(transcript, `${lines.join('\n')}\n`)
   const marker = async () => JSON.parse(await fsp.readFile(path.join(home, 'working', `${W}.json`), 'utf8'))
   const report = () => fsp.readFile(path.join(home, 'reports', `${W}.json`), 'utf8').then(JSON.parse, () => null)
   const deps = { findTranscript: async () => null, transcriptMeta: async () => ({}), gitBranchOf: async () => '' }

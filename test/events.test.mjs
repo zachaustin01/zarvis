@@ -43,6 +43,7 @@ test('CLI: text capped at 200, control characters and newlines flattened, words 
   const ev = JSON.parse(r.lines()[0])
   assert.equal(ev.text.length, 200)
   assert.equal(r.lines().length, 1)
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what must be gone
   assert.ok(!/[\u0000-\u001f\u007f]/.test(ev.text))
   assert.match(ev.text, /^a b \[31mc D x+/)
 })
@@ -98,7 +99,7 @@ test('rotation keeps the newest 500 once past 1000 lines, and is a no-op below',
   const home = tmp()
   const file = eventsFile(home)
   const mk = (n) => JSON.stringify({ at: 1000 + n, kind: 'info', text: `e${n} ${'p'.repeat(100)}` })
-  fs.writeFileSync(file, Array.from({ length: 1001 }, (_, i) => mk(i)).join('\n') + '\n')
+  fs.writeFileSync(file, `${Array.from({ length: 1001 }, (_, i) => mk(i)).join('\n')}\n`)
   assert.equal(await maybeTrim(file, { checkBytes: 0 }), true)
   const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)
   assert.equal(lines.length, 500)

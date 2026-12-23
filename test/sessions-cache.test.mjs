@@ -10,7 +10,7 @@ test('transcriptMeta is cached by mtime and size: an unchanged transcript is not
   const file = path.join(dir, 't.jsonl')
   const at = new Date('2026-01-01T00:00:00Z')
   const write = async (title) => {
-    await fsp.writeFile(file, JSON.stringify({ type: 'user', cwd: '/r', message: { content: title } }) + '\n')
+    await fsp.writeFile(file, `${JSON.stringify({ type: 'user', cwd: '/r', message: { content: title } })}\n`)
     await fsp.utimes(file, at, at)
   }
   await write('first')

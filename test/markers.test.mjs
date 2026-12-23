@@ -30,7 +30,7 @@ test('pendingTool finds the tool_use with no result after it', () => {
     { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a' }] } },
     { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'b', name: 'Bash', input: { command: 'rm -rf build' } }] } },
   ].map((l) => JSON.stringify(l))
-  assert.deepEqual(pendingTool('partial-line-garbage\n' + lines.join('\n')), { tool: 'Bash', command: 'rm -rf build' })
+  assert.deepEqual(pendingTool(`partial-line-garbage\n${lines.join('\n')}`), { tool: 'Bash', command: 'rm -rf build' })
   assert.deepEqual(pendingTool(lines.slice(0, 2).join('\n')), { tool: '', command: '' })
 })
 
@@ -180,7 +180,7 @@ test('a subagent prompt blocks the parent, survives other agents and Stop, and c
     }
   }
   // The parent's transcript ends on its pending Agent call (what a bare Notification would show).
-  await fsp.writeFile(base.transcript_path, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Agent', input: { description: 'run it' } }] } }) + '\n')
+  await fsp.writeFile(base.transcript_path, `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Agent', input: { description: 'run it' } }] } })}\n`)
 
   run('start', 'UserPromptSubmit', { prompt: 'go' })
   run('resume', 'PreToolUse', { tool_name: 'Agent' })
@@ -224,7 +224,7 @@ test('a bare Notification from a subagent reads the subagent\'s own transcript f
   const dir = tmpDir('zarvis-hook-')
   const tp = path.join(dir, `${ID}.jsonl`)
   await fsp.mkdir(path.join(dir, ID, 'subagents'), { recursive: true })
-  await fsp.writeFile(path.join(dir, ID, 'subagents', 'agent-abc123def.jsonl'), JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 's1', name: 'Bash', input: { command: 'rm -rf build' } }] } }) + '\n')
+  await fsp.writeFile(path.join(dir, ID, 'subagents', 'agent-abc123def.jsonl'), `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 's1', name: 'Bash', input: { command: 'rm -rf build' } }] } })}\n`)
   const m = await buildMarker({ session_id: ID, transcript_path: tp, agent_id: 'abc123def', agent_type: 'Explore', message: 'Claude needs your permission' }, 5)
   assert.deepEqual([m.tool, m.command, m.agentId, m.agentType], ['Bash', 'rm -rf build', 'abc123def', 'Explore'])
 })
@@ -282,7 +282,7 @@ test('askedQuestion: another tool call after the wrap_up, or a different last to
 test('askedQuestion: meta and sidechain records are ignored; partial or junk lines never throw', () => {
   const t = jl(asst(wrap('w1', { ask: 'Ship it?' })), toolResult('w1'), { type: 'user', isMeta: true, message: { content: 'system reminder' } }, { ...asst({ type: 'tool_use', id: 's1', name: 'Bash', input: {} }), isSidechain: true })
   assert.equal(askedQuestion(t)?.ask, 'Ship it?')
-  assert.deepEqual(askedQuestion(t + '\n{"type":"assistant","message":{"cont'), askedQuestion(t))
+  assert.deepEqual(askedQuestion(`${t}\n{"type":"assistant","message":{"cont`), askedQuestion(t))
   assert.deepEqual(askedQuestion('garbage\n{"type":"user"'), null)
   assert.equal(askedQuestion(''), null)
   assert.equal(askedQuestion(null), null)

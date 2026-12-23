@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildLookup, findEntry, collectRows, cwdsOf, formatLookupEntry, agyParentProject } from '../lib/lookup.mjs'
+import { buildLookup, findEntry, collectRows, formatLookupEntry, agyParentProject } from '../lib/lookup.mjs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { runRoster, parseArgs, searchByTicket, searchEntries } from '../lib/roster-cli.mjs'
+import { runRoster, parseArgs, searchByTicket, } from '../lib/roster-cli.mjs'
 import { scanAntigravitySessions } from '../lib/sessions.mjs'
 import { tmpDir } from './helpers/tmp.mjs'
 import { cli as runCli, id, workRec } from './helpers/fixtures.mjs'
@@ -193,7 +193,7 @@ test('collectRows and buildLookup preserve runtime, project, branch, and manager
       type: 'SYSTEM_MESSAGE',
       content: `sender=${id(MGR)} [swarm] You have just started. Your assignment (recorded on the board as #2 for @worker-2): ${swarmBrief}`,
     })
-    await fsp.writeFile(path.join(trDir, 'transcript.jsonl'), trLine + '\n')
+    await fsp.writeFile(path.join(trDir, 'transcript.jsonl'), `${trLine}\n`)
 
     // Both workers have aged-out working/markers (> 24h old)
     const expiredTs = NOW - 24 * 3600_000
@@ -256,8 +256,8 @@ test('agyParentProject and collectRows inherit the parent project for deleted An
   const agyHome = tmpDir('zarvis-agy-wt-')
   const coordTr = path.join(agyHome, 'coord.jsonl')
   const workerTr = path.join(agyHome, 'worker.jsonl')
-  await fsp.writeFile(coordTr, JSON.stringify({ type: 'USER_INPUT', content: 'Coordinate' }) + '\n')
-  await fsp.writeFile(workerTr, JSON.stringify({ type: 'SYSTEM_MESSAGE', content: `[Message] sender=${coordId} content=You have just started. Your assignment (recorded on the board as #1 for @hooks): do work` }) + '\n')
+  await fsp.writeFile(coordTr, `${JSON.stringify({ type: 'USER_INPUT', content: 'Coordinate' })}\n`)
+  await fsp.writeFile(workerTr, `${JSON.stringify({ type: 'SYSTEM_MESSAGE', content: `[Message] sender=${coordId} content=You have just started. Your assignment (recorded on the board as #1 for @hooks): do work` })}\n`)
 
   const { rows, nodes } = await collectRows({
     working: [
@@ -455,7 +455,7 @@ test('scanAntigravitySessions discovers conversation from disk (#10)', async () 
       type: 'USER_INPUT',
       content: '<USER_REQUEST>Fix memory leak in parser</USER_REQUEST>',
     })
-    await fsp.writeFile(path.join(trDir, 'transcript.jsonl'), line + '\n')
+    await fsp.writeFile(path.join(trDir, 'transcript.jsonl'), `${line}\n`)
 
     const scanned = await scanAntigravitySessions()
     const hit = scanned.find((s) => s.sessionId === agyId)
@@ -485,8 +485,8 @@ test('agyParentProject and collectRows inherit the parent project for deleted An
   const agyHome = tmpDir('zarvis-agy-wt-')
   const coordTr = path.join(agyHome, 'coord.jsonl')
   const workerTr = path.join(agyHome, 'worker.jsonl')
-  await fsp.writeFile(coordTr, JSON.stringify({ type: 'USER_INPUT', content: 'Coordinate' }) + '\n')
-  await fsp.writeFile(workerTr, JSON.stringify({ type: 'SYSTEM_MESSAGE', content: `[Message] sender=${coordId} content=You have just started. Your assignment (recorded on the board as #1 for @hooks): do work` }) + '\n')
+  await fsp.writeFile(coordTr, `${JSON.stringify({ type: 'USER_INPUT', content: 'Coordinate' })}\n`)
+  await fsp.writeFile(workerTr, `${JSON.stringify({ type: 'SYSTEM_MESSAGE', content: `[Message] sender=${coordId} content=You have just started. Your assignment (recorded on the board as #1 for @hooks): do work` })}\n`)
 
   const { rows, nodes } = await collectRows({
     working: [

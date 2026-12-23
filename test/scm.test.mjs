@@ -16,7 +16,7 @@ import {
 } from '../lib/scm.mjs'
 import { prEvents, autoEventsFor, scmTransitionEvent } from '../lib/events.mjs'
 import { WAKE_TYPES, isWakeReady, lifecycleOf } from '../lib/lifecycle.mjs'
-import { cleanPark, parkSession, readState } from '../lib/state.mjs'
+import { cleanPark, readState } from '../lib/state.mjs'
 import { runPark } from '../lib/park-cli.mjs'
 import { buildLookup } from '../lib/lookup.mjs'
 import { renderMine } from '../lib/roster.mjs'
@@ -360,7 +360,7 @@ test('lookup and roster include concise PR/MR summaries', async () => {
   assert.match(roster, /PR #10: CI fail \(2\)/)
 })
 
-test('allow-host and remove-host report a corrupt state.json in one line and leave it alone', async (t) => {
+test('allow-host and remove-host report a corrupt state.json in one line and leave it alone', async () => {
   const { runScmCli } = await import('../lib/scm-cli.mjs')
   const home = tmpDir('zarvis-scm-cli-')
   const file = path.join(home, 'state.json')
@@ -375,7 +375,7 @@ test('allow-host and remove-host report a corrupt state.json in one line and lea
   }
 })
 
-test('scm --json without a subcommand lists the hosts', async (t) => {
+test('scm --json without a subcommand lists the hosts', async () => {
   const { runScmCli } = await import('../lib/scm-cli.mjs')
   const home = tmpDir('zarvis-scm-cli-')
   const out = []
@@ -387,7 +387,7 @@ test('scm --json without a subcommand lists the hosts', async (t) => {
 // set to an Error makes its request fail.
 function fakeGitHub(answers) {
   const calls = []
-  const execFileFn = async (cmd, args) => {
+  const execFileFn = async (_cmd, args) => {
     calls.push(args.join(' '))
     const path = args.find((a) => a.startsWith('repos/'))
     const key = path.includes('/check-runs') ? 'checks' : path.includes('/reviews') ? 'reviews' : 'pr'

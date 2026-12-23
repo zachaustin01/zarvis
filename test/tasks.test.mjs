@@ -140,7 +140,7 @@ test('the hook script end to end: launch, Stop with and without the task, ticker
   run('done', { session_id: SID, hook_event_name: 'SessionEnd' })
   assert.deepEqual(await readAllTasks(home), {})
   // malformed input never throws or prints
-  const bad = spawnSync(process.execPath, [HOOK, 'idle'], { input: '{"session_id":"' + SID + '","background_tasks":"nope"}', env: { ...process.env, ZARVIS_HOME: home }, encoding: 'utf8' })
+  const bad = spawnSync(process.execPath, [HOOK, 'idle'], { input: `{"session_id":"${SID}","background_tasks":"nope"}`, env: { ...process.env, ZARVIS_HOME: home }, encoding: 'utf8' })
   assert.equal(bad.status, 0); assert.equal(bad.stdout + bad.stderr, '')
 })
 

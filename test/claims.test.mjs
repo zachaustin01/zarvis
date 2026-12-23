@@ -288,7 +288,7 @@ test('read-only git never claims or asks; any non-read-only git in a chain still
   const w = world()
   const r = repo()
   guard(edit(A, path.join(r, 'a')), w.ctx(A))
-  for (const cmd of ['git log', 'git -C ' + r + ' show HEAD', 'git diff && git status | head', 'git grep x; git blame y', 'git branch -a', 'git remote -v']) {
+  for (const cmd of ['git log', `git -C ${r} show HEAD`, 'git diff && git status | head', 'git grep x; git blame y', 'git branch -a', 'git remote -v']) {
     assert.equal(guard(bash(B, cmd, r), w.ctx(B)), null, cmd)
     assert.deepEqual(touchedRoots(bash(B, cmd, r)), [], cmd)
     assert.deepEqual(claimOf(w, r).pending, {}, 'no pending ask recorded')
@@ -402,7 +402,10 @@ test('a sharer takes over from a dead holder with a cheap check; a live holder d
   guardPost(pre, w.ctx(B))
   let spawned = 0
   const ctx = w.ctx(B)
-  ctx.deps = { kill: w.deps.kill, lstart: () => (spawned++, 'x') }
+  ctx.deps = { kill: w.deps.kill, lstart: () => {
+    spawned++
+    return 'x'
+  } }
   assert.equal(guard(edit(B, path.join(r, 'c')), ctx), null)
   assert.equal(spawned, 0)
   w.alive.delete(w.pid[A])
@@ -801,7 +804,8 @@ function linkedWorktree(main, name = 'wt-1', dirPath = null) {
   const gitdir = path.join(main, '.git', 'worktrees', name)
   fs.mkdirSync(gitdir, { recursive: true })
   fs.writeFileSync(path.join(gitdir, 'HEAD'), `ref: refs/heads/feat/${name}\n`)
-  const wt = dirPath ? (fs.mkdirSync(dirPath, { recursive: true }), fs.realpathSync(dirPath)) : fs.realpathSync(tmp('zarvis-wt-'))
+  if (dirPath) fs.mkdirSync(dirPath, { recursive: true })
+    const wt = fs.realpathSync(dirPath || tmp('zarvis-wt-'))
   fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${gitdir}\n`)
   fs.mkdirSync(path.join(wt, 'src'), { recursive: true })
   return wt
@@ -942,7 +946,7 @@ test('createClaim: a write cut off half way leaves no claim file to disable the 
   const dir = tmp()
   const file = path.join(dir, 'claim.json')
   const write = fs.writeFileSync
-  t.mock.method(fs, 'writeFileSync', (target, data, opts) => {
+  t.mock.method(fs, 'writeFileSync', (target, _data, opts) => {
     write(target, '', opts)
     throw new Error('killed')
   })

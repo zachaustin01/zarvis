@@ -15,7 +15,7 @@ const read = async (f) => {
 
 test('park keys: plain p opens the Parked view, Shift+P parks, in the code and in every place that names them', async () => {
   const [html, readme] = await Promise.all([read('public/index.html'), read('README.md')])
-  assert.match(sheet(html), /<kbd>P<\/kbd>[^]*?Park/)
+  assert.match(sheet(html), /<kbd>P<\/kbd>[\s\S]*?Park/)
   assert.match(sheet(html), /<kbd>p<\/kbd><\/span><span class="kd">Parked view/)
   assert.match(readme, /`P` park \(Shift\+P\)/)
   assert.match(readme, /`p` parked view/)

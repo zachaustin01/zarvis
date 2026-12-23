@@ -8,7 +8,10 @@ test('a reused pid stops passing for the holder: after its death is seen, or onc
   let started = 'Mon 1'
   let asked = 0
   let now = 1_000_000
-  const probes = cachedProbes({ kill: () => alive, lstart: () => (asked++, started) }, { now: () => now })
+  const probes = cachedProbes({ kill: () => alive, lstart: () => {
+    asked++
+    return started
+  } }, { now: () => now })
   const live = () => holderLive({ holder: { pid: 42, pidStart: 'Mon 1', lastWrite: now } }, now, probes)
 
   assert.equal(live(), true)

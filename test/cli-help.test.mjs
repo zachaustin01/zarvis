@@ -8,7 +8,7 @@ import { tmpDir } from './helpers/tmp.mjs'
 
 const scripts = fileURLToPath(new URL('../scripts/', import.meta.url))
 
-test('every CLI answers --help with its usage, exits 0 and writes nothing', async (t) => {
+test('every CLI answers --help with its usage, exits 0 and writes nothing', async () => {
   const home = tmpDir('zarvis-help-')
   const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, ZARVIS_HOME: path.join(home, '.zarvis') }
   await Promise.all(

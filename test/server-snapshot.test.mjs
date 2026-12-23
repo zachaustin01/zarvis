@@ -93,10 +93,10 @@ test('server: /api/tree enriches aged-out Antigravity role-only workers with tit
   await fsp.mkdir(path.join(agy, 'brain', workerId, '.system_generated', 'logs'), { recursive: true })
   await fsp.writeFile(
     path.join(agy, 'brain', workerId, '.system_generated', 'logs', 'transcript.jsonl'),
-    JSON.stringify({
+    `${JSON.stringify({
       type: 'SYSTEM_MESSAGE',
       content: `[Message] sender=${mgrId} content=You have just started. Your assignment (recorded on the board as #1 for @accuracy): Evaluate accuracy`,
-    }) + '\n',
+    })}\n`,
   )
 
   const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: desktop, ANTIGRAVITY_HOME: agy })

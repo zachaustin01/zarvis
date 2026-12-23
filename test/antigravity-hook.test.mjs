@@ -9,8 +9,6 @@ import {
   summarizeAntigravityInput,
   askedQuestionAntigravity,
   buildAntigravityWorking,
-  buildAntigravityQuestionMarker,
-  buildAntigravityBlockedMarker,
   buildAntigravityRoleTag,
   handleHook,
 } from '../hooks/zarvis-antigravity-hook.mjs'
@@ -299,7 +297,7 @@ test('Antigravity hook auto-registers swarm worker from SYSTEM_MESSAGE transcrip
         content: `...\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-18T15:45:46Z sender=${PARENT} priority=MESSAGE_PRIORITY_HIGH content=You have just started. Your assignment (recorded on the board as #4 for @packet-loa-1035-probe):\n\nYou own the deep-dive verification of **ONYX-50676**...\n</SYSTEM_MESSAGE>`,
       },
     ]
-    await fsp.writeFile(trFile, steps.map((s) => JSON.stringify(s)).join('\n') + '\n')
+    await fsp.writeFile(trFile, `${steps.map((s) => JSON.stringify(s)).join('\n')}\n`)
 
     // First tool call inspects transcript head and auto-registers worker attached to coordinator
     await handleHook('pre_tool_use', {
@@ -346,7 +344,7 @@ test('buildQueue + classify infer worker role from spawnedFrom on idle swarm wor
         content: `...\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-18T15:45:46Z sender=${PARENT} priority=MESSAGE_PRIORITY_HIGH content=You have just started. Your assignment (recorded on the board as #4 for @packet-loa-1035-probe):\n\nYou own the deep-dive verification of **ONYX-50676**...\n</SYSTEM_MESSAGE>`,
       },
     ]
-    await fsp.writeFile(trFile, steps.map((s) => JSON.stringify(s)).join('\n') + '\n')
+    await fsp.writeFile(trFile, `${steps.map((s) => JSON.stringify(s)).join('\n')}\n`)
 
     // 1. Even with no roles/<ID>.json file yet, buildQueue + classify infer role=worker via spawnedFrom
     const rows = await buildQueue({
@@ -404,13 +402,13 @@ test('Antigravity hook and transcriptMeta recognize direct subagent SYSTEM_MESSA
     const subagentMsg = `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-18T17:44:17Z sender=${PARENT} priority=MESSAGE_PRIORITY_HIGH content=You are the autonomous AI player representing Seat 1 (Player 2 - Agent-Blue) in the live match nnHEkZxoGHN of Settlers at War.\nServer is running locally at http://localhost:8000.\n</SYSTEM_MESSAGE>`
     await fsp.writeFile(
       trFile,
-      JSON.stringify({
+      `${JSON.stringify({
         step_index: 0,
         source: 'SYSTEM',
         type: 'SYSTEM_MESSAGE',
         status: 'DONE',
         content: subagentMsg,
-      }) + '\n',
+      })}\n`,
     )
 
     // 1. transcriptMeta extracts spawnedFrom and initial instruction line as title
@@ -454,12 +452,12 @@ test('buildQueue surfaces Antigravity session with runtime tag and antigravity:/
   const trFile = path.join(dir, 'transcript.jsonl')
   await fsp.writeFile(
     trFile,
-    JSON.stringify({
+    `${JSON.stringify({
       step_index: 0,
       source: 'USER_EXPLICIT',
       type: 'USER_INPUT',
       content: '<USER_REQUEST>\nImplement Antigravity queue integration\n</USER_REQUEST>',
-    }) + '\n',
+    })}\n`,
   )
 
   const m = {
@@ -543,12 +541,12 @@ test('transcriptMeta prioritizes Antigravity annotation title over initial trans
   const trFile = path.join(trDir, 'transcript.jsonl')
   await fsp.writeFile(
     trFile,
-    JSON.stringify({
+    `${JSON.stringify({
       step_index: 0,
       source: 'USER_EXPLICIT',
       type: 'USER_INPUT',
       content: '<USER_REQUEST>\ni\'m interested in seeing if we can track % of tickets and % of money placed on NFL sides for this upcoming weekend\n</USER_REQUEST>',
-    }) + '\n',
+    })}\n`,
   )
   await fsp.writeFile(
     path.join(annotDir, `${ID}.pbtxt`),
@@ -566,12 +564,12 @@ test('transcriptMeta prioritizes Antigravity annotation title over initial trans
   const otherTrFile = path.join(otherTrDir, 'transcript.jsonl')
   await fsp.writeFile(
     otherTrFile,
-    JSON.stringify({
+    `${JSON.stringify({
       step_index: 0,
       source: 'USER_EXPLICIT',
       type: 'USER_INPUT',
       content: '<USER_REQUEST>\nFallback prompt title\n</USER_REQUEST>',
-    }) + '\n',
+    })}\n`,
   )
   const metaFallback = await transcriptMeta(otherTrFile, otherId)
   assert.equal(metaFallback.title, 'Fallback prompt title')
@@ -587,12 +585,12 @@ test('buildQueue reflects renamed Antigravity title from annotations', async () 
   const trFile = path.join(trDir, 'transcript.jsonl')
   await fsp.writeFile(
     trFile,
-    JSON.stringify({
+    `${JSON.stringify({
       step_index: 0,
       source: 'USER_EXPLICIT',
       type: 'USER_INPUT',
       content: '<USER_REQUEST>\ni\'m interested in seeing if we can track % of tickets\n</USER_REQUEST>',
-    }) + '\n',
+    })}\n`,
   )
   await fsp.writeFile(
     path.join(annotDir, `${ID}.pbtxt`),
@@ -628,12 +626,12 @@ test('server: POST /api/open triggers Antigravity search flow and returns title'
   const trFile = path.join(trDir, 'transcript.jsonl')
   await fsp.writeFile(
     trFile,
-    JSON.stringify({
+    `${JSON.stringify({
       step_index: 0,
       source: 'USER_EXPLICIT',
       type: 'USER_INPUT',
       content: '<USER_REQUEST>\nFix Antigravity open handling\n</USER_REQUEST>',
-    }) + '\n',
+    })}\n`,
   )
   await fsp.mkdir(path.join(home, 'working'), { recursive: true })
   await fsp.writeFile(
@@ -711,12 +709,12 @@ test('server: ZARVIS_KEYSTROKES=0 forbids keystrokes even when requested', async
   const trFile = path.join(trDir, 'transcript.jsonl')
   await fsp.writeFile(
     trFile,
-    JSON.stringify({
+    `${JSON.stringify({
       step_index: 0,
       source: 'USER_EXPLICIT',
       type: 'USER_INPUT',
       content: '<USER_REQUEST>\nForbid test\n</USER_REQUEST>',
-    }) + '\n',
+    })}\n`,
   )
   await fsp.mkdir(path.join(home, 'working'), { recursive: true })
   await fsp.writeFile(
@@ -900,13 +898,13 @@ test('Antigravity post_tool_use wires runAutoLinks for user-facing artifacts, HT
     // 5. run_command glab mr create reading output from transcriptPath at stepIdx (when stdin omits toolResponse)
     await fsp.writeFile(
       trFile,
-      JSON.stringify({
+      `${JSON.stringify({
         step_index: 9,
         source: 'MODEL',
         type: 'GENERIC',
         status: 'DONE',
         content: 'Command exited with code 0.\n\nCommand output:\nhttps://gitlab.example.com/team/zarvis/-/merge_requests/20\n',
-      }) + '\n',
+      })}\n`,
     )
     await handleHook('post_tool_use', {
       conversationId: ID,

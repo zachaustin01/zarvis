@@ -33,7 +33,7 @@ const costsReply = {
   approx: [],
   pricing: { source: 's', checked: 'd', overridden: [] },
 }
-let version = 'v1'
+const version = 'v1'
 const notes = []
 const app = await boot({
   routes: {
@@ -256,7 +256,7 @@ test('Costs: rows by manager, drill in, classify, rename, v groups, - = change t
   assert.match(app.html('#csSum'), /data-k="loose"/, 'unmanaged workers are a chip')
   await app.key('j')
   await app.key('Enter')
-  assert.match(app.html('#csList'), /data-role="interface"[^]*data-role="manager"/)
+  assert.match(app.html('#csList'), /data-role="interface"[\s\S]*data-role="manager"/)
   await app.key('c')
   await app.key('w')
   assert.deepEqual(last('/api/classify'), { sessionId: 'none-s', role: 'worker' })

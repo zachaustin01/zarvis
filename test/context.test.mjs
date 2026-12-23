@@ -74,7 +74,7 @@ test('contextTokens reads a temp transcript tail, caches by mtime+size, and surv
   await fsp.writeFile(file, `${asst(use(1, 11111, 0))}\n${filler}\n${asst(use(1, 22222, 0))}\n`)
   assert.equal(await contextTokens(file), 22223) // changed size: re-read
   const big = path.join(dir, 'big.jsonl') // usage only in the head; the tail window has none
-  await fsp.writeFile(big, `${asst(use(1, 5, 0))}\n${(filler + '\n').repeat(400)}`)
+  await fsp.writeFile(big, `${asst(use(1, 5, 0))}\n${(`${filler}\n`).repeat(400)}`)
   assert.equal(await contextTokens(big), null)
   assert.equal(await contextTokens(path.join(dir, 'missing.jsonl')), null)
   assert.equal(await contextTokens(''), null)

@@ -177,7 +177,7 @@ test('Claude hook: Stop extracts structured report, respects explicit report, Us
       },
     }),
   ]
-  await fsp.writeFile(transcript, lines.join('\n') + '\n')
+  await fsp.writeFile(transcript, `${lines.join('\n')}\n`)
 
   // Stop (idle) extracts structured report
   runClaudeHook(home, 'idle', { session_id: id, hook_event_name: 'Stop', transcript_path: transcript, cwd: home })
@@ -216,7 +216,7 @@ test('Antigravity hook: stop extracts structured report, respects explicit repor
         content: 'Done: Implemented Antigravity report extraction\nBranch: fix/issue-30\nVerified: unit tests pass',
       }),
     ]
-    await fsp.writeFile(transcript, lines.join('\n') + '\n')
+    await fsp.writeFile(transcript, `${lines.join('\n')}\n`)
 
     await handleAntigravityHook('stop', { conversationId: id, transcriptPath: transcript, cwd: home })
     const extracted = await readReport(home, id)

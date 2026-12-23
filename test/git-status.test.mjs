@@ -77,7 +77,7 @@ test('isGitStatusEnabled respects ZARVIS_GIT_STATUS=0 and state.gitStatus === fa
   assert.equal(isGitStatusEnabled({ gitStatus: false }, {}), false)
 })
 
-test('createGitInspector caches by mtime, supports linked worktrees, and detects real git states', async (t) => {
+test('createGitInspector caches by mtime, supports linked worktrees, and detects real git states', async () => {
   const base = tmpDir('zarvis-git-status-')
 
   const repo = path.join(base, 'repo')
@@ -126,7 +126,7 @@ test('createGitInspector caches by mtime, supports linked worktrees, and detects
   assert.equal((await inspector.inspect(repo)).op, 'rebase')
 })
 
-test('renderRoster and claims CLI surface git telemetry', async (t) => {
+test('renderRoster and claims CLI surface git telemetry', async () => {
   const base = tmpDir('zarvis-claims-git-')
 
   const repo = path.join(base, 'repo')
@@ -166,7 +166,7 @@ test('renderRoster and claims CLI surface git telemetry', async (t) => {
   assert.match(roster, /1 dirty/)
 })
 
-test('park-cli refuses done/done-children on dirty held worktrees unless --force, and warns on park', async (t) => {
+test('park-cli refuses done/done-children on dirty held worktrees unless --force, and warns on park', async () => {
   const base = tmpDir('zarvis-park-git-')
 
   const home = path.join(base, 'home')

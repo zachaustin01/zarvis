@@ -197,7 +197,7 @@ test('parked and aged-out sessions stay findable with get and list --query', asy
   assert.equal(got.parked, true)
   assert.equal(got.managerId, mid(80))
   assert.equal(got.park.handoffNote, NOTE)
-  assert.match((await cli(['get', wid(400)], w)).out, /parked: finished task400x — \d{4}-\d{2}-\d{2}\n    note: Branch feat\/x, PR 12 merged/)
+  assert.match((await cli(['get', wid(400)], w)).out, /parked: finished task400x — \d{4}-\d{2}-\d{2}\n {4}note: Branch feat\/x, PR 12 merged/)
   w.state.parked[wid(399)] = { ...w.state.parked[wid(399)], handoffNote: 'Left the zebrafish migration half done.' }
   const byNote = JSON.parse((await cli(['list', '--query', 'zebrafish', '--all', '--json'], w)).out)
   assert.deepEqual(byNote.sessions.map((e) => e.sessionId), [wid(399)], 'the handoff note is searched')

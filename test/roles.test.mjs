@@ -262,11 +262,11 @@ test('classify is pure and does no Antigravity filesystem I/O when agyMeta is om
     const mgrId = id(2)
     const trDir = path.join(agyHome, 'brain', workerId, '.system_generated', 'logs')
     await fsp.mkdir(trDir, { recursive: true })
-    await fsp.writeFile(path.join(trDir, 'transcript.jsonl'), JSON.stringify({
+    await fsp.writeFile(path.join(trDir, 'transcript.jsonl'), `${JSON.stringify({
       step_index: 0,
       type: 'SYSTEM_MESSAGE',
       content: `sender=${mgrId} [swarm] You have just started. Your assignment (recorded on the board as #1 for @worker-1): pure test`,
-    }) + '\n')
+    })}\n`)
 
     const nodes = classify({
       records: [],

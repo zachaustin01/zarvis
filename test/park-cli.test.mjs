@@ -497,7 +497,7 @@ test('recognizes Antigravity sessions via world.antigravity in runPark and via s
   await fsp.mkdir(fakeHome, { recursive: true })
   await fsp.writeFile(
     path.join(trDir, 'transcript.jsonl'),
-    JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: '<USER_REQUEST>Ship issue 15</USER_REQUEST>' }) + '\n',
+    `${JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: '<USER_REQUEST>Ship issue 15</USER_REQUEST>' })}\n`,
   )
   await fsp.writeFile(
     path.join(zarvisHome, 'roles', `${id(AGY_W)}.json`),

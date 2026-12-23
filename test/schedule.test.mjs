@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { parseCron, cleanCron, nextRuns, describeCron } from '../lib/cron.mjs'
-import { addJob, setJob, readJobs, removeJob, parseOwner, parseJob, schedulesFile, MAX_JOBS, MAX_NAME, MAX_NOTE } from '../lib/schedule.mjs'
+import { addJob, readJobs, removeJob, parseOwner, parseJob, schedulesFile, MAX_JOBS, MAX_NAME, MAX_NOTE } from '../lib/schedule.mjs'
 import { runSchedule, everyToCron, atToCron, parseArgs, resolveOwner } from '../lib/schedule-cli.mjs'
 import { importSchedules } from '../lib/schedule-import.mjs'
 import { scheduleView, snapSpan, SPANS, MAX_RUNS } from '../lib/schedule-view.mjs'
@@ -378,7 +378,7 @@ test('wiring: s opens the view, - and = zoom, palette commands, help sheet, READ
   assert.match(css, /body\.tab-hidden \.sc-trk\{transition:none\}/)
   assert.doesNotMatch(css.slice(css.indexOf('Schedule view')).replace(/\.lane-body\.scroll\{[^}]*\}/, ''), /overflow(-[xy])?:\s*(auto|scroll)|animation:/)
   // The timeline lives outside #list, and a live push does not redraw it.
-  assert.ok(html.indexOf('id="sched"') > html.indexOf('id="list"') && !/id="list"[^]*id="sched"[^]*<\/div>\s*<\/main>/.test(html.replace(/<section id="sched"[^]*?<\/section>/, '')))
+  assert.ok(html.indexOf('id="sched"') > html.indexOf('id="list"') && !/id="list"[\s\S]*id="sched"[\s\S]*<\/div>\s*<\/main>/.test(html.replace(/<section id="sched"[\s\S]*?<\/section>/, '')))
   // A web link is an escaped href; a file link is only ever a button that asks the server.
   assert.doesNotMatch(css.slice(css.indexOf('Schedule view')), /--rd|\bred\b|#ff4d5e/)
   for (const skill of ['worker', 'manager', 'interface']) assert.match(await read(`skills/zarvis-${skill}/SKILL.md`), /scripts\/schedule\.mjs/, skill)
@@ -568,7 +568,7 @@ test('owner: ownerInfo and GET /api/schedule resolve live Antigravity sessions i
   const home = path.join(tempRoot, 'zarvis-home')
   const brainDir = path.join(tempRoot, '.gemini', 'antigravity', 'brain', agyId, '.system_generated', 'logs')
   await fsp.mkdir(brainDir, { recursive: true })
-  await fsp.writeFile(path.join(brainDir, 'transcript.jsonl'), JSON.stringify({ type: 'USER_INPUT', content: 'Fix schedule owner' }) + '\n')
+  await fsp.writeFile(path.join(brainDir, 'transcript.jsonl'), `${JSON.stringify({ type: 'USER_INPUT', content: 'Fix schedule owner' })}\n`)
   await addJob(home, { name: 'agy-job', cron: '0 * * * *', owner: { session: agyId, app: '' } })
 
   const server = await startServer({ HOME: tempRoot, ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: path.join(tempRoot, 'desktop') })
@@ -584,7 +584,10 @@ test('owner: ownerInfo and GET /api/schedule resolve live Antigravity sessions i
 
 test('ownerInfo classifies a view\'s sessions once, however many jobs it names', () => {
   let reads = 0
-  const roles = new Proxy({ [CLI]: { role: 'manager' } }, { ownKeys: (o) => (reads++, Reflect.ownKeys(o)) })
+  const roles = new Proxy({ [CLI]: { role: 'manager' } }, { ownKeys: (o) => {
+    reads++
+    return Reflect.ownKeys(o)
+  } })
   const ctx = { ...world([rec(CLI), rec(CLI2)]), roles }
   assert.equal(ownerInfo({ session: CLI, app: '' }, ctx).role, 'manager')
   assert.equal(ownerInfo({ session: CLI2, app: '' }, ctx).role, 'unclassified')

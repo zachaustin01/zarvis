@@ -125,7 +125,7 @@ test('runAutoEvents logs a GitLab merge request, by subcommand or API', async ()
 test('a role tag or run record cut off half way leaves no file to block the next write', async (t) => {
   const dir = tmpDir('zarvis-halfwrite-')
   const write = fs.writeFileSync
-  const cut = t.mock.method(fs, 'writeFileSync', (target, data, opts) => {
+  const cut = t.mock.method(fs, 'writeFileSync', (target, _data, opts) => {
     write(target, '{', opts)
     throw new Error('killed')
   })

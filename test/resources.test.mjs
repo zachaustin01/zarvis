@@ -111,7 +111,10 @@ test('withResource: a file with no holder and no queue is removed; a stale lock 
   fs.writeFileSync(lock, 'dead')
   const old = new Date(Date.now() - 60_000)
   fs.utimesSync(lock, old, old)
-  const out = withResource(w.home, 'k', (res, o) => ((o.ran = true), null))
+  const out = withResource(w.home, 'k', (_res, o) => {
+    o.ran = true
+    return null
+  })
   assert.ok(out.ran, 'a lock left by a crashed writer is broken')
   assert.ok(!fs.existsSync(lock), 'the lock is removed after use')
 })

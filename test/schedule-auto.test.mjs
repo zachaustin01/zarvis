@@ -3,14 +3,12 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { SOURCES, addJob, readJobs, upsertAutoJob, removeAutoJob, cleanupSessionSchedules, autoSchedulesEnabled } from '../lib/schedule.mjs'
 import { importAntigravitySidecars, importSchedules } from '../lib/schedule-import.mjs'
 import { autoSchedulesAntigravity, handleHook } from '../hooks/zarvis-antigravity-hook.mjs'
 import { autoSchedulesClaude } from '../hooks/zarvis-hook.mjs'
 import { tmpDir } from './helpers/tmp.mjs'
 
-const execFileAsync = promisify(execFile)
 
 test('SOURCES includes antigravity and auto helpers never overwrite or delete manual jobs', async () => {
   assert.deepEqual(SOURCES, ['manual', 'claude', 'antigravity'])
@@ -222,13 +220,13 @@ test('Antigravity handleHook registers schedule on pre_tool_use, removes on post
 
     await fsp.writeFile(
       trFile,
-      JSON.stringify({
+      `${JSON.stringify({
         step_index: 7,
         source: 'MODEL',
         type: 'GENERIC',
         status: 'DONE',
         content: `Task id "${sid}/task-7" killed.`,
-      }) + '\n',
+      })}\n`,
     )
     await handleHook('post_tool_use', {
       conversationId: sid,
@@ -259,13 +257,13 @@ test('Antigravity handleHook registers schedule on pre_tool_use, removes on post
 
     await fsp.appendFile(
       trFile,
-      JSON.stringify({
+      `${JSON.stringify({
         step_index: 11,
         source: 'MODEL',
         type: 'GENERIC',
         status: 'DONE',
         content: `Tool is running as a background task with task id: ${sid}/task-11`,
-      }) + '\n',
+      })}\n`,
     )
     await handleHook('post_tool_use', {
       conversationId: sid,

@@ -313,7 +313,7 @@ test('the manager skill tells managers to tag workers, set a Reporting line in e
 const SETUP = fileURLToPath(new URL('../scripts/setup.mjs', import.meta.url))
 
 /** Run the real script with a throwaway HOME and cwd. */
-async function runScript(t, args) {
+async function runScript(args) {
   const home = tmpDir('zarvis-setup-home-')
   const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home }
   const res = await new Promise((resolve) => {
@@ -322,10 +322,10 @@ async function runScript(t, args) {
   return { ...res, home }
 }
 
-test('a flag with a missing value stops setup before anything is written', async (t) => {
+test('a flag with a missing value stops setup before anything is written', async () => {
   for (const flag of ['--settings', '--skills-dir', '--antigravity-hooks', '--antigravity-skills-dir', '--plugin-dir']) {
     for (const args of [[flag, '--dry-run'], [flag]]) {
-      const r = await runScript(t, args)
+      const r = await runScript(args)
       assert.equal(r.code, 1, args.join(' '))
       assert.match(r.stderr, new RegExp(`zarvis setup: ${flag} needs a value`))
       assert.deepEqual(await fsp.readdir(r.home), [], `${args.join(' ')} wrote nothing`)
@@ -333,11 +333,11 @@ test('a flag with a missing value stops setup before anything is written', async
   }
 })
 
-test('a piped --dry-run larger than the pipe buffer arrives in full', async (t) => {
+test('a piped --dry-run larger than the pipe buffer arrives in full', async () => {
   const dir = tmpDir('zarvis-setup-')
   const file = path.join(dir, 'settings.json')
   await fsp.writeFile(file, JSON.stringify({ note: 'x'.repeat(400 * 1024) }))
-  const r = await runScript(t, ['--dry-run', '--settings', file])
+  const r = await runScript(['--dry-run', '--settings', file])
   assert.equal(r.code, 0)
   assert.ok(r.stdout.length > 400 * 1024)
   assert.match(r.stdout, /zarvis-worker[^\n]*SKILL\.md\n$/, 'the last line is there')

@@ -14,7 +14,7 @@ import { tmpDir } from './helpers/tmp.mjs'
 const CLONE_DIR = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '')
 const SKILLS = ['zarvis-interface', 'zarvis-manager', 'zarvis-worker']
 
-async function makeTempEnv(t) {
+async function makeTempEnv() {
   const root = tmpDir('zarvis-doctor-')
 
   const zarvisHome = path.join(root, 'zarvis-home')
@@ -85,8 +85,8 @@ function findCheck(report, id) {
   return null
 }
 
-test('doctor checks the plugin form when skills were installed with --mode plugin (#43)', async (t) => {
-  const { root, opts } = await makeTempEnv(t)
+test('doctor checks the plugin form when skills were installed with --mode plugin (#43)', async () => {
+  const { root, opts } = await makeTempEnv()
   const pluginRoot = path.join(root, 'zarvis-plugin')
   // Move the Claude skills into the plugin layout
   for (const name of SKILLS) {
@@ -102,11 +102,11 @@ test('doctor checks the plugin form when skills were installed with --mode plugi
   const set = await runDoctorChecks({ ...opts, pluginDir: pluginRoot, env: { CLAUDE_CODE_PLUGIN_DIRS: pluginRoot } })
   assert.equal(findCheck(set, 'claude-plugin').status, 'ok')
   // Default (loose) installs never show the plugin check
-  assert.equal(findCheck(await runDoctorChecks({ ...(await makeTempEnv(t)).opts, env: {} }), 'claude-plugin'), null)
+  assert.equal(findCheck(await runDoctorChecks({ ...(await makeTempEnv()).opts, env: {} }), 'claude-plugin'), null)
 })
 
-test('doctor checks plugin-carried hooks, flags them in two places, and reads the managed policy (#43)', async (t) => {
-  const { root, opts } = await makeTempEnv(t)
+test('doctor checks plugin-carried hooks, flags them in two places, and reads the managed policy (#43)', async () => {
+  const { root, opts } = await makeTempEnv()
   const pluginRoot = path.join(root, 'zarvis-plugin')
   for (const name of SKILLS) {
     await fsp.mkdir(path.join(pluginRoot, 'zarvis', 'skills', name), { recursive: true })
@@ -137,8 +137,8 @@ test('doctor checks plugin-carried hooks, flags them in two places, and reads th
   assert.equal(findCheck(blocked, 'claude-policy').status, 'fail')
 })
 
-test('doctor warns when a default install sits under a policy that blocks settings.json hooks (#43)', async (t) => {
-  const { opts } = await makeTempEnv(t)
+test('doctor warns when a default install sits under a policy that blocks settings.json hooks (#43)', async () => {
+  const { opts } = await makeTempEnv()
   const r = await runDoctorChecks({ ...opts, readManaged: async () => ({ strictPluginOnlyCustomization: ['hooks'] }) })
   assert.equal(findCheck(r, 'claude-policy').status, 'warn')
   assert.match(findCheck(r, 'claude-policy').detail, /settings.json hooks are blocked/)
@@ -146,8 +146,8 @@ test('doctor warns when a default install sits under a policy that blocks settin
   assert.equal(findCheck((await runDoctorChecks(opts)), 'claude-policy'), null, 'no policy, no check')
 })
 
-test('doctor reports hook activity per runtime and warns when Claude transcripts move with no Claude signal (#43)', async (t) => {
-  const { opts } = await makeTempEnv(t)
+test('doctor reports hook activity per runtime and warns when Claude transcripts move with no Claude signal (#43)', async () => {
+  const { opts } = await makeTempEnv()
   const now = opts.now
   const working = path.join(opts.zarvisHome, 'working')
   await fsp.mkdir(working, { recursive: true })
@@ -172,8 +172,8 @@ test('doctor reports hook activity per runtime and warns when Claude transcripts
   assert.equal(findCheck(firing, 'hook-firing-claude').status, 'ok')
 })
 
-test('doctor reports healthy environment with exitCode 0', async (t) => {
-  const { opts } = await makeTempEnv(t)
+test('doctor reports healthy environment with exitCode 0', async () => {
+  const { opts } = await makeTempEnv()
   const report = await runDoctorChecks(opts)
   assert.equal(report.exitCode, 0)
   assert.equal(report.ok, true)
@@ -189,8 +189,8 @@ test('doctor reports healthy environment with exitCode 0', async (t) => {
   assert.match(text, /exit 0/)
 })
 
-test('doctor detects moved-clone stale skill paths and duplicate hook entries', async (t) => {
-  const { opts } = await makeTempEnv(t)
+test('doctor detects moved-clone stale skill paths and duplicate hook entries', async () => {
+  const { opts } = await makeTempEnv()
   const oldClone = '/opt/old-zarvis-clone'
   const tpl = await fsp.readFile(path.join(CLONE_DIR, 'skills', 'zarvis-interface', 'SKILL.md'), 'utf8')
   await fsp.writeFile(
@@ -223,8 +223,8 @@ test('doctor detects moved-clone stale skill paths and duplicate hook entries', 
   assert.equal(await fsp.readFile(opts.antigravityHooks, 'utf8'), beforeAgy)
 })
 
-test('doctor returns exitCode 2 on broken state.json or invalid hook JSON', async (t) => {
-  const { opts } = await makeTempEnv(t)
+test('doctor returns exitCode 2 on broken state.json or invalid hook JSON', async () => {
+  const { opts } = await makeTempEnv()
   await fsp.writeFile(path.join(opts.zarvisHome, 'state.json'), '{not-valid-json')
   await fsp.writeFile(opts.claudeSettings, '{broken')
 
@@ -235,8 +235,8 @@ test('doctor returns exitCode 2 on broken state.json or invalid hook JSON', asyn
   assert.equal(findCheck(report, 'claude-hooks').status, 'fail')
 })
 
-test('doctor detects and --fix cleans dead lock, dead-PID claims, and ghost interface tags with --dry-run preview', async (t) => {
-  const { opts } = await makeTempEnv(t)
+test('doctor detects and --fix cleans dead lock, dead-PID claims, and ghost interface tags with --dry-run preview', async () => {
+  const { opts } = await makeTempEnv()
   const deadPid = 999991
   const livePid = 424242
 
@@ -319,8 +319,8 @@ test('doctor detects and --fix cleans dead lock, dead-PID claims, and ghost inte
   assert.equal(stateAfter.roles[realId].role, 'interface')
 })
 
-test('doctor marks absent optional runtimes as skipped and flags missing parked/done and unpriced models', async (t) => {
-  const { root, opts } = await makeTempEnv(t)
+test('doctor marks absent optional runtimes as skipped and flags missing parked/done and unpriced models', async () => {
+  const { root, opts } = await makeTempEnv()
   const missingBrain = path.join(root, 'no-such-brain')
   const missingSidecars = path.join(root, 'no-such-sidecars')
 
@@ -358,8 +358,8 @@ test('doctor marks absent optional runtimes as skipped and flags missing parked/
   assert.match(findCheck(report, 'hygiene-unpriced-models').fix, /pricing\.json/)
 })
 
-test('runDoctor CLI --json and invalid flag handling', async (t) => {
-  const { opts } = await makeTempEnv(t)
+test('runDoctor CLI --json and invalid flag handling', async () => {
+  const { opts } = await makeTempEnv()
   const logs = []
   const errs = []
   const code = await runDoctor(['--json'], { ...opts, log: (s) => logs.push(s), errLog: (s) => errs.push(s) })
@@ -373,8 +373,8 @@ test('runDoctor CLI --json and invalid flag handling', async (t) => {
   assert.match(errs.join('\n'), /unknown option: --bogus/)
 })
 
-test('doctor surfaces unallowlisted SCM hosts, stale/legacy auto-schedules (--fix), and actionable claim/missing-session hints', async (t) => {
-  const { opts } = await makeTempEnv(t)
+test('doctor surfaces unallowlisted SCM hosts, stale/legacy auto-schedules (--fix), and actionable claim/missing-session hints', async () => {
+  const { opts } = await makeTempEnv()
 
   // 1. Unallowlisted self-hosted SCM host in links/
   await fsp.mkdir(path.join(opts.zarvisHome, 'links'), { recursive: true })
@@ -482,8 +482,8 @@ test('doctor surfaces unallowlisted SCM hosts, stale/legacy auto-schedules (--fi
   assert.equal(findCheck(afterScm, 'hygiene-scm-hosts').status, 'ok')
 })
 
-test('--fix --prune-orphans keeps every parked/done entry when the session records cannot be read', async (t) => {
-  const { root, opts } = await makeTempEnv(t)
+test('--fix --prune-orphans keeps every parked/done entry when the session records cannot be read', async () => {
+  const { root, opts } = await makeTempEnv()
   const stateFile = path.join(opts.zarvisHome, 'state.json')
   const state = { parked: { 'gone-parked': { parkedAt: 1, reason: 'r' } }, done: { 'gone-done': { at: 1 } } }
   await fsp.writeFile(stateFile, JSON.stringify(state))
@@ -511,8 +511,8 @@ test('--fix --prune-orphans keeps every parked/done entry when the session recor
   }
 })
 
-test('a clone path with $, a quote or a backtick is not reported as a missing hook script', async (t) => {
-  const { root, opts } = await makeTempEnv(t)
+test('a clone path with $, a quote or a backtick is not reported as a missing hook script', async () => {
+  const { root, opts } = await makeTempEnv()
   const cloneDir = path.join(root, process.platform === 'win32' ? 'cl$one `x`' : 'cl$one `x` "y"')
   const hook = path.join(cloneDir, 'hooks', 'zarvis-hook.mjs')
   await fsp.mkdir(path.dirname(hook), { recursive: true })

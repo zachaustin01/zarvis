@@ -20,16 +20,23 @@ class El {
     this.parts = new Map()
     const classes = new Set()
     this.classList = {
-      add: (...c) => c.forEach((x) => classes.add(x)),
-      remove: (...c) => c.forEach((x) => classes.delete(x)),
+      add: (...c) => { for (const x of c) classes.add(x) },
+      remove: (...c) => { for (const x of c) classes.delete(x) },
       contains: (c) => classes.has(c),
-      toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c), on),
+      toggle: (c, on = !classes.has(c)) => {
+        if (on) classes.add(c)
+        else classes.delete(c)
+        return on
+      },
     }
     this.style = { setProperty(k, v) { this[k] = v } }
   }
   get innerHTML() { return this.html }
   set innerHTML(v) { this.html = v; this.writes++ }
-  addEventListener(type, fn, capture) { (this.listeners[type] ||= []).push({ fn, capture: capture === true }) }
+  addEventListener(type, fn, capture) {
+    this.listeners[type] ||= []
+    this.listeners[type].push({ fn, capture: capture === true })
+  }
   /** Run this element's listeners for `type`. */
   fire(type, event = {}) {
     const e = { target: this, preventDefault() {}, stopPropagation() {}, ...event }
@@ -47,7 +54,10 @@ class El {
   replaceChildren(...c) { this.children = c }
   get offsetHeight() { return layout.row }
   remove() { this.removed = true }
-  setAttribute(k, v) { (this.attributes ||= {})[k] = String(v) }
+  setAttribute(k, v) {
+    this.attributes ||= {}
+    this.attributes[k] = String(v)
+  }
   getAttribute(k) { return this.attributes?.[k] ?? null }
   focus() {}
   blur() {}
@@ -139,9 +149,12 @@ export async function boot({ routes = {}, storage = {} } = {}) {
     focus: () => {},
     Notification,
     EventSource,
-    setTimeout: (fn, ms) => (timers.set(++timerId, { fn, ms }), timerId),
+    setTimeout: (fn, ms) => {
+      timers.set(++timerId, { fn, ms })
+      return timerId
+    },
     clearTimeout: (id) => timers.delete(id),
-    setInterval: (fn, ms) => (intervals.push({ fn, ms }), intervals.length),
+    setInterval: (fn, ms) => intervals.push({ fn, ms }),
     fetch: async (url, init = {}) => {
       const [path] = String(url).split('?')
       const call = { method: init.method || 'GET', url: String(url), path, body: init.body ? JSON.parse(init.body) : null }

@@ -146,7 +146,6 @@ test('sendOsNotification: uses execFile with argv (no shell interpolation) on da
 test('server: /api/notifications* endpoints, SSE unreadNotifications, and requestAllowed guard', async () => {
   const home = await tmp()
   const desktop = await tmp()
-  const markers = await tmp()
   const cliId = '44444444-4444-4444-8444-444444444444'
   const deskId = `local_${cliId}`
 
@@ -156,7 +155,7 @@ test('server: /api/notifications* endpoints, SSE unreadNotifications, and reques
     JSON.stringify({ sessionId: deskId, cliSessionId: cliId, title: 'Blocked Worker', cwd: '/tmp/repo', lastActivityAt: Date.now() }),
   )
   await fsp.writeFile(
-    path.join(home, 'blocked-' + cliId + '.json').replace('blocked-', ''),
+    path.join(home, `blocked-${cliId}.json`).replace('blocked-', ''),
     '',
   ).catch(() => {})
   // Write a blocked marker in ZARVIS_HOME/blocked/<id>.json
