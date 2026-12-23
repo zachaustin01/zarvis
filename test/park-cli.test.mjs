@@ -550,3 +550,12 @@ test('list --by an unknown session is refused instead of listing everyone\'s', a
   assert.match(r.err[0], /is not a live session Zarvis knows/)
   assert.equal((await h.run(['list', '--by', `local_${id(MGR)}`])).out.length, 1)
 })
+
+test('a corrupt state file is an error, not "nothing parked"', async () => {
+  const h = await harness()
+  await fsp.writeFile(h.stateFile, '{ nope')
+  const r = await h.run(['list'])
+  assert.equal(r.code, 2)
+  assert.deepEqual(r.out, [])
+  assert.match(r.err[0], /^park: .*not valid JSON/)
+})
