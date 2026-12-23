@@ -492,11 +492,8 @@ async function main() {
     }
     if (tail && payload.hook_event_name !== 'SessionStart') {
       try {
-        const { readReport, parseStructuredReport, writeReport } = await import('../lib/reports.mjs')
-        if (!(await readReport(home, id))) {
-          const parsed = parseStructuredReport(lastAssistantText(tail))
-          if (parsed) await writeReport(home, id, parsed)
-        }
+        const { writeExtractedReport } = await import('../lib/reports.mjs')
+        await writeExtractedReport(home, id, lastAssistantText(tail))
       } catch {
         /* report extraction is best effort */
       }

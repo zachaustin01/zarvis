@@ -576,11 +576,8 @@ export async function handleHook(mode, payload) {
 
     if (tail) {
       try {
-        const { readReport, parseStructuredReport, writeReport } = await import('../lib/reports.mjs')
-        if (!(await readReport(home, id))) {
-          const parsed = parseStructuredReport(lastAssistantTextAntigravity(tail))
-          if (parsed) await writeReport(home, id, parsed)
-        }
+        const { writeExtractedReport } = await import('../lib/reports.mjs')
+        await writeExtractedReport(home, id, lastAssistantTextAntigravity(tail))
       } catch {
         /* report extraction is best effort */
       }

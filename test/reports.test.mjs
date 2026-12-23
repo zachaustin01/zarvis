@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { writeReport, readReport, readAllReports, clearReport, parseReport, parseStructuredReport, reportsFile } from '../lib/reports.mjs'
+import { writeReport, readReport, readAllReports, clearReport, parseReport, parseStructuredReport, reportsFile, writeExtractedReport } from '../lib/reports.mjs'
 import { runReport } from '../lib/reports-cli.mjs'
 import { readLinks } from '../lib/links.mjs'
 import { renderMine } from '../lib/roster.mjs'
@@ -345,4 +345,18 @@ test('roster and lookup surface worker report status and summary', async () => {
   })
   assert.equal(rc, 0)
   assert.equal(JSON.parse(logs[0]).report.done, 'Implemented report store')
+})
+
+test('a later turn replaces an extracted report, never one the session wrote', async () => {
+  const home = await makeTempHome()
+  const id = 'aaaaaaaa-1111-4111-8111-111111111111'
+  const block = (done) => `Done: ${done}\nBranch: main`
+  await writeExtractedReport(home, id, block('first'))
+  await writeExtractedReport(home, id, 'no block in this follow-up')
+  await writeExtractedReport(home, id, block('second'))
+  assert.equal((await readReport(home, id)).done, 'second')
+  await writeReport(home, id, { status: 'checkpoint', done: 'by hand' })
+  await writeExtractedReport(home, id, block('third'))
+  assert.equal((await readReport(home, id)).done, 'by hand')
+  await fsp.rm(home, { recursive: true, force: true })
 })
