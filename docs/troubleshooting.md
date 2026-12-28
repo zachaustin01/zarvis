@@ -74,7 +74,13 @@ session folder is missing or unreadable, because it then cannot tell which sessi
 ## Finished worktrees pile up
 
 `npm run doctor` lists the linked worktrees of every repo it knows from your sessions, checkout claims and
-transcripts. Under **Git worktrees**, each is `safe`, `kept` (with the reason) or `gone` (its folder is missing).
+transcripts. Under **Git worktrees**, each is `safe`, `kept` or `gone` (its folder is missing). The report prints
+the `safe` and `gone` ones and counts the `kept` ones. To list those too, with the reason for each:
+
+```bash
+npm run doctor -- --verbose
+```
+
 Run the printed commands yourself; doctor removes nothing.
 
 A worktree is safe when all of these hold:

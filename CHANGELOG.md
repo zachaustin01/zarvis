@@ -12,8 +12,8 @@ until you do `doctor` warns that the installed ones are outdated. Then restart t
 
 ### Added
 
-- Doctor: lists the linked git worktrees of the repos your sessions worked in, says why each is kept, and prints
-  `git worktree remove` for the finished ones. It removes nothing.
+- Doctor: checks the linked git worktrees of the repos your sessions worked in and prints `git worktree remove`
+  for the finished ones. It counts the others; `--verbose` says why each is kept. It removes nothing.
 - Themes: Synthwave, Blueprint and Assistant core, beside the default look. `Shift+T` cycles them, or pick one in
   the command palette.
 - Schedule: one-shot Claude Code timers are listed until they fire: `ScheduleWakeup`, and a background Bash command that

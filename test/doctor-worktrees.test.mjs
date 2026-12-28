@@ -11,7 +11,7 @@ process.env.USERPROFILE = sandbox
 process.env.ZARVIS_HOME = path.join(sandbox, '.zarvis')
 for (const k of Object.keys(process.env)) if (k.startsWith('GIT_')) delete process.env[k]
 
-const { runDoctorChecks, formatDoctorReport } = await import('../lib/doctor.mjs')
+const { runDoctorChecks, runDoctor, formatDoctorReport } = await import('../lib/doctor.mjs')
 const { claimId } = await import('../lib/claims.mjs')
 const { parseRemoteUrl } = await import('../lib/scm.mjs')
 
@@ -50,28 +50,28 @@ function setup() {
     git(repo, 'worktree', 'add', '-q', '-b', name, dir)
     return dir
   }
+  const deps = {
+    ...dirs,
+    now: NOW,
+    nodeVersion: '22.13.0',
+    claudeSettings: path.join(root, 'claude', 'settings.json'),
+    antigravityHooks: path.join(root, 'gemini', 'hooks.json'),
+    antigravityBrainRoots: [],
+    antigravitySidecarsDir: path.join(root, 'sidecars'),
+    probeServer: async () => ({ running: false }),
+    which: async () => null,
+    isPidAlive: () => true,
+    readManaged: async () => ({}),
+    env: {},
+    execFileFn: async () => assert.fail('gh must not be called'),
+  }
   const run = async (extra = {}) => {
-    const report = await runDoctorChecks({
-      ...dirs,
-      now: NOW,
-      nodeVersion: '22.13.0',
-      claudeSettings: path.join(root, 'claude', 'settings.json'),
-      antigravityHooks: path.join(root, 'gemini', 'hooks.json'),
-      antigravityBrainRoots: [],
-      antigravitySidecarsDir: path.join(root, 'sidecars'),
-      probeServer: async () => ({ running: false }),
-      which: async () => null,
-      isPidAlive: () => true,
-      readManaged: async () => ({}),
-      env: {},
-      execFileFn: async () => assert.fail('gh must not be called'),
-      ...extra,
-    })
+    const report = await runDoctorChecks({ ...deps, ...extra })
     const check = report.groups.flatMap((g) => g.checks).find((c) => c.id === 'hygiene-worktrees')
     const of = (name) => check.items.find((i) => path.basename(i.path) === name)
     return { report, check, of }
   }
-  return { root, repo, add, record, run, ...dirs }
+  return { root, repo, add, record, run, deps, ...dirs }
 }
 
 test('merged, clean, unused worktrees are safe, and nothing is removed even with --fix', async () => {
@@ -205,6 +205,35 @@ test('many worktrees keep their listed order, and a failing gh is run once', asy
   assert.equal(calls, 1)
   assert.deepEqual(check.items.map((i) => path.basename(i.path)), names)
   assert.ok(check.items.every((i) => !i.safe))
+})
+
+test('the report only counts kept worktrees unless --verbose; --json has them all', async () => {
+  const t = setup()
+  t.add('done')
+  commit(t.add('unmerged'), 'b.txt', 'two\n')
+  fs.rmSync(t.add('gone'), { recursive: true })
+  const { report } = await t.run()
+  const brief = formatDoctorReport(report)
+  assert.match(brief, /safe: .*done/)
+  assert.match(brief, /worktree remove/)
+  assert.match(brief, /gone: .*gone/)
+  assert.doesNotMatch(brief, /kept: |not merged/)
+  assert.match(brief, /1 kept; npm run doctor -- --verbose lists them with reasons/)
+  const full = formatDoctorReport(report, { verbose: true })
+  assert.match(full, /kept: .*unmerged.*not merged into main/)
+  assert.doesNotMatch(full, /--verbose lists/)
+
+  const printed = async (argv) => {
+    let out = ''
+    await runDoctor(argv, { ...t.deps, log: (s) => (out += s) })
+    return out
+  }
+  assert.match(await printed([]), /1 kept;/)
+  assert.match(await printed(['--verbose']), /not merged into main/)
+  const json = JSON.parse(await printed(['--json']))
+  const check = json.groups.flatMap((g) => g.checks).find((c) => c.id === 'hygiene-worktrees')
+  assert.equal(check.items.length, 3)
+  assert.ok(check.lines.some((l) => l.startsWith('kept: ')))
 })
 
 test('nothing is safe when the session records cannot be read', async () => {
