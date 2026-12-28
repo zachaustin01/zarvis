@@ -44,6 +44,10 @@ and optional tools. It only reads unless you pass `--fix`, which cleans stale en
 never touches `~/.claude` or `~/.gemini`. `--prune-orphans` (with `--fix`) also drops parked and done entries for
 sessions that no longer exist; it prunes nothing if a session folder is missing or unreadable.
 
+It also lists the linked git worktrees of the repos your sessions worked in, and prints a `git worktree remove`
+command for each finished one. It never removes a worktree, with or without `--fix`. See
+[finished worktrees](troubleshooting.md#finished-worktrees-pile-up).
+
 ## Sessions
 
 ### roster

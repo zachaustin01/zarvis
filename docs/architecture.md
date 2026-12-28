@@ -70,7 +70,7 @@ the one-second loop.
 | Schedules | `schedule`, `schedule-view`, `schedule-import`, `schedule-owner`, `cron`, `cues` |
 | Git and forges | `git-status`, `scm`, `forge-commands` |
 | CLIs | `cli` (shared flag parsing and exit codes), `claims-cli`, `costs-cli`, `cues-cli`, `events-cli`, `links-cli`, `park-cli`, `project-cli`, `reports-cli`, `resources-cli`, `role-cli`, `roster-cli`, `schedule-cli`, `scm-cli` |
-| Setup and doctor | `hook-config`, `antigravity-hook-config`, `hook-common`, `hook-firing`, `plugin-install`, `skills`, `shell`, `write-file`, `doctor`, `doctor-env`, `doctor-hooks`, `doctor-sources`, `doctor-hygiene`, `doctor-tools`, `doctor-state`, `doctor-shared` |
+| Setup and doctor | `hook-config`, `antigravity-hook-config`, `hook-common`, `hook-firing`, `plugin-install`, `skills`, `shell`, `write-file`, `doctor`, `doctor-env`, `doctor-hooks`, `doctor-sources`, `doctor-hygiene`, `doctor-worktrees`, `doctor-tools`, `doctor-state`, `doctor-shared` |
 | Small shared pieces | `files`, `store`, `text`, `coalesce`, `open`, `version` |
 
 ### `public/`

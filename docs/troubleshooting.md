@@ -71,6 +71,25 @@ npm run doctor -- --fix
 `--prune-orphans` also drops parked and done entries for sessions that no longer exist. It keeps them all if a
 session folder is missing or unreadable, because it then cannot tell which sessions are gone.
 
+## Finished worktrees pile up
+
+`npm run doctor` lists the linked worktrees of every repo it knows from your sessions, checkout claims and
+transcripts. Under **Git worktrees**, each is `safe`, `kept` (with the reason) or `gone` (its folder is missing).
+Run the printed commands yourself; doctor removes nothing.
+
+A worktree is safe when all of these hold:
+
+- Its commit is in the default branch (`origin`'s, or `main` / `master`): merged, or squash-merged. A squash merge
+  is found offline by comparing patches, and otherwise by asking GitHub through `gh` for a merged PR whose head is
+  that exact commit (not when SCM polling is off, and not for GitLab).
+- No uncommitted or untracked files, no half-done merge or rebase, not locked, and no other worktree inside it.
+- Nothing is using it: no live checkout claim, no hook signal in the last 8 hours, and no session opened there that
+  is still open or parked. Archive the session or mark it done to free its worktree. A terminal session with no app
+  record counts for 8 hours after it last wrote.
+
+Removing a worktree keeps its branch, but deletes ignored files in it (`.env`, `node_modules`); the line names them.
+Doctor does not fetch, so run `git fetch` first if a merge is not showing.
+
 ## The page looks out of date
 
 When files under `public/` change, an open page offers an **Update** button. A change to the server needs the
