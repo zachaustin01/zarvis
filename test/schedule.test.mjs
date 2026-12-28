@@ -530,7 +530,7 @@ test('one-shot timers and maxIterations bounded crons expire instead of wrapping
   assert.deepEqual(v1.jobs.map((j) => j.name), ['bounded', 'oneshot'])
   assert.equal(v1.jobs[0].next, at(2026, 11, 25, 13, 0))
   assert.equal(v1.jobs[0].runs.length, 5)
-  assert.equal(v1.jobs[1].next, at(2026, 11, 25, 12, 1))
+  assert.equal(v1.jobs[1].next, fireAt) // the exact time, not the minute its cron holds
 
   // Mid-way through bounded cron (14:30): one-shot has expired and is gone; bounded has 3 runs left
   const mid = at(2026, 11, 25, 14, 30)
