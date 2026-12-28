@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
-import { SOURCES, addJob, readJobs, upsertAutoJob, removeAutoJob, cleanupSessionSchedules, autoSchedulesEnabled } from '../lib/schedule.mjs'
+import { jobScheduleRuns, SOURCES, addJob, readJobs, upsertAutoJob, removeAutoJob, cleanupSessionSchedules, autoSchedulesEnabled } from '../lib/schedule.mjs'
 import { importAntigravitySidecars, importSchedules } from '../lib/schedule-import.mjs'
 import { autoSchedulesAntigravity, handleHook } from '../hooks/zarvis-antigravity-hook.mjs'
 import { autoSchedulesClaude } from '../hooks/zarvis-hook.mjs'
@@ -432,7 +432,7 @@ test('a background sleep is a one-shot timer that expires when it fires', async 
 
   const view = await scheduleView(home, { now: T0 })
   const shown = view.jobs.find((j) => j.name === 'Wake-up timer')
-  assert.equal(shown.next, new Date(2026, 10, 25, 10, 27).getTime())
+  assert.equal(shown.next, T0 + 27 * MIN) // to the second, not the start of the minute
   assert.equal(shown.runs.length, 1)
   assert.equal(shown.desc, 'Nov 25, 10:27')
   assert.equal((await scheduleView(home, { now: T0 + 28 * MIN })).jobs.some((j) => j.name === 'Wake-up timer'), false)
@@ -497,4 +497,15 @@ test('a CronCreate with recurring: false expires at its first run; a recurring o
 
 test('describeCron reads a pinned date as a date', () => {
   assert.equal(describeCron('5 9 3 1 *'), 'Jan 3, 09:05')
+})
+
+test('a one-shot runs at its exact time, whatever its cron says in this time zone', () => {
+  // The cron is hours away from expiresAt, as when the hook and the server disagree about the zone.
+  const job = { name: 'Timer', cron: '27 16 25 11 *', addedAt: T0, expiresAt: T0 + 27 * MIN, maxIterations: 1, oneShot: true }
+  const at = (now, opts) => jobScheduleRuns(job, { now, end: T0 + 60 * MIN, ...opts })
+  assert.deepEqual(at(T0), { expired: false, runs: [T0 + 27 * MIN], next: T0 + 27 * MIN })
+  assert.equal(at(T0 + 27 * MIN - 1).next, T0 + 27 * MIN)
+  assert.equal(at(T0 + 27 * MIN).expired, true)
+  assert.deepEqual(at(T0, { light: true }).runs, [])
+  assert.deepEqual(at(T0, { end: T0 + MIN }), { expired: false, runs: [], next: T0 + 27 * MIN })
 })
