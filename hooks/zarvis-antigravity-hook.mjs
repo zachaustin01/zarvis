@@ -392,16 +392,18 @@ export async function autoSchedulesAntigravity(payload, home = zarvisHome(), too
     if (tc.name === 'schedule') {
       const respText = typeof toolResponse === 'string' ? toolResponse : JSON.stringify(toolResponse || '')
       const extMatch = /([A-Za-z0-9_-]{8,80}\/task-\d+)/.exec(respText)
-      const externalId = extMatch ? extMatch[1] : (Number.isInteger(payload?.stepIdx) ? `${id}/task-${payload.stepIdx}` : '')
+      const stepId = Number.isInteger(payload?.stepIdx) ? `${id}/task-${payload.stepIdx}` : ''
+      const externalId = extMatch ? extMatch[1] : stepId
       if (mode === 'post_tool_use') {
         const prompt = String(tc.args.Prompt || '').replace(/\s+/g, ' ').trim()
         const name = prompt.slice(0, 60).trim() || 'Scheduled task'
         const cron = typeof tc.args.CronExpression === 'string' ? tc.args.CronExpression.trim() : ''
         await removeAutoJob(home, {
-          externalId,
+          externalId: [externalId, stepId], // pre_tool_use registered it under the step id
           source: 'antigravity',
           ownerSession: id,
           name,
+          note: prompt.slice(0, 200).trim(),
           ...(cron ? { cron } : {}),
         })
         return
