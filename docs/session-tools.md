@@ -106,8 +106,8 @@ models Antigravity uses (`--provider anthropic|gcp` keeps one). If you are on a 
 what you are billed, so the view says "API-equivalent estimate" everywhere. A model with no price in the table is
 **unpriced**: its tokens are shown, its cost is left out of the dollars and flagged, never guessed. Not modelled: the Batch API
 discount, fast-mode premiums, the US data-residency multiplier, server-tool fees. Prices live in `lib/pricing.mjs`
-(sources: <https://platform.claude.com/docs/en/about-claude/pricing>, checked 2026-12-22, and
-<https://ai.google.dev/pricing>, checked 2026-11-18); override or add models in
+(sources: <https://platform.claude.com/docs/en/about-claude/pricing>, checked 2026-12-28, and
+<https://aistudio.google.com/docs/pricing>, checked 2026-12-28); override or add models in
 `~/.zarvis/pricing.json` (honours `ZARVIS_HOME`), per million tokens:
 
 ```json
@@ -115,7 +115,8 @@ discount, fast-mode premiums, the US data-residency multiplier, server-tool fees
 ```
 
 Model ids match exactly (date suffix ignored), then by family prefix (flagged "approximate"). Claude Haiku 5.5's long-prompt
-tier (over 100k tokens per request) is priced per request.
+tier (over 100k tokens per request) is priced per request. When a published price changes, older messages keep the price
+they were sent at (Claude Sonnet 5.5 cache reads before 2026-10-07, Gemini Carbon and Argon before 2026-12-01).
 
 **Where the tokens come from.** The `message.usage` of every assistant message in each session's transcript under
 `~/.claude/projects` (subagent transcripts beside it count for their session; `<synthetic>` messages are skipped).
