@@ -102,9 +102,9 @@ export function pricingAttribution(pricing, provider = 'all') {
     list.push(`Anthropic (${src}, checked ${a.checked || '2026-10-29'})`)
   }
   if (provider === 'gcp' || provider === 'all') {
-    const g = provs.gcp || { source: 'https://ai.google.dev/pricing', checked: '2026-11-18' }
-    const src = g.source ? g.source.replace(/^https:\/\//, '') : 'ai.google.dev/pricing'
-    list.push(`Google Cloud (${src}, checked ${g.checked || '2026-11-18'})`)
+    const g = provs.gcp || { source: 'https://aistudio.google.com/docs/pricing', checked: '2026-12-28' }
+    const src = g.source ? g.source.replace(/^https:\/\//, '') : 'aistudio.google.com/docs/pricing'
+    list.push(`Google Cloud (${src}, checked ${g.checked || '2026-12-28'})`)
   }
   return list.join('; ')
 }

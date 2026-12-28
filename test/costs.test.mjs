@@ -319,7 +319,7 @@ test('npm run costs: the same numbers as the model, per project, with honesty li
   assert.match(r.text, /big-thing \(tagged\) — \$12\.00 · 2\.0M tokens · 2 sessions/) // manager + its worker, who follows the tag
   assert.match(r.text, /Unpriced: 777 tokens on claude-mystery-9/)
   assert.match(r.text, /managers \$2\.00, workers \$10\.0/)
-  assert.match(r.text, /platform\.claude\.com\/docs\/en\/about-claude\/pricing \(checked 2026-12-22\)/)
+  assert.match(r.text, /platform\.claude\.com\/docs\/en\/about-claude\/pricing \(checked 2026-12-28\)/)
   const j = JSON.parse((await go('--range', 'all', '--json')).text)
   assert.equal(j.totals.cost, 12)
   assert.equal(j.projects.find((p) => p.project === 'big-thing').sessions, 2)
@@ -341,7 +341,7 @@ test('server: GET /api/costs returns the report for ?range, never touches the re
     assert.equal(j.range, 'today')
     assert.equal(j.totals.cost, 4)
     assert.deepEqual(j.projects.map((x) => x.project), ['alpha']) // derived from the transcript's cwd: no desktop record for it
-    assert.equal(j.pricing.checked, '2026-12-22')
+    assert.equal(j.pricing.checked, '2026-12-28')
     assert.equal(j.scanning, null)
     assert.equal((await (await fetch(`${base}/api/costs?range=bogus`)).json()).range, '7d')
     assert.equal((await (await fetch(`${base}/api/costs?range=all&project=zzz`)).json()).projects.length, 0)
@@ -632,15 +632,18 @@ test('pricing: Gemini models, suffix stripping, dated rate steps, and no silent 
   const argon = priceFor('gemini-4-argon-high', DEFAULT_PRICES)
   assert.ok(argon)
   assert.equal(argon.key, 'gemini-4-argon')
-  assert.equal(argon.price.input, 2.5)
-  assert.equal(argon.price.output, 15)
+  assert.equal(argon.price.input, 4)
+  assert.equal(argon.price.output, 20)
+  assert.equal(argon.price.cacheRead, 0.2)
+  assert.equal(argon.price.over, undefined)
 
   // Hydrogen frontier model
   const hydrogen = priceFor('gemini-4-hydrogen-tiered-xhigh', DEFAULT_PRICES)
   assert.ok(hydrogen)
   assert.equal(hydrogen.key, 'gemini-4-hydrogen')
-  assert.equal(hydrogen.price.input, 0.75)
-  assert.equal(hydrogen.price.output, 3.75)
+  assert.equal(hydrogen.price.input, 1.5)
+  assert.equal(hydrogen.price.output, 7.5)
+  assert.equal(hydrogen.price.cacheRead, 0.075)
 
   // Neon: flat rate, no long-context tier
   const neon = priceFor('gemini-4-neon-high', DEFAULT_PRICES)
@@ -737,8 +740,8 @@ test('antigravity: session model recovery from SQLite store and pricing as Pro t
   const line = JSON.stringify({
     step_index: 0,
     type: 'PLANNER_RESPONSE',
-    input_tokens: 1_000_000, // at Argon (>200k tier): 1M * $5.00 = $5.00
-    output_tokens: 100_000,  // at Argon (>200k tier): 0.1M * $22.50 = $2.25 => $7.25
+    input_tokens: 1_000_000, // at Argon: 1M * $4.00 = $4.00
+    output_tokens: 100_000,  // at Argon: 0.1M * $20.00 = $2.00 => $6.00
     cache_read_tokens: 0,
     created_at: new Date(NOW).toISOString(),
   })
@@ -748,7 +751,7 @@ test('antigravity: session model recovery from SQLite store and pricing as Pro t
   const usage = [{ sessionId: fileCtx.sessionId, cwd: '/work/argon-proj', entries: [parsed.entry] }]
   const sess = new Map([[fileCtx.sessionId, { name: 'g-argon', role: 'worker', runtime: 'antigravity' }]])
   const costs = buildCosts(usage, sess, { prices: DEFAULT_PRICES, range: 'today', now: NOW })
-  assert.equal(costs.totals.cost, 7.25, 'Argon session must price at $7.25 (>200k tier), not Flash rate ($1.125)')
+  assert.equal(costs.totals.cost, 6, 'Argon session must price at $6.00, not Flash rate ($1.125)')
   assert.equal(costs.totals.unpricedTokens, 0)
 })
 
@@ -823,12 +826,12 @@ test('costs-cli: --provider option validation and formatReport attribution', () 
   }
   const formattedGcp = formatReport(reportGcp)
   assert.match(formattedGcp, /\[GCP\]/)
-  assert.match(formattedGcp, /Prices: GCP: https:\/\/ai\.google\.dev\/pricing/)
+  assert.match(formattedGcp, /Prices: GCP: https:\/\/aistudio\.google\.com\/docs\/pricing/)
 
   const reportAll = { ...reportGcp, provider: 'all' }
   const formattedAll = formatReport(reportAll)
   assert.match(formattedAll, /Anthropic: https:\/\/platform\.claude\.com/)
-  assert.match(formattedAll, /GCP: https:\/\/ai\.google\.dev\/pricing/)
+  assert.match(formattedAll, /GCP: https:\/\/aistudio\.google\.com\/docs\/pricing/)
 })
 
 test('public/costs.js: familyOf, modelLabel, PROVIDERS, and pricingAttribution', async () => {
@@ -855,7 +858,7 @@ test('public/costs.js: familyOf, modelLabel, PROVIDERS, and pricingAttribution',
 
   const pr = { source: 'https://platform.claude.com/docs/en/about-claude/pricing', checked: '2026-10-29', providers: PROVIDER_PRICING }
   assert.match(pricingAttribution(pr, 'anthropic'), /Anthropic \(platform\.claude\.com/)
-  assert.match(pricingAttribution(pr, 'gcp'), /Google Cloud \(ai\.google\.dev\/pricing/)
+  assert.match(pricingAttribution(pr, 'gcp'), /Google Cloud \(aistudio\.google\.com\/docs\/pricing/)
   const allAttr = pricingAttribution(pr, 'all')
   assert.match(allAttr, /Anthropic/)
   assert.match(allAttr, /Google Cloud/)
@@ -904,19 +907,56 @@ test('buildCosts & lookup: sibling git worktrees roll up to <repo>, stationary s
   assert.equal(byId(3).project, 'moved-repo')
 })
 
-test('pricing: gemini-pro-orchestrator is an exact match at the Carbon/Argon rate (and >200k tier), flagged as an upper-bound estimate', () => {
+test('pricing: a past price change keeps the old rate for requests made before it', () => {
+  const at = (model, iso) => priceFor(model, DEFAULT_PRICES, iso ? Date.parse(iso) : null).price
+  // Sonnet 5.5 cache reads: $0.20 until 2026-10-07, $0.10 since; nothing else moved.
+  const old = at('claude-sonnet-5-5', '2026-10-06T23:59:59.999Z')
+  assert.deepEqual([old.input, old.cacheWrite5m, old.cacheWrite1h, old.cacheRead, old.output], [2, 2.5, 4, 0.2, 10])
+  assert.equal(at('claude-sonnet-5-5', '2026-10-07T00:00:00Z').cacheRead, 0.1)
+  assert.equal(at('claude-sonnet-5-5-20260929', '2026-10-01T00:00:00Z').cacheRead, 0.2)
+  // Carbon and Argon: introductory rates through 2026-11-30.
+  for (const m of ['gemini-4-carbon-medium', 'gemini-4-argon-high', 'gemini-pro-orchestrator']) {
+    const intro = at(m, '2026-11-30T23:59:59Z')
+    assert.deepEqual([intro.input, intro.cacheRead, intro.output], [2, 0.1, 10], m)
+    const std = at(m, '2026-12-01T00:00:00Z')
+    assert.deepEqual([std.input, std.cacheRead, std.output], [4, 0.2, 20], m)
+  }
+  // No timestamp (null, or 0 for a message without one): today's price.
+  assert.equal(at('claude-sonnet-5-5').cacheRead, 0.1)
+  assert.equal(priceFor('claude-sonnet-5-5', DEFAULT_PRICES, 0).price.cacheRead, 0.1)
+
+  // Through buildCosts: each message is priced by its own date.
+  const m = 'claude-sonnet-5-5'
+  const usage = [{ sessionId: id(1), cwd: '/work/alpha', entries: [[Date.parse('2026-10-01T12:00:00Z'), m, 0, 0, 1_000_000, 0, 0], [Date.parse('2026-10-20T12:00:00Z'), m, 0, 0, 1_000_000, 0, 0]] }]
+  const c = buildCosts(usage, new Map(), { prices: DEFAULT_PRICES, range: 'all', now: NOW })
+  assert.ok(Math.abs(c.totals.cost - 0.3) < 1e-9)
+  // An override replaces the whole row, history included.
+  const mine = { ...DEFAULT_PRICES, ...parseOverrides({ [m]: { input: 1, output: 1, cacheRead: 1, cacheWrite5m: 1, cacheWrite1h: 1 } }) }
+  assert.equal(priceFor(m, mine, Date.parse('2026-10-01T00:00:00Z')).price.cacheRead, 1)
+})
+
+test('pricing: Gemini 3.x rates follow the published list', () => {
+  const pro = priceFor('gemini-3.1-pro', DEFAULT_PRICES).price
+  assert.deepEqual([tierFor(pro, 200_000).cacheRead, tierFor(pro, 200_001).cacheRead], [0.2, 0.4])
+  for (const [m, want] of [['gemini-3.1-flash-lite', [0.25, 0.025, 1.5]], ['gemini-3-flash', [0.5, 0.05, 3]]]) {
+    const { price } = priceFor(m, DEFAULT_PRICES)
+    assert.deepEqual([price.input, price.cacheRead, price.output], want, m)
+  }
+})
+
+test('pricing: gemini-pro-orchestrator is an exact match at the Carbon/Argon rate, flagged as an upper-bound estimate', () => {
   const hit = priceFor('gemini-pro-orchestrator', DEFAULT_PRICES)
   assert.equal(hit.match, 'exact')
   assert.equal(hit.key, 'gemini-pro-orchestrator')
-  assert.deepEqual(hit.price, DEFAULT_PRICES['gemini-4-carbon'])
-  assert.equal(tierFor(hit.price, 250_000).output, 22.5)
+  assert.deepEqual(hit.price, priceFor('gemini-4-carbon', DEFAULT_PRICES).price)
+  assert.equal(tierFor(hit.price, 250_000).output, 20) // no long-prompt tier
 
   const ts = at(20)
   const usage = [{ sessionId: id(7), cwd: '/work/orch', entries: [[ts, 'gemini-pro-orchestrator', 100_000, 10_000, 0, 0, 0]] }]
   const sess = new Map([[id(7), { name: 'orch', role: 'worker', runtime: 'antigravity' }]])
   const c = buildCosts(usage, sess, { prices: DEFAULT_PRICES, range: 'today', now: NOW })
   assert.equal(c.totals.unpricedTokens, 0)
-  assert.ok(Math.abs(c.totals.cost - (0.1 * 2.5 + 0.01 * 15)) < 1e-9)
+  assert.ok(Math.abs(c.totals.cost - (0.1 * 4 + 0.01 * 20)) < 1e-9)
   assert.deepEqual(c.estimates.map((e) => e.model), ['gemini-pro-orchestrator'])
   assert.match(formatReport({ ...c, pricing: { providers: PROVIDER_PRICING } }), /Upper-bound estimate: gemini-pro-orchestrator/)
 })
@@ -1009,7 +1049,7 @@ test('pricing: gemini-flash-worker-agy (Orchestrator worker turns) prices exactl
     const hit = priceFor(model, DEFAULT_PRICES)
     assert.equal(hit.match, 'exact', model)
     assert.equal(hit.key, model)
-    assert.deepEqual([hit.price.input, hit.price.cacheRead, hit.price.output], [0.75, 0.075, 3.75])
+    assert.deepEqual([hit.price.input, hit.price.cacheRead, hit.price.output], [1.5, 0.075, 7.5])
     assert.deepEqual(hit.price, DEFAULT_PRICES['gemini-4-hydrogen'])
     assert.equal(providerOf(model), 'gcp')
     assert.equal(familyOf(model), 'hydrogen')
@@ -1022,8 +1062,8 @@ test('pricing: gemini-flash-worker-agy (Orchestrator worker turns) prices exactl
   assert.deepEqual(c.unpriced, [])
   const row = c.projects[0].top[0]
   const by = Object.fromEntries(row.models.map((m) => [m.model, m.cost]))
-  assert.ok(Math.abs(by['gemini-pro-orchestrator'] - (0.1 * 2.5 + 0.01 * 15)) < 1e-9)
-  assert.ok(Math.abs(by['gemini-flash-worker-agy'] - (1 * 0.75 + 0.1 * 3.75)) < 1e-9)
+  assert.ok(Math.abs(by['gemini-pro-orchestrator'] - (0.1 * 4 + 0.01 * 20)) < 1e-9)
+  assert.ok(Math.abs(by['gemini-flash-worker-agy'] - (1 * 1.5 + 0.1 * 7.5)) < 1e-9)
   // Only the planner is an upper-bound estimate; the worker is priced exactly.
   assert.deepEqual(c.estimates.map((e) => e.model), ['gemini-pro-orchestrator'])
 })

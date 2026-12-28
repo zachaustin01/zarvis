@@ -42,6 +42,9 @@ until you do `doctor` warns that the installed ones are outdated. Then restart t
 - **Dashboard:** keys in Schedule and Costs no longer act on the hidden Queue selection; a live update no longer
   ends a rename; a failed request no longer stops Costs polling or reports a successful Undo; clearing a role in Costs
   says the session is unclassified; the second key of `c` no longer classifies a session the selection moved to.
+- **Costs:** Gemini 4 Carbon, Argon and Hydrogen (and the Orchestrator ids priced like them), Gemini 3.1 Pro, 3.1
+  Flash-Lite and 3 Flash use Google's current rates. Usage from before a price change keeps the earlier price: Claude
+  Sonnet 5.5 cache reads before 2026-10-07, Carbon and Argon before 2026-12-01.
 - **Notifications:** cleared alerts stay cleared while their condition holds.
 - **PR and CI status:** merged pull requests are no longer polled, a failed request keeps the last answer, and a
   token with an expiry date is no longer taken for a failed sign-in.
