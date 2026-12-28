@@ -189,6 +189,24 @@ test('a squash merge only GitHub knows about is asked through gh, matching the e
   assert.equal(missing.of('pr').safe, false)
 })
 
+test('many worktrees keep their listed order, and a failing gh is run once', async () => {
+  const t = setup()
+  git(t.repo, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git')
+  const names = Array.from({ length: 20 }, (_, i) => `wt-${String(i).padStart(2, '0')}`)
+  for (const name of names) commit(t.add(name), `${name}.txt`, 'x\n')
+  let calls = 0
+  const { check } = await t.run({
+    execFileFn: async () => {
+      calls++
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      throw Object.assign(new Error('gh: not logged in'), { stderr: 'HTTP 401' })
+    },
+  })
+  assert.equal(calls, 1)
+  assert.deepEqual(check.items.map((i) => path.basename(i.path)), names)
+  assert.ok(check.items.every((i) => !i.safe))
+})
+
 test('nothing is safe when the session records cannot be read', async () => {
   const t = setup()
   t.add('clean')
