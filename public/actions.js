@@ -13,7 +13,7 @@ export let pick = null // the attach picker: { mgr, rows, checked, idx } for a m
 export let parking = null // the park modal: { sessionId, name } while open
 let undo = null // reverses the last park / unpark / done / acknowledge: { label, run }
 
-export async function openSel() {
+export async function openSel({ toWorker = false } = {}) {
   const r = items().find((x) => x.sessionId === S.sel)
   if (!r) return
   // A checkout card jumps to the holding session in the tree first; Enter again opens it in the desktop app.
@@ -21,8 +21,8 @@ export async function openSel() {
     jumpToSession(r.ck.holder.sessionId)
     return
   }
-  // A manager with a blocked worker: the leaf-only rule says go to the worker that is blocked.
-  const target = r.blockedChildren?.[0] || r
+  // Enter opens the selected session, a manager with a blocked worker included; Shift+Enter goes to that worker.
+  const target = (toWorker && r.blockedChildren?.[0]) || r
   await openSession({ ...target, runtime: r.runtime }, { opening: (rt) => `Opening “${target.name}” in ${rt}…`, failed: 'Open failed' })
 }
 

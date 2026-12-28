@@ -21,6 +21,8 @@ until you do `doctor` warns that the installed ones are outdated. Then restart t
 
 ### Changed
 
+- `Enter` (or double-click) on a manager with a blocked worker now opens the manager. `Shift+Enter` (or
+  Shift+double-click) opens the blocked worker.
 - Every command-line tool answers `--help` and accepts `--flag=value`. A flag left without its value is refused
   instead of taking the next flag as the value.
 - `scm` refuses unknown flags and extra arguments; `setup` refuses `--claude-only` with `--antigravity-only`.

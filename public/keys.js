@@ -114,7 +114,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); move(-1) }
   else if (e.key === 'ArrowLeft') { e.preventDefault(); hopColumn(-1) }
   else if (e.key === 'ArrowRight') { e.preventDefault(); hopColumn(1) }
-  else if (e.key === 'Enter') { e.preventDefault(); openSel() }
+  else if (e.key === 'Enter') { e.preventDefault(); openSel({ toWorker: e.shiftKey }) }
   else if (e.key === 'a') { e.preventDefault(); openPick() }
   else if (e.key === 'P' && items().length) { e.preventDefault(); parkSel() }
   else if (e.key === 'd' && items().length) { e.preventDefault(); doneSel() }
