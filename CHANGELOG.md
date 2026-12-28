@@ -14,6 +14,8 @@ until you do `doctor` warns that the installed ones are outdated. Then restart t
 
 - Themes: Synthwave, Blueprint and Assistant core, beside the default look. `Shift+T` cycles them, or pick one in
   the command palette.
+- Schedule: one-shot Claude Code timers are listed until they fire: `ScheduleWakeup`, and a background Bash command that
+  is only a `sleep` (`sleep 1620; echo`).
 - Documentation: architecture, command line, configuration and troubleshooting guides, an index, a screenshot, this
   changelog and a code of conduct.
 
@@ -31,6 +33,7 @@ until you do `doctor` warns that the installed ones are outdated. Then restart t
 
 - **Schedules:** in-session schedules whose prompts start the same way are all kept (numbered `name (2)`), instead of
   each one replacing the one before.
+- **Schedules:** a one-shot `CronCreate` (`recurring: false`) goes away once it fires, instead of showing a run next year.
 - **Server:** refuses to be framed; answers 413 to an oversized request; says plainly that the port is in use; never
   runs two scans at once; does not mistake a reused process id for a live holder; answers 400 to a POST body that is not a
   JSON object, or that acts on a session without a string `sessionId`.

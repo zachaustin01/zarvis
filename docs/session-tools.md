@@ -81,7 +81,13 @@ that shows it opens, parked and done included). A session the app no longer has,
 palette finds schedules by name, cron words, note or owner name (Enter selects the lane), a session's card gets a `⏱ next 11:07` chip when
 it owns one (click: the Schedule view on that lane), and `npm run roster -- get <id>` lists its schedules.
 
-**Auto-registered schedules & importers.** Hooks automatically register in-session schedules on `PostToolUse` (Antigravity `schedule` crons and one-shot timers, removed on `manage_task` `kill`; Claude Code `CronCreate`, removed on `CronDelete` or `SessionEnd`) without touching `manual` jobs. Off with `ZARVIS_AUTO_SCHEDULES=0` or `"autoSchedules": false` in `~/.zarvis/state.json`. `lib/schedule-import.mjs` also reads enabled Antigravity standalone Automations from `~/.gemini/config/sidecars/*/sidecar.json` (read-only, tagged `antigravity`, never written back to `schedules.json`).
+**Auto-registered schedules & importers.** Hooks automatically register in-session schedules on `PostToolUse` (Antigravity `schedule` crons and one-shot timers, removed on `manage_task` `kill`; Claude Code `CronCreate`, removed on `CronDelete` or `SessionEnd`, and the one-shot timers below) without touching `manual` jobs. Off with `ZARVIS_AUTO_SCHEDULES=0` or `"autoSchedules": false` in `~/.zarvis/state.json`. `lib/schedule-import.mjs` also reads enabled Antigravity standalone Automations from `~/.gemini/config/sidecars/*/sidecar.json` (read-only, tagged `antigravity`, never written back to `schedules.json`).
+
+**Claude Code timers.** What wakes a session once shows as a one-shot and disappears when it fires: a `CronCreate` with
+`recurring: false`; the session's pending `ScheduleWakeup` (`/loop`; a new one replaces it, `stop` removes it); and a
+background Bash command that is only a `sleep` of 1 minute to 7 days, optionally followed by `echo`, `printf` or `true`
+(`sleep 1620; echo`), which also goes when its task is stopped. A sleep with other work after it, or inside a loop, is
+only a background task on the session's card. Timers set by subagents are not listed.
 
 ## Costs
 

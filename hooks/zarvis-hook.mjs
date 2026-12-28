@@ -497,15 +497,26 @@ async function main() {
   }
 }
 
-/** Auto-schedules logger for Claude Code `CronCreate` / `CronDelete` calls. Best-effort, never throws. */
-export async function autoSchedulesClaude(payload, home = zarvisHome()) {
+/**
+ * Auto-schedules logger for Claude Code `CronCreate` / `CronDelete` calls and one-shot timers (`ScheduleWakeup`, a
+ * background `sleep`; see lib/timers.mjs). Best-effort, never throws.
+ */
+export async function autoSchedulesClaude(payload, home = zarvisHome(), now = Date.now()) {
   try {
     const tool = payload?.tool_name
-    if (tool !== 'CronCreate' && tool !== 'CronDelete') return
+    const isTimer = tool === 'ScheduleWakeup' || (tool === 'Bash' && /^\s*sleep\s/.test(payload.tool_input?.command || ''))
+    if (tool !== 'CronCreate' && tool !== 'CronDelete' && !isTimer) return
     const { autoSchedulesEnabled, upsertAutoJob, removeAutoJob } = await import('../lib/schedule.mjs')
     if (!autoSchedulesEnabled(home)) return
     const input = payload.tool_input && typeof payload.tool_input === 'object' ? payload.tool_input : {}
-    if (tool === 'CronCreate') {
+    const owner = { session: payload.session_id, app: '' }
+    if (isTimer) {
+      if (payload.agent_id) return // a subagent's timer wakes the subagent, and the Stop list never mentions it
+      const { sleepJob, wakeupJob, wakeupId } = await import('../lib/timers.mjs')
+      const job = tool === 'Bash' ? sleepJob(payload, now) : wakeupJob(payload, now)
+      if (job) await upsertAutoJob(home, { ...job, source: 'claude', owner }, { now })
+      else if (tool === 'ScheduleWakeup' && input.stop === true) await removeAutoJob(home, { externalId: wakeupId(payload.session_id), source: 'claude' })
+    } else if (tool === 'CronCreate') {
       const cron = typeof input.cron === 'string' ? input.cron.trim() : ''
       if (!cron) return
       const resp = payload.tool_response
@@ -514,7 +525,8 @@ export async function autoSchedulesClaude(payload, home = zarvisHome()) {
       const prompt = String(input.prompt || input.name || '').replace(/\s+/g, ' ').trim()
       const name = String(input.name || prompt).replace(/\s+/g, ' ').trim().slice(0, 60) || 'Claude cron'
       const note = prompt.slice(0, 200).trim()
-      await upsertAutoJob(home, { name, cron, note, externalId, source: 'claude', owner: { session: payload.session_id, app: '' } })
+      const { cronOneShot } = await import('../lib/timers.mjs')
+      await upsertAutoJob(home, { name, cron, note, externalId, source: 'claude', owner, ...cronOneShot(input, now) }, { now })
     } else {
       const externalId = String(input.id || input.job_id || '').trim()
       if (externalId) await removeAutoJob(home, { externalId, source: 'claude' })
@@ -530,6 +542,11 @@ async function backgroundTasks(mode, payload, home) {
   try {
     const tasks = await import('../lib/tasks.mjs')
     const finished = await tasks.trackTasks(mode, payload, home)
+    if (finished.length) {
+      // A `sleep` timer that was stopped must leave the Schedule view too (one that fired has expired there).
+      const { removeAutoJob } = await import('../lib/schedule.mjs')
+      for (const t of finished) if (t.kind === 'shell') await removeAutoJob(home, { externalId: t.id, source: 'claude' })
+    }
     const text = tasks.finishedText(finished)
     if (text) {
       const events = await import('../lib/events.mjs')

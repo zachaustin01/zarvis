@@ -415,8 +415,7 @@ export async function autoSchedulesAntigravity(payload, home = zarvisHome(), too
       const isDaemon = tc.args.IsDaemon === true
       if (!cron && Number(tc.args.DurationSeconds) > 0) {
         const fireAt = now + Number(tc.args.DurationSeconds) * 1000
-        const t = new Date(fireAt)
-        cron = `${t.getMinutes()} ${t.getHours()} ${t.getDate()} ${t.getMonth() + 1} *`
+        cron = (await import('../lib/cron.mjs')).cronAt(fireAt)
         oneShot = true
         expiresAt = fireAt
         maxIterations = 1
