@@ -116,7 +116,7 @@ let world = null
 const latest = async () => (world || (await tick()), world)
 /** A scan that starts after this call, for a request that acts on what it reads. */
 const refreshed = async () => (await tick(), world)
-const treeOf = (w) => (w.tree ||= buildTree(w, w.rows))
+const treeOf = (w) => (w.tree ||= buildTree(w, w.rows, { home: ZARVIS_HOME }))
 
 // --- git workspace telemetry: cached read-only probes refreshed asynchronously off the 1s tick() loop ---
 const claimLastWrite = new Map() // root -> lastWrite seen, to invalidate cached git status when a claim advances

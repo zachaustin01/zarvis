@@ -63,7 +63,7 @@ the one-second loop.
 
 | Area | Modules |
 |---|---|
-| Reading sessions | `sessions`, `antigravity`, `prompts`, `context`, `markers`, `registry`, `world`, `lookup`, `tree` |
+| Reading sessions | `sessions`, `antigravity`, `prompts`, `context`, `markers`, `registry`, `world`, `lookup`, `tree`, `wake` |
 | Queue and state | `queue`, `roles`, `review`, `lifecycle`, `state`, `tasks`, `reports`, `links` |
 | Coordination | `claims`, `resources`, `events`, `notifications`, `notification-resolve`, `probes`, `roster`, `handoff` |
 | Costs and projects | `usage`, `pricing`, `costs`, `project-tags` |

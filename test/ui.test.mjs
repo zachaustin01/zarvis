@@ -155,3 +155,19 @@ test('opening a manager with a blocked worker names the worker it opens', async 
   assert.equal(app.posts().at(-1).body.sessionId, 'kid')
   assert.match(app.toast(), /“the worker”/)
 })
+
+test('a card shows the wake verdict beside its gauge, redrawn when a push changes it; a live "start fresh" offers the handoff', async () => {
+  await app.key('q')
+  const ctx = { tokens: 210_000, window: 1_000_000, pct: 21, level: '', label: '210k', winLabel: '1M' }
+  const wake = (over) => ({ verdict: 'quick', cache: 'warm', tokens: 210_000, respondedAt: Date.now() - 60_000, expiresAt: Date.now() + 3_540_000, cost: 0.042, reason: '210k tokens, cache warm', advice: 'fine for a quick follow-up; start fresh for a new task', ...over })
+  const cold = wake({ verdict: 'fresh', cache: 'cold', cost: 1.68, reason: '210k tokens, cache expired', advice: 'start fresh, unless its context is hard to rebuild' })
+  await app.push({ queue: [session('wk1', { state: 'idle', ctx, wake: wake() })] })
+  assert.match(app.html('#list'), /class="cv cv-quick" title="[^"]*cache warm until[^"]*">quick only</)
+  assert.doesNotMatch(app.html('#list'), /class="ho"/)
+  await app.push({ queue: [session('wk1', { state: 'idle', ctx, wake: cold })] })
+  assert.match(app.html('#list'), /class="cv cv-fresh cv-loud"[^>]*>start fresh · \$1\.68</)
+  assert.match(app.html('#list'), /class="ho"/)
+  await app.push({ queue: [session('wk1', { state: 'idle', ctx, wake: cold, readyForReview: true })] })
+  assert.match(app.html('#list'), /class="cv cv-fresh" [^>]*>start fresh</, 'finished: quiet')
+  assert.doesNotMatch(app.html('#list'), /class="ho"/)
+})

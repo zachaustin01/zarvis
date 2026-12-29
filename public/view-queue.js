@@ -1,5 +1,5 @@
 // The Queue view: the interface ring, the list or lanes, and their rows.
-import { fmt, hasReadyPr, nd, runtimeTag, showsWhere, crumbs, lifeTag, mgrTag, nameHtml, warn, repTag, ackTag, bgTag, ctxHtml, gitChips, linksHtml, bgList, repList, ackBtnHtml, handoffBtnHtml, snapRename, resourcesSection, heading, restoreRename } from './cards.js'
+import { fmt, hasReadyPr, nd, runtimeTag, showsWhere, crumbs, lifeTag, mgrTag, nameHtml, warn, repTag, ackTag, bgTag, ctxHtml, wakeHtml, gitChips, linksHtml, bgList, repList, ackBtnHtml, handoffBtnHtml, snapRename, resourcesSection, heading, restoreRename } from './cards.js'
 import { esc, $, flicker, setHtml } from './dom.js'
 import { ifaceRing, IFACE_C, loopDelay, isOverdue, fuseVars, needsYou } from './fx.js'
 import { splitLanes, LANES } from './lanes.js'
@@ -30,7 +30,7 @@ function ringHtml(r, now) {
     `<circle class="ifr-ctxtrack" cx="100" cy="100" r="72" transform="rotate(-90 100 100)"/>${ctxArc}</svg>` +
     `<div class="ifr-mid"><span class="ifr-role">${esc(r.project)}</span>${name}<span class="ifr-st">${esc(g.label)}</span>` +
     `<span class="ifr-wt num${g.state === 'off' ? '' : ' wt'}"${g.state === 'off' ? '' : ` data-since="${r.since}"`}>${g.state === 'off' ? '' : fmt(now - r.since)}</span>` +
-    (c ? `<span class="ifr-cx mono${c.level ? ` ifr-cx-${c.level}` : ''}" title="about ${c.pct}% of a ${esc(c.winLabel)} window">${esc(c.label)} · ~${c.pct}%</span>` : '') +
+    (c ? `<span class="ifr-cx mono${c.level ? ` ifr-cx-${c.level}` : ''}" title="about ${c.pct}% of a ${esc(c.winLabel)} window">${esc(c.label)} · ~${c.pct}%</span>${wakeHtml(r)}` : '') +
     `</div></div>` +
     cmd +
     `<span class="go">ENTER ↵ OPEN</span></div>`

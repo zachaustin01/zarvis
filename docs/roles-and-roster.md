@@ -61,8 +61,11 @@ Each role reads a small view, so what it costs to read grows with active work, n
 | View | For | Holds |
 |---|---|---|
 | `~/.zarvis/roster.md`, or `npm run roster -- index` | the interface | one entry per active manager: name, state, workers counted by state, project, ids; blocked workers by name; blocked or working sessions with no manager; checkouts and resources |
-| `npm run roster -- mine --by <session id>` | a manager | its own entry, live workers, parked count (and wake dates), the checkouts and locks it and its workers hold, its project's other live checkouts, up to 5 other active managers of the project |
+| `npm run roster -- mine --by <session id>` | a manager | its own entry, live workers and whether each is worth waking, parked count (and wake dates), the checkouts and locks it and its workers hold, its project's other live checkouts, up to 5 other active managers of the project |
 | `npm run roster -- get <id>`, `list --query "words" --all` | anyone | any session, parked, archived or old; `get` prints a parked one's reason and whole handoff note, and `--query` searches them |
+
+`get` and `mine` carry a [wake verdict](behaviour.md#wake-it-or-start-fresh) (`fresh: 210k tokens, idle 3h, about $1.70 to
+wake`; `wake` in `--json`): check it before messaging an idle session.
 
 Both views take `--json`. Without `--by`, `mine` uses `CLAUDE_CODE_SESSION_ID`.
 

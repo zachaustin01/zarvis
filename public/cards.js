@@ -1,7 +1,7 @@
 // What the Queue, Roles and Parked cards share: their HTML, and opening the session behind one.
 import { usd } from './costs.js'
 import { esc, safeFile, $, post, toast, copy } from './dom.js'
-import { fitCount, safeUrl, safeDecode, needsYou, ctxGauge } from './fx.js'
+import { fitCount, safeUrl, safeDecode, needsYou, ctxGauge, wakeView } from './fx.js'
 import { ago, projectHue, harnessOf } from './projects.js'
 import { S, visibleResources, ownedJobs, clockLabel } from './state.js'
 
@@ -329,10 +329,10 @@ export const nameHtml = (r) =>
     ? `<input id="renIn" value="${esc(r.name)}" maxlength="120">`
     : `<span class="nm">${esc(r.name)}</span>` + (r.overlay ? `<span class="ap">app: ${esc(r.title)}</span>` : '')
 
-/** Optional "Hand off (fresh worker)" action on high-context worker cards and Parked cards. */
+/** Optional "Hand off (fresh worker)" action on cards whose wake verdict is a loud "start fresh", high-context worker cards and Parked cards. */
 export function handoffBtnHtml(r, forceParked = false) {
   const highCtx = r?.role === 'worker' && (r.ctx?.level === 'warn' || r.ctx?.level === 'hot')
-  if (!forceParked && !highCtx) return ''
+  if (!forceParked && !highCtx && !wakeView(r)?.loud) return ''
   const label = r?.role === 'worker' ? 'Hand off (fresh worker)' : 'Hand off (fresh)'
   return `<button class="ho" type="button" data-id="${esc(r.sessionId)}" title="Hand off to a fresh session (H)">${label}</button>`
 }
@@ -342,10 +342,17 @@ export function ctxHtml(r) {
   const c = r.ctx
   const g = ctxGauge(c)
   if (!g) return ''
+  const w = wakeView(r)
   return (
-    `<span class="${esc(g.cls)}" title="${esc(g.title)}">` +
-    `<i class="cx-bar"><i style="width:${Math.min(100, c.pct)}%"></i></i><span class="cx-tx">${esc(c.label)} · ~${c.pct}%</span></span>`
+    `<span class="${esc(g.cls)}" title="${esc(g.title + (w && !w.label ? `\n${w.title}` : ''))}">` +
+    `<i class="cx-bar"><i style="width:${Math.min(100, c.pct)}%"></i></i><span class="cx-tx">${esc(c.label)} · ~${c.pct}%</span>${wakeHtml(r)}</span>`
   )
+}
+
+/** The wake verdict beside the gauge: whether to wake this session or start fresh, with the reason and estimated cost on hover. */
+export function wakeHtml(r) {
+  const w = wakeView(r)
+  return w?.label ? `<span class="${w.cls}" title="${esc(w.title)}">${esc(w.label)}</span>` : ''
 }
 
 /** Live pushes redraw the list; keep what the user has typed into the rename box (and the caret) across it. */

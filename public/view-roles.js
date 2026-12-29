@@ -1,6 +1,6 @@
 // The Roles and Parked views, and the tree they are drawn from.
 import { updateAmbient } from './ambient.js'
-import { heading, gitChips, nd, lifeTag, runtimeTag, showsWhere, crumbs, nameHtml, taskTag, warn, repTag, ackTag, bgTag, ctxHtml, linksHtml, earlierRunsHtml, bgList, repList, handoffBtnHtml, resourcesSection, snapRename, restoreRename } from './cards.js'
+import { heading, gitChips, nd, lifeTag, runtimeTag, showsWhere, crumbs, nameHtml, taskTag, warn, repTag, ackTag, bgTag, ctxHtml, wakeHtml, linksHtml, earlierRunsHtml, bgList, repList, handoffBtnHtml, resourcesSection, snapRename, restoreRename } from './cards.js'
 import { esc, setHtml, $ } from './dom.js'
 import { setProjects } from './filters.js'
 import { fitCount, windowAround } from './fx.js'
@@ -103,7 +103,7 @@ function renderParkedInner() {
         const by = p.parkedBy ? `by ${esc(p.parkedByName || p.parkedBy)}` : 'by hand'
         return (
           `<div class="q tr pkv${r.archived ? ' arch' : ''}${r.sessionId === S.sel ? ' sel' : ''}" data-id="${esc(r.sessionId)}">` +
-          `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span><span class="pd">○</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${nameHtml(r)}` +
+          `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span><span class="pd">○</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${nameHtml(r)}${wakeHtml(r)}` +
           `<span class="wt">${r.archived ? '<span class="ap">archived</span> ' : ''}parked ${esc(when(p.parkedAt))}</span></div>` +
           `<div class="prompt">${esc(p.reason)} · ${by}${wake}</div>` +
           (p.handoffNote ? `<div class="note">${esc(p.handoffNote)}</div>` : '') +
