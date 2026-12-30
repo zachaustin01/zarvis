@@ -462,7 +462,9 @@ body.tab-hidden #hudbg::after,body.tab-hidden .top::after,body.tab-hidden .rx-ti
 .cx-tx{font-family:ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
 .cv{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:var(--t2);border:1px solid var(--edge);border-radius:3px;padding:0 5px;white-space:nowrap}
 .lane .cx{flex-wrap:wrap}.cx-tx{white-space:nowrap}
-.q.tr .cx:has(.cv) .cx-bar{display:none}
+.q .cx:has(.cv) .cx-bar{display:none}
+/* The gauge and the idle time wrap as one group, so the time never lands on a line alone at the left. */
+.r1-end{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end;margin-left:auto}
 .cv-wake{border-color:transparent;padding:0}
 .cv-loud{color:var(--am);border-color:var(--am)}
 .cx-warn{border:1px solid #ffb34766;padding:0 5px}
