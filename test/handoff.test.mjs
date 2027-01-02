@@ -66,6 +66,20 @@ test('buildHandoffPrompt preserves worker parent tag, PR/MR, handoffNote, and bo
   assert.match(mgrPrompt, /Previous session: mgr-22222222/)
 })
 
+test('buildHandoffPrompt carries the report with its open items, unless there is a park note', () => {
+  const row = { sessionId: 'mgr-22222222', role: 'manager', folder: '/repo', report: { done: 'Merged the fix', openItems: 'PR 7 conflicts', unverified: 'Windows' } }
+  const prompt = buildHandoffPrompt(row)
+  assert.match(prompt, /Handoff context:\nMerged the fix\nOpen items: PR 7 conflicts\nOnly checked in code: Windows/)
+  assert.doesNotMatch(prompt, /Previous session:/)
+
+  const parked = buildHandoffPrompt({ ...row, parked: { handoffNote: 'Park note' } })
+  assert.match(parked, /Park note/)
+  assert.doesNotMatch(parked, /Merged the fix/)
+
+  assert.match(buildHandoffPrompt({ ...row, report: 'plain text' }), /Handoff context:\nplain text/)
+  assert.match(buildHandoffPrompt({ ...row, report: null }), /Previous session: mgr-22222222/)
+})
+
 test('buildReviewPrompt builds read-only review prompt and buildCuePrompt expands placeholders', () => {
   const row = {
     sessionId: 'worker-11111111',
@@ -136,6 +150,10 @@ test('server: POST /api/handoff and GET /api/cues validate inputs, resolve folde
     sessionId: wrkCli,
     links: [{ url: 'https://github.com/org/repo/pull/31', label: 'PR #31' }],
   }))
+  await fsp.mkdir(path.join(home, 'reports'), { recursive: true })
+  await fsp.writeFile(path.join(home, 'reports', `${mgrCli}.json`), JSON.stringify({
+    sessionId: mgrCli, status: 'ready_for_review', done: 'Shipped the importer', openItems: 'Issue 31 needs a reply', at: Date.now(),
+  }))
   await addCue(home, { name: 'Fix CI', role: 'worker', prompt: 'Fix {pr} on {branch}' })
 
   const server = await startServer({ ZARVIS_HOME: home, ZARVIS_DESKTOP_SESSIONS: desktop })
@@ -160,6 +178,16 @@ test('server: POST /api/handoff and GET /api/cues validate inputs, resolve folde
     assert.equal(ho.folder, wtDir)
     assert.match(ho.prompt, new RegExp(`\\[zarvis: role=worker parent=${mgrCli}\\]`))
     assert.match(ho.prompt, /Continue issue 31/)
+
+    // Handoff manager with no park note -> its saved report is in the prompt
+    const mgrRes = await fetch(`${base}/api/handoff`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: base },
+      body: JSON.stringify({ mode: 'handoff', sessionId: mgrCli, runtime: 'claude' }),
+    })
+    assert.equal(mgrRes.status, 200)
+    const mgrHo = await mgrRes.json()
+    assert.match(mgrHo.prompt, /Shipped the importer\nOpen items: Issue 31 needs a reply/)
 
     // Review worker -> launches in repo root repoDir, read-only
     const revRes = await fetch(`${base}/api/handoff`, {

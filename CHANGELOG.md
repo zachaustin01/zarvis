@@ -38,6 +38,9 @@ until you do `doctor` warns that the installed ones are outdated. Then restart t
 
 ### Fixed
 
+- **Handoff:** `H` carries the session's saved report again, with its open items and what was only checked in code. The
+  report was left out, so a session with no park note handed over only its id. Cues using `{handoff}` get
+  its summary too.
 - **Roles:** a session opened with the handoff (`H`) gets the role in its prompt again. The desktop app now puts a note
   before the text of a prompt opened from a link, which hid the tag and left the session unclassified.
 - **Schedules:** in-session schedules whose prompts start the same way are all kept (numbered `name (2)`), instead of
