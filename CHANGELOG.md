@@ -33,6 +33,8 @@ until you do `doctor` warns that the installed ones are outdated. Then restart t
 
 ### Fixed
 
+- **Roles:** a session opened with the handoff (`H`) gets the role in its prompt again. The desktop app now puts a note
+  before the text of a prompt opened from a link, which hid the tag and left the session unclassified.
 - **Schedules:** in-session schedules whose prompts start the same way are all kept (numbered `name (2)`), instead of
   each one replacing the one before.
 - **Schedules:** a one-shot timer is listed until the second it fires, not the start of that minute, and is no longer

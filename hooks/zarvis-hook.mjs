@@ -47,7 +47,7 @@ import {
   clearMarker,
   readStdinJson,
   stripLeadingSystemReminders,
-  stripLeadingPasteWrapper,
+  stripLeadingAppText,
   stripLeadingBackground,
   stripScheduledTaskWrapper,
   parseScheduledTask,
@@ -311,13 +311,14 @@ export const buildWorking = (payload, prev, now = Date.now(), state = 'working',
  * brief or conversation that merely mentions the tag mid-text must not register a role. Leading
  * `<system-reminder>` blocks are skipped first: the desktop app puts one before the user's text in a
  * session started without a project folder. A leading `<pasted_content id="...">` wrapper is skipped too:
- * the desktop app adds it when the whole first message was pasted. A scheduled task's run arrives in a
+ * the desktop app adds it when the whole first message was pasted, or was filled in by a link (a handoff), and then
+ * puts a reminder inside it, also skipped. A scheduled task's run arrives in a
  * `<scheduled-task>` envelope; there the task file's own text must start with the tag (see
  * `stripScheduledTaskWrapper`). A session started from another one puts a background section before the
  * brief; there the brief must start with the tag (see `stripLeadingBackground`). The caller also checks that this is the session's first prompt.
  */
 export function buildRoleTag(payload, now = Date.now()) {
-  const prompt = stripScheduledTaskWrapper(stripLeadingBackground(stripLeadingPasteWrapper(stripLeadingSystemReminders(payload.prompt))))
+  const prompt = stripScheduledTaskWrapper(stripLeadingBackground(stripLeadingAppText(payload.prompt)))
   const tag = parseRoleTag(prompt, payload.session_id, now)
   // A worker briefed `Reporting: manager needed` reports to its manager, not the user: never ready for review.
   if (tag?.role === 'worker' && MANAGER_NEEDED_RE.test(prompt)) tag.reporting = 'manager'
