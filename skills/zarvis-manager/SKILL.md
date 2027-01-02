@@ -70,6 +70,28 @@ above your workers (one layer down).
 - Include `[zarvis: role=worker parent=<your session id>]` on its own line at the top of every `swarm` `brief` or `invoke_subagent` `Prompt`.
 - Always keep `workspace: "inherit"` when calling `swarm` `add`; never use `workspace: "branch"` or `"share"` for code changes because `swarm` `kill` permanently deletes those workspaces. Instead, create or reuse a persistent sibling worktree and register it with `node "{{ZARVIS_DIR}}/scripts/claims.mjs" claim <KEY> --by <worker session id>`.
 
+## Before you message an existing session
+
+A message to an idle session re-sends its whole context, at the full cache-write price once its cache has expired (an
+hour idle, as a rule). So check the verdict first: the line under each worker in `mine`, or
+`node "{{ZARVIS_DIR}}/scripts/roster.mjs" get <id>`, for example `fresh: 210k tokens, idle 3h, about $1.70 to wake`.
+
+| Verdict | Do |
+|---|---|
+| `wake` | message it |
+| `quick` | message it for a quick follow-up; start a fresh worker for a new task |
+| `fresh` | start a fresh worker, unless the old one's context is hard to rebuild |
+| `busy` | it is mid-turn: message it only if it can't wait |
+| `unknown` | something was not measured (the line says what); decide without it |
+
+- Zarvis only measures size and cache age. Whether the old context is relevant to the task, or hard to rebuild, is your
+  judgement: a small warm session that knows nothing about the task is still the wrong one to message.
+- The verdict is advice, and the dollars are an API-equivalent estimate.
+- **Never wake an old session just to ask for a handoff**: that costs what you are trying to save. Brief the fresh worker from
+  the old one's last report (`get <id>`: report, park note, last reply), its branch and the git history.
+- Continuing on the same branch: say so in the brief, name the old session, and send the old one nothing more, so two
+  sessions never edit one branch. Parking the old one still follows the user's review.
+
 ## Closing the loop
 
 - Your job is to delegate cleanly, sequence work, keep workers from colliding (checkouts, shared files,

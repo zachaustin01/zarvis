@@ -1,5 +1,5 @@
 // The Queue view: the interface ring, the list or lanes, and their rows.
-import { fmt, hasReadyPr, nd, runtimeTag, showsWhere, crumbs, lifeTag, mgrTag, nameHtml, warn, repTag, ackTag, bgTag, ctxHtml, gitChips, linksHtml, bgList, repList, ackBtnHtml, handoffBtnHtml, snapRename, resourcesSection, heading, restoreRename } from './cards.js'
+import { fmt, hasReadyPr, nd, runtimeTag, showsWhere, crumbs, lifeTag, mgrTag, nameHtml, warn, repTag, ackTag, bgTag, ctxHtml, wakeHtml, gitChips, linksHtml, bgList, repList, ackBtnHtml, handoffBtnHtml, snapRename, resourcesSection, heading, restoreRename } from './cards.js'
 import { esc, $, flicker, setHtml } from './dom.js'
 import { ifaceRing, IFACE_C, loopDelay, isOverdue, fuseVars, needsYou } from './fx.js'
 import { splitLanes, LANES } from './lanes.js'
@@ -30,7 +30,7 @@ function ringHtml(r, now) {
     `<circle class="ifr-ctxtrack" cx="100" cy="100" r="72" transform="rotate(-90 100 100)"/>${ctxArc}</svg>` +
     `<div class="ifr-mid"><span class="ifr-role">${esc(r.project)}</span>${name}<span class="ifr-st">${esc(g.label)}</span>` +
     `<span class="ifr-wt num${g.state === 'off' ? '' : ' wt'}"${g.state === 'off' ? '' : ` data-since="${r.since}"`}>${g.state === 'off' ? '' : fmt(now - r.since)}</span>` +
-    (c ? `<span class="ifr-cx mono${c.level ? ` ifr-cx-${c.level}` : ''}" title="about ${c.pct}% of a ${esc(c.winLabel)} window">${esc(c.label)} · ~${c.pct}%</span>` : '') +
+    (c ? `<span class="ifr-cx mono${c.level ? ` ifr-cx-${c.level}` : ''}" title="about ${c.pct}% of a ${esc(c.winLabel)} window">${esc(c.label)} · ~${c.pct}%</span>${wakeHtml(r)}` : '') +
     `</div></div>` +
     cmd +
     `<span class="go">ENTER ↵ OPEN</span></div>`
@@ -53,7 +53,7 @@ function rowHtml(r, now) {
   const cmd = r.command || r.tool ? `<div class="cmd mono"><span class="tool">${esc(r.kind === 'question' ? 'asks' : r.tool)}</span>${esc(r.command)}</div>` : ''
   return (
     `<div class="q${r.parked ? ' pkd' : ''}${r.state === 'unknown' ? ' ns' : ''}${working || r.state === 'waiting_on_child' ? ' wk' : ''}${idle ? ' wk id' : ''}${quiet ? ' quiet' : ''}${od ? ' od' : ''}${r.sessionId === S.sel ? ' sel' : ''}${S.fresh.has(r.sessionId) ? ' arrive' : ''}" data-id="${esc(r.sessionId)}"${nd(r)}${escalates(r) ? ' data-esc="1"' : ''}>` +
-    `<div class="r1"><span class="ri" title="${esc(r.role || '')}">${ICON[r.role] || ''}</span><span class="role ${esc(r.role || '')}">${esc(r.role || '')}</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${lifeTag(r)}${mgrTag(r)}${nameHtml(r)}${warn(r)}${repTag(r)}${ackTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}<span class="wt num" data-since="${r.since}" title="${esc(`${STATE_LABEL[r.state] || r.state} since ${new Date(r.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`)}">${fmt(now - r.since)}</span></div>` +
+    `<div class="r1"><span class="ri" title="${esc(r.role || '')}">${ICON[r.role] || ''}</span><span class="role ${esc(r.role || '')}">${esc(r.role || '')}</span>${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${lifeTag(r)}${mgrTag(r)}${nameHtml(r)}${warn(r)}${repTag(r)}${ackTag(r)}${bgTag(r)}<span class="r1-end">${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}<span class="wt num" data-since="${r.since}" title="${esc(`${STATE_LABEL[r.state] || r.state} since ${new Date(r.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`)}">${fmt(now - r.since)}</span></span></div>` +
     `<div class="prompt">${r.state === 'waiting_on_child' ? esc(r.prompt) + ' · Enter jumps to it' : working ? workingText(r) : idle ? (r.reviewSummary ? esc(r.reviewSummary) + (r.tasks?.count ? ` · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : '') : r.tasks?.count ? `Idle · ${r.tasks.count} background task${r.tasks.count > 1 ? 's' : ''} running` : hasReadyPr(r) ? (r.acknowledged ? 'PR ready to merge' : 'PR ready to merge — waiting for your review') : 'Idle — waiting for your next prompt') : esc(r.prompt)}${r.link ? '' : ' <span class="ap">(terminal session: cannot open from here)</span>'}</div>` +
     cmd +
     linksHtml(r) +

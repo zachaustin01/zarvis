@@ -16,7 +16,7 @@ when nothing is selected. It asks two things in turn:
 
 The role's tag is prefilled in the prompt box and never sent for you. `H` and `R` ask only for the runtime.
 
-`H` (Shift+H) hands off the selected session in Queue, Roles, or Parked to a fresh context (`c` Claude or `a` Antigravity), preserving its `[zarvis: role=...]` tag and parent manager, launching workers in their live worktree (falling back to repo root) and managers in repo root, with branch, linked PR/MR, and park/handoff context prefilled (never auto-sent). High-context worker cards (`warn`/`hot`) and Parked cards also show a **Hand off (fresh worker)** button.
+`H` (Shift+H) hands off the selected session in Queue, Roles, or Parked to a fresh context (`c` Claude or `a` Antigravity), preserving its `[zarvis: role=...]` tag and parent manager, launching workers in their live worktree (falling back to repo root) and managers in repo root, with branch, linked PR/MR, and park/handoff context prefilled (never auto-sent). Live cards whose verdict is [start fresh](behaviour.md#wake-it-or-start-fresh) and Parked cards also show a **Hand off (fresh worker)** button.
 
 `R` (Shift+R) launches an independent read-only review session (`c` Claude or `a` Antigravity) in the repo root against a worker's branch or linked PR/MR.
 

@@ -117,6 +117,38 @@ real window is not recorded anywhere Zarvis can read (model ids carry no 1M mark
 ticker event reminding it to hand off before sitting idle. A session with no usage yet shows nothing, never 0%. After a
 compaction the figure simply drops.
 
+## Wake it, or start fresh?
+
+A message to a session re-sends its whole context: cheap while its prompt cache is warm, at the full cache-write rate once
+it has expired. Beside the gauge each card says whether the session is worth waking. `npm run roster -- get <id>` and
+`mine` print the same verdict, from the same function (`lib/wake.mjs`).
+
+| Session | Verdict | On the card |
+|---|---|---|
+| Mid-turn: working, running background tasks, or on a permission prompt | `busy`: only if it can't wait | (gauge tooltip) |
+| Cache warm, under 150k tokens | `wake` | `ok to wake` |
+| Cache warm, 150k or more | `quick`: fine for a quick follow-up, start fresh for a new task | `quick only` |
+| Cache expired, under 100k | `wake` | `ok to wake` |
+| Cache expired, 100k or more | `fresh`: start fresh, unless its context is hard to rebuild | `start fresh` |
+| Something was not measured | `unknown`, with the reason | (gauge tooltip) |
+
+- **It is advice.** Zarvis measures size and cache age; whether the context is relevant, or hard to rebuild, is your call.
+  Nothing is parked, started or blocked because of it.
+- **Cache age** runs from the timestamp of the last main-thread response in the transcript, not from the file's time or the
+  app's last activity.
+- **Cache lifetime** is 1 hour or 5 minutes, from the most recent response that wrote to the cache. If none in the
+  transcript's tail says, none is assumed: under 5 minutes the cache is warm and from 1 hour it is expired either way, and in
+  between a session of 100k or more is `unknown`.
+- **Cost** is the context at the model's cache-write rate (expired) or cache-read rate (warm), from the same
+  [price table](session-tools.md#costs) as the Costs view: an API-equivalent estimate, not a bill. It covers re-sending
+  the context once, not the work that follows. An unpriced model shows no cost.
+- **Unknown**: no usage in the transcript's tail, a compaction since the last response (its size is not known until the next one),
+  or an Antigravity session, whose transcript does not record its cache.
+- A manager shown as working or waiting only because of its workers is measured by its own last turn.
+- The verdict updates by itself when the cache expires. `start fresh` is amber, with its cost and a **Hand off** button, only on a
+  live session; parked, done, acknowledged, ready-for-review and no-signal ones stay grey. `H` hands
+  off any of them ([keys](keys-and-parking.md)).
+
 ## Updating the page
 
 Zarvis serves its own files with `no-store`, and the server publishes a short fingerprint of `public/`. When a file

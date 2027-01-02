@@ -12,6 +12,11 @@ until you do `doctor` warns that the installed ones are outdated. Then restart t
 
 ### Added
 
+- Wake or start fresh: each session card says whether it is worth waking (`ok to wake`, `quick only`, `start fresh`), from
+  its context size and whether its prompt cache has expired, with the reason and estimated cost on hover.
+  `npm run roster -- get` and `mine` print the same verdict (`wake` in `--json`), and the manager skill checks it before
+  messaging an idle session. Advice only: nothing is parked, started or blocked.
+- Roles: sessions with no hook signal show their context gauge too.
 - Doctor: checks the linked git worktrees of the repos your sessions worked in and prints `git worktree remove`
   for the finished ones. It counts the others; `--verbose` says why each is kept. It removes nothing.
 - Themes: Synthwave, Blueprint and Assistant core, beside the default look. `Shift+T` cycles them, or pick one in

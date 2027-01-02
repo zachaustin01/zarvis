@@ -416,6 +416,37 @@ export function windowAround(index, total, size) {
   return [start, start + size]
 }
 
+const WAKE_LABEL = { wake: 'ok to wake', quick: 'quick only', fresh: 'start fresh' }
+const wakeUsd = (n) => (n < 0.01 ? 'under $0.01' : `$${n.toFixed(2)}`)
+/** A clock time, with the date once it is not today's. Times, not ages: a tooltip must not go stale while the page stays open. */
+const wakeTime = (t, now) => {
+  const d = new Date(t)
+  const today = d.toDateString() === new Date(now).toDateString()
+  return d.toLocaleString([], { ...(today ? {} : { month: 'short', day: 'numeric' }), hour: '2-digit', minute: '2-digit', hour12: false })
+}
+
+/**
+ * The wake verdict (`r.wake`, decided by lib/wake.mjs on the server, which pushes it again when the cache expires) for a
+ * card: { label, cls, title, loud }. `label` is '' for a busy or unmeasured session: only the tooltip says so. `loud`
+ * marks the one case worth the eye, with its cost on the card: a large, cold session still in play. Finished, parked, done
+ * and signal-less ones stay quiet.
+ */
+export function wakeView(r, now = Date.now()) {
+  const w = r?.wake
+  if (!w) return null
+  const settled = Boolean(r.parked || r.done || r.archived || r.acknowledged || r.readyForReview || r.state === 'unknown')
+  const loud = w.verdict === 'fresh' && !settled
+  const label = WAKE_LABEL[w.verdict] || ''
+  const lines = [`${label ? '' : w.verdict === 'busy' ? 'busy: ' : 'wake cost unknown: '}${w.reason}${w.advice ? `. ${w.advice[0].toUpperCase()}${w.advice.slice(1)}` : ''}`]
+  if (label) {
+    const cache = w.cache === 'warm' && w.expiresAt ? ` · cache warm until ${wakeTime(w.expiresAt, now)}` : w.cache === 'cold' && w.expiresAt ? ` · cache expired ${wakeTime(w.expiresAt, now)}` : ''
+    lines.push(`Last response ${wakeTime(w.respondedAt, now)}${cache}`)
+    if (w.cost !== null) lines.push(`About ${wakeUsd(w.cost)} to wake (API-equivalent estimate, not a bill)`)
+  }
+  if (w.verdict === 'fresh') lines.push('H hands it off to a fresh session')
+  return { label: label + (loud && w.cost !== null ? ` · ${wakeUsd(w.cost)}` : ''), cls: `cv cv-${w.verdict}${loud ? ' cv-loud' : ''}`, title: lines.join('\n'), loud }
+}
+
 /** Class list and tooltip text for a session card's context gauge (`r.ctx`). */
 export function ctxGauge(c) {
   if (!c) return null

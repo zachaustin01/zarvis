@@ -460,6 +460,13 @@ body.tab-hidden #hudbg::after,body.tab-hidden .top::after,body.tab-hidden .rx-ti
 .cx-amber .cx-bar>i{background:var(--am)}.cx-red .cx-bar>i{background:var(--rd)}
 .cx-amber .cx-tx{color:var(--am)}.cx-red .cx-tx{color:var(--rd)}
 .cx-tx{font-family:ui-monospace,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.cv{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.35;color:var(--t2);border:1px solid var(--edge);border-radius:3px;padding:0 5px;white-space:nowrap}
+.lane .cx{flex-wrap:wrap}.cx-tx{white-space:nowrap}
+.q .cx:has(.cv) .cx-bar{display:none}
+/* The gauge and the idle time wrap as one group, so the time never lands on a line alone at the left. */
+.r1-end{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end;margin-left:auto}
+.cv-wake{border-color:transparent;padding:0}
+.cv-loud{color:var(--am);border-color:var(--am)}
 .cx-warn{border:1px solid #ffb34766;padding:0 5px}
 .cx-red.cx-warn{border-color:#ff4d5e80}
 .ho{display:inline-flex;align-items:center;gap:4px;margin-top:6px;margin-right:6px;padding:2px 8px;border-radius:4px;border:1px solid #f5a62366;background:#f5a62314;color:var(--am);font:600 10px/1.35 var(--mono);cursor:pointer;letter-spacing:.02em}
@@ -713,11 +720,32 @@ body.v-costs .wrap{max-width:1180px}
 /* Density: more rows per page. Roles rows are one line (long names ellipsize) and keep their links and background
    tasks for the selected row; queue rows drop the "Working…" / "Idle" line their section heading already says. */
 .q.tr{padding:6px 12px 6px 14px;margin-bottom:4px}
+.q.tr .r1-end{display:contents}
 @media (min-width:761px){ /* phones keep wrapping rows: one line there would squeeze the name out */
+  .q.tr{container-type:inline-size} /* not on phones: the list there is as wide as its rows' content */
   .q.tr .r1{flex-wrap:nowrap;min-width:0}
-  .q.tr .r1>*{flex:none}
+  .q.tr .r1>*,.q.tr .r1-end>*{flex:none}
   .q.tr .r1 .key,.q.tr .r1 .rp,.q.tr .r1 .bg,.q.tr .r1 .wt,.q.tr .r1 .ap{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .q.tr .r1 .wt{min-width:3.4em}
   .q.tr .r1 .nm{flex:1 1 0;min-width:min(12em,30%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  /* A row too narrow for one line (Checkouts beside it), or carrying report, git and wake chips at once, moves the
+     gauge, chips and state to a second line together. */
+  .q.tr .r1:has(.cv):has(.rp):has(.gs){flex-wrap:wrap}
+  .q.tr .r1:has(.cv):has(.rp):has(.gs) .r1-end{display:flex;flex:0 1 auto;min-width:0}
+  .q.tr .r1:has(.cv):has(.rp):has(.gs) .key{max-width:35%}
+  @container (max-width:680px){
+    .q.tr .r1:has(.r1-end){flex-wrap:wrap}
+    .q.tr .r1 .r1-end{display:flex;flex:0 1 auto;min-width:0}
+    .q.tr .r1:has(.r1-end) .key{max-width:35%}
+  }
+  /* Just under 1100px there is no project rail, so the same squeeze starts in a wider row. */
+  @media (max-width:1099px){
+    @container (max-width:720px){
+      .q.tr .r1:has(.r1-end){flex-wrap:wrap}
+      .q.tr .r1 .r1-end{display:flex;flex:0 1 auto;min-width:0}
+      .q.tr .r1:has(.r1-end) .key{max-width:35%}
+    }
+  }
 }
 .q.tr:not(.sel)>.lks,.q.tr:not(.sel)>.bgl,.q.tr:not(.sel)>.rpl{display:none}
 .q.quiet:not(.sel)>.prompt{display:none}
