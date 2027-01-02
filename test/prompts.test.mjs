@@ -25,6 +25,11 @@ test('firstPrompt: the first real user turn; skips system-added turns, tool resu
   assert.equal(firstPrompt('not json\n'), '')
 })
 
+test('firstPrompt: a message filled in by a link shows its text, not the note the app puts first', () => {
+  const t = firstPrompt(jl(user('\n\n<pasted_content id="3367">\n<system-reminder>\nA link filled in this message.\n</system-reminder>\n[zarvis: role=worker] Fix the bug\n</pasted_content id="3367">')))
+  assert.match(t, /^<pasted_content id="3367"> \[zarvis: role=worker\] Fix the bug/)
+})
+
 test('lastReply: last assistant text, skipping tool-only turns and a partial first line', () => {
   const tail = `partial{"junk\n${jl(asst([{ type: 'text', text: 'older' }]), asst([{ type: 'text', text: 'Done: merged' }]), asst([{ type: 'tool_use', name: 'Bash' }]))}`
   assert.equal(lastReply(tail), 'Done: merged')

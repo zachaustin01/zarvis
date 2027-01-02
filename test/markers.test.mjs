@@ -86,6 +86,14 @@ test('buildRoleTag only matches a tag at the start of the prompt', () => {
   assert.equal(pasted.parent, PARENT)
   assert.equal(tag('<pasted_content id="1">\nsome log mentioning [zarvis: role=worker]\n</pasted_content id="1">'), null)
   assert.equal(tag('please read this\n<pasted_content id="1">\n[zarvis: role=worker]\n</pasted_content id="1">'), null)
+  // A message filled in by a link (a handoff) has the app's note inside that wrapper.
+  const linked = (note, text) => `\n\n<pasted_content id="3367">\n<system-reminder>\n${note}\n</system-reminder>\n${text}\n</pasted_content id="3367">\n`
+  const handoff = linked('A link filled in this message.', `[zarvis: role=worker parent=${PARENT}] Use the zarvis-worker skill\nReporting: manager needed`)
+  assert.deepEqual(tag(handoff), { sessionId: ID, role: 'worker', parent: PARENT, at: 7, reporting: 'manager' })
+  assert.equal(tag(`<system-reminder>x</system-reminder>${handoff}`).role, 'worker')
+  assert.equal(tag(linked(`A link filled in this message.\n[zarvis: role=worker parent=${PARENT}]`, 'Fix the retry bug')), null, 'only inside the reminder')
+  assert.equal(tag(linked('A link filled in this message.', 'Fix the bug\n[zarvis: role=worker]')), null, 'mid-prompt')
+  assert.equal(tag('<pasted_content id="1">\n<system-reminder>\nunclosed\n[zarvis: role=worker]\n</pasted_content id="1">'), null)
   for (const [role, parent] of [['interface', ''], ['manager', ''], ['worker', PARENT]]) {
     const t = tag(rolePrompt(role, parent))
     assert.equal(t.role, role)
