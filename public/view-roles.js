@@ -55,7 +55,7 @@ function treeRow(r, depth) {
   return (
     `<div class="q tr s-${r.state}${r.parked ? ' pkd' : ''}${r.done ? ' dn' : ''}${r.sessionId === S.sel ? ' sel' : ''}"${nd(r)} style="margin-left:${depth * 22}px" data-id="${esc(r.sessionId)}">` +
     `<div class="r1"><span class="ri" title="${esc(r.role)}">${ICON[r.role]}</span>${lifeTag(r)}${runtimeTag(r)}<span class="key${showsWhere(r) && (r.branch || r.worktree) ? '' : ' nb'}">${crumbs(r)}</span>${nameHtml(r)}${taskTag(r)}${warn(r)}${hint}${roll}${repTag(r)}${ackTag(r)}${bgTag(r)}${ctxHtml(r)}${showsWhere(r) ? gitChips(r.git) : ''}` +
-    `<span class="wt">${esc(treeStatus(r))}</span></div>${linksHtml(r)}${earlierRunsHtml(r)}${bgList(r)}<span class="go">ENTER ↵ OPEN</span>${r.report?.done ? `<div class="rps">${esc(r.report.done)}</div>` : ''}${repList(r)}${handoffBtnHtml(r)}</div>`
+    `<span class="wt">${esc(treeStatus(r))}</span></div>${linksHtml(r)}${earlierRunsHtml(r)}${bgList(r)}<span class="go">ENTER ↵ OPEN${r.blockedChildren?.length ? ' · SHIFT+ENTER ↵ BLOCKED WORKER' : ''}</span>${r.report?.done ? `<div class="rps">${esc(r.report.done)}</div>` : ''}${repList(r)}${handoffBtnHtml(r)}</div>`
   )
 }
 

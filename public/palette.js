@@ -177,6 +177,7 @@ export const COMMANDS = [
   { id: 'toggle-parked', group: 'Filter', label: 'Roles: show or hide parked', key: 'v' },
   { id: 'toggle-done', group: 'Filter', label: 'Roles: show or hide done (last 7 days)', key: 'D', words: 'finished completed' },
   { id: 'open', group: 'Session', label: 'Open selected in Claude', key: 'Enter' },
+  { id: 'open-worker', group: 'Session', label: 'Open the blocked worker of the selected manager', key: 'Shift+Enter', words: 'jump child' },
   { id: 'interface', group: 'Session', label: 'Jump to the interface session', key: 'i' },
   { id: 'rename', group: 'Session', label: 'Rename selected', key: 'r' },
   { id: 'park', group: 'Session', label: 'Park selected (unparks if parked)', key: 'P' },

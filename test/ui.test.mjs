@@ -149,9 +149,11 @@ test('an undo the server refuses says so', async () => {
   doneReply = { ok: true }
 })
 
-test('opening a manager with a blocked worker names the worker it opens', async () => {
+test('Enter opens a manager with a blocked worker; Shift+Enter opens that worker and names it', async () => {
   await app.push({ queue: [session('mgr', { role: 'manager', state: 'waiting_on_child', blockedChildren: [{ sessionId: 'kid', name: 'the worker' }] })] })
   await app.key('Enter')
+  assert.equal(app.posts().at(-1).body.sessionId, 'mgr')
+  await app.key('Enter', { shiftKey: true })
   assert.equal(app.posts().at(-1).body.sessionId, 'kid')
   assert.match(app.toast(), /“the worker”/)
 })

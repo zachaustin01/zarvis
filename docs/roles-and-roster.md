@@ -22,8 +22,8 @@ Press `t` for the role tree, `q` or `1` for the queue.
   opens each) and into its roster line; a run that is blocked, working or parked keeps its own card. A role tag
   on the task file's first line still works (the app's preamble before it is skipped by reading the task file
   the envelope names); `x` (no role) keeps a run out of all this.
-- A manager with a blocked worker is **waiting on worker** and Enter jumps to the worker, so a blocked
-  leaf never appears once per tier. Rule breaks show a ▲ and never block anything.
+- A manager with a blocked worker is **waiting on worker**, never a second "needs you" row, so a blocked
+  leaf never appears once per tier. `Enter` opens the manager; `Shift+Enter` jumps to the blocked worker. Rule breaks show a ▲ and never block anything.
 
 ### Role CLI
 

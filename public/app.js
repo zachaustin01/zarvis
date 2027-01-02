@@ -81,7 +81,7 @@ for (const el of [$('#list'), $('#side')]) {
     if (e.target.closest('.bg')) openBg.has(S.sel) ? openBg.delete(S.sel) : openBg.add(S.sel)
     render()
   })
-  el.addEventListener('dblclick', (e) => { if (e.target.closest('.ho, .ack')) return; if (e.target.closest('.q') && !e.target.closest('.lk, .lkm')) openSel() })
+  el.addEventListener('dblclick', (e) => { if (e.target.closest('.ho, .ack')) return; if (e.target.closest('.q') && !e.target.closest('.lk, .lkm')) openSel({ toWorker: e.shiftKey }) })
 }
 
 // Wait timers tick locally; the server only pushes when the queue changes.
